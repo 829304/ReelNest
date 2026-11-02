@@ -313,7 +313,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
       children: [
         if (_error != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.only(bottom: 12),
             child: AppInlineNotice(
               message: _error!,
               kind: AppFeedbackKind.error,
@@ -323,21 +323,19 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
           skipLoadingOnRefresh: false,
           skipLoadingOnReload: false,
           loading: () => const [
-            DashboardPanel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  LinearProgressIndicator(),
-                  SizedBox(height: 13),
-                  Text('正在读取媒体库状态…'),
-                ],
-              ),
+            DashboardStatePanel(
+              title: '正在读取媒体库状态',
+              message: '正在汇总来源、索引、缓存与后台任务，请稍候。',
+              icon: Icons.monitor_heart_outlined,
+              busy: true,
             ),
           ],
           error: (error, _) => [
-            AppInlineNotice(
+            DashboardStatePanel(
+              title: '媒体库状态读取失败',
               message: sourceErrorMessage(error),
               kind: AppFeedbackKind.error,
+              icon: Icons.error_outline_rounded,
               actionLabel: '重新检测',
               onAction: () => ref.invalidate(rawLibraryHealthProvider),
             ),

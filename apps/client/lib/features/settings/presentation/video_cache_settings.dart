@@ -35,8 +35,20 @@ class VideoCacheSettings extends ConsumerStatefulWidget {
 }
 
 class _VideoCacheSettingsState extends ConsumerState<VideoCacheSettings> {
+  final FocusNode _chooseDirectoryFocus = FocusNode(
+    debugLabel: 'choose-cache-directory',
+  );
+  final FocusNode _clearCacheFocus = FocusNode(debugLabel: 'clear-cache');
   bool _busy = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _chooseDirectoryFocus.dispose();
+    _clearCacheFocus.dispose();
+    super.dispose();
+  }
+
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
     setState(() {
@@ -56,6 +68,34 @@ class _VideoCacheSettingsState extends ConsumerState<VideoCacheSettings> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _selectDirectory(EmbyCacheRepository repository) async {
+    try {
+      final path = await getDirectoryPath(confirmButtonText: '选择缓存位置');
+      if (path != null) await _run(() => repository.setDirectory(path));
+    } finally {
+      if (mounted) _chooseDirectoryFocus.requestFocus();
+    }
+  }
+
+  Future<void> _confirmClear(EmbyCacheRepository repository) async {
+    try {
+      final clear = await showDialog<bool>(
+        context: context,
+        builder: (context) => const AppSettingsConfirmationDialog(
+          title: '清理视频缓存？',
+          message: '播放中的离线副本会保留，正在下载的任务会继续。',
+          confirmLabel: '清理',
+          destructive: true,
+        ),
+      );
+      if (clear == true) {
+        await _run(() => repository.maintenance(clear: true));
+      }
+    } finally {
+      if (mounted) _clearCacheFocus.requestFocus();
     }
   }
 
@@ -93,19 +133,13 @@ class _VideoCacheSettingsState extends ConsumerState<VideoCacheSettings> {
                 children: [
                   SourceSheetButton(
                     label: '选择…',
+                    focusNode: _chooseDirectoryFocus,
                     outlined: true,
                     height: 34,
                     horizontalPadding: 12,
                     onPressed: _busy
                         ? null
-                        : () => _run(() async {
-                            final path = await getDirectoryPath(
-                              confirmButtonText: '选择缓存位置',
-                            );
-                            if (path != null) {
-                              await repository.setDirectory(path);
-                            }
-                          }),
+                        : () => _selectDirectory(repository),
                   ),
                   if (data.custom != null) ...[
                     const SizedBox(width: 8),
@@ -175,24 +209,11 @@ class _VideoCacheSettingsState extends ConsumerState<VideoCacheSettings> {
               alignment: Alignment.centerRight,
               child: SourceSheetButton(
                 label: '清理视频缓存',
+                focusNode: _clearCacheFocus,
                 outlined: true,
                 onPressed: _busy || data.count == 0
                     ? null
-                    : () => _run(() async {
-                        final clear = await showDialog<bool>(
-                          context: context,
-                          builder: (context) =>
-                              const AppSettingsConfirmationDialog(
-                                title: '清理视频缓存？',
-                                message: '播放中的离线副本会保留，正在下载的任务会继续。',
-                                confirmLabel: '清理',
-                                destructive: true,
-                              ),
-                        );
-                        if (clear == true) {
-                          await repository.maintenance(clear: true);
-                        }
-                      }),
+                    : () => _confirmClear(repository),
               ),
             ),
           ],
@@ -208,11 +229,13 @@ class _VideoCacheSettingsState extends ConsumerState<VideoCacheSettings> {
         ),
         const SizedBox(height: 12),
         const OfflineSubscriptionsSection(),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          AppSettingsNotice(message: _error!, error: true),
-        ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        AppSettingsFeedbackSlot(
+          key: const ValueKey('video-cache-settings-feedback'),
+          message: _error,
+          busyLabel: _busy ? '正在处理…' : null,
+          error: _error != null,
+        ),
         ValueListenableBuilder(
           valueListenable: repository.tasks,
           builder: (context, tasks, _) => Column(

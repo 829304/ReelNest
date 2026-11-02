@@ -13,6 +13,7 @@ import '../../../domain/source_options.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/page_content.dart';
 import '../../../ui/widgets/app_feedback.dart';
+import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/source_providers.dart';
@@ -422,25 +423,39 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
     final unhealthyUrls = urlHealth.values
         .where((state) => state.isUnhealthy)
         .length;
-    final sourceStatusLabel = source.kind == MediaSourceKind.url
-        ? unhealthyUrls == 0
-              ? '链接正常'
-              : '$unhealthyUrls 个链接失效'
-        : connected
-        ? '可访问'
-        : '不可访问';
+    final status = _sourceRowStatus(
+      source: source,
+      scan: scan,
+      connected: connected,
+      unhealthyUrls: unhealthyUrls,
+      dark: dark,
+    );
+    final detail = scan.running
+        ? source.kind.isRemoteVideoSource
+              ? scan.progress.phase == SourceScanPhase.persisting
+                    ? '正在入库 ${scan.progress.processedFiles}/${scan.progress.totalFiles} 个媒体条目'
+                    : '已读取 ${scan.progress.processedFiles} 个媒体条目'
+              : '已处理 ${scan.progress.processedFiles}/${scan.progress.totalFiles} 个文件'
+        : scan.queued
+        ? (scan.message ?? (source.kind.isRemoteVideoSource ? '等待同步' : '等待扫描'))
+        : scan.message ??
+              (source.kind == MediaSourceKind.url
+                  ? '${urlItems?.length ?? source.itemCount} 个视频地址 · 在「其他视频」中查看'
+                  : source.location);
+    final menuController = MenuController();
     return _SourceCardSurface(
       key: ValueKey('source-${source.id}'),
       sourceId: source.id,
       accent: accent,
+      selected: scan.busy,
+      menuController: menuController,
       onTap: () => context.go('/sources/${source.id}'),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 _SourceAvatar(
                   key: ValueKey('source-avatar-${source.id}'),
@@ -450,83 +465,44 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
                 ),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 7,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            source.kind.isRemoteVideoSource
-                                ? source.kind.label
-                                : source.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          _SourceBadge(
-                            label: sourceStatusLabel,
-                            color:
-                                source.kind == MediaSourceKind.url &&
-                                    unhealthyUrls > 0
-                                ? Color(dark ? 0xFFFFB84D : 0xFFD98A00)
-                                : statusColor,
-                            icon: SourceLineIcon(
-                              source.kind == MediaSourceKind.url &&
-                                      unhealthyUrls > 0
-                                  ? SourceGlyph.warning
-                                  : connected
-                                  ? SourceGlyph.checkCircle
-                                  : SourceGlyph.warning,
+                  child: _SourceRowIdentity(
+                    title: source.kind.isRemoteVideoSource
+                        ? source.kind.label
+                        : source.name,
+                    detail: detail,
+                    detailTooltip: source.kind == MediaSourceKind.url
+                        ? detail
+                        : source.location,
+                    detailStyle: secondaryTextStyle,
+                    statusBadge: _SourceBadge(
+                      key: ValueKey('source-status-${source.id}'),
+                      label: status.label,
+                      color: status.color,
+                      icon: SourceLineIcon(
+                        status.icon,
+                        size: 11.5,
+                        lineWidth: 1.9,
+                      ),
+                    ),
+                    kindBadge: _SourceBadge(
+                      label: source.kind.label,
+                      color: accent,
+                      icon: source.kind == MediaSourceKind.url
+                          ? const Icon(Icons.link_rounded, size: 12)
+                          : SourceLineIcon(
+                              source.kind.isRemoteVideoSource
+                                  ? SourceGlyph.server
+                                  : SourceGlyph.drive,
                               size: 11.5,
                               lineWidth: 1.9,
                             ),
-                          ),
-                          _SourceBadge(
-                            label: source.kind.label,
-                            color: accent,
-                            icon: source.kind == MediaSourceKind.url
-                                ? const Icon(Icons.link_rounded, size: 12)
-                                : SourceLineIcon(
-                                    source.kind.isRemoteVideoSource
-                                        ? SourceGlyph.server
-                                        : SourceGlyph.drive,
-                                    size: 11.5,
-                                    lineWidth: 1.9,
-                                  ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      if (source.kind == MediaSourceKind.url)
-                        Text(
-                          '${urlItems?.length ?? source.itemCount} 个视频地址 · 在「其他视频」中查看',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: secondaryTextStyle,
-                        )
-                      else
-                        Tooltip(
-                          message: source.location,
-                          waitDuration: const Duration(milliseconds: 550),
-                          child: Text(
-                            source.location,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: secondaryTextStyle,
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
                 _SourceRowActions(
                   key: ValueKey('source-actions-${source.id}'),
+                  controller: menuController,
                   source: source,
                   scan: scan,
                   showAlias: source.kind != MediaSourceKind.url,
@@ -571,34 +547,169 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
                 ),
               ],
             ),
-            if (scan.running) ...[
-              const SizedBox(height: 14),
-              _SourceProgressPanel(
-                accent: accent,
-                fraction: scan.progress.totalFiles > 0
-                    ? scan.progress.fraction
-                    : null,
-                label: source.kind.isRemoteVideoSource
-                    ? scan.progress.phase == SourceScanPhase.persisting
-                          ? '正在入库 ${scan.progress.processedFiles}/${scan.progress.totalFiles} 个媒体条目'
-                          : '已读取 ${scan.progress.processedFiles} 个媒体条目'
-                    : '已处理 ${scan.progress.processedFiles}/${scan.progress.totalFiles} 个文件',
+          ),
+          Positioned(
+            left: 86,
+            right: 18,
+            bottom: 0,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                key: ValueKey('source-progress-${source.id}'),
+                opacity: scan.busy ? 1 : 0,
+                duration: Duration(
+                  milliseconds: MediaQuery.disableAnimationsOf(context)
+                      ? 0
+                      : 160,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    minHeight: 3,
+                    value: !scan.busy || scan.queued
+                        ? 0
+                        : scan.running && scan.progress.totalFiles > 0
+                        ? scan.progress.fraction
+                        : null,
+                    color: accent,
+                    backgroundColor: accent.withValues(alpha: .10),
+                  ),
+                ),
               ),
-            ],
-            if (scan.message != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: _SourceMessagePill(message: scan.message!),
-              ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  ({String label, Color color, SourceGlyph icon}) _sourceRowStatus({
+    required MediaSource source,
+    required SourceScanState scan,
+    required bool connected,
+    required int unhealthyUrls,
+    required bool dark,
+  }) {
+    final good = Color(dark ? 0xFF45D67F : 0xFF1F9D57);
+    final warning = Color(dark ? 0xFFFFB84D : 0xFFD98A00);
+    final failure = Color(dark ? 0xFFFF7B8F : 0xFFD9304F);
+    final working = Color(dark ? 0xFF78B7FF : 0xFF2C7CE0);
+    if (scan.queued) {
+      return (
+        label: source.kind.isRemoteVideoSource ? '等待同步' : '等待扫描',
+        color: working,
+        icon: SourceGlyph.info,
+      );
+    }
+    if (scan.running) {
+      return (
+        label: source.kind.isRemoteVideoSource ? '正在同步' : '正在扫描',
+        color: working,
+        icon: SourceGlyph.refresh,
+      );
+    }
+    if (scan.failed) {
+      return (
+        label: source.kind.isRemoteVideoSource ? '同步失败' : '扫描失败',
+        color: failure,
+        icon: SourceGlyph.warning,
+      );
+    }
+    if (scan.cancelled) {
+      return (label: '已取消', color: warning, icon: SourceGlyph.warning);
+    }
+    if (!connected) {
+      return (label: '不可访问', color: warning, icon: SourceGlyph.warning);
+    }
+    if (source.kind == MediaSourceKind.url && unhealthyUrls > 0) {
+      return (
+        label: '$unhealthyUrls 个链接失效',
+        color: warning,
+        icon: SourceGlyph.warning,
+      );
+    }
+    return (
+      label: source.kind == MediaSourceKind.url ? '链接正常' : '可访问',
+      color: good,
+      icon: SourceGlyph.checkCircle,
     );
   }
 }
 
+class _SourceRowIdentity extends StatelessWidget {
+  const _SourceRowIdentity({
+    required this.title,
+    required this.detail,
+    required this.detailTooltip,
+    required this.detailStyle,
+    required this.statusBadge,
+    required this.kindBadge,
+  });
+
+  final String title;
+  final String detail;
+  final String detailTooltip;
+  final TextStyle detailStyle;
+  final Widget statusBadge;
+  final Widget kindBadge;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact =
+          constraints.maxWidth < 420 ||
+          MediaQuery.textScalerOf(context).scale(13) > 17;
+      final titleWidget = Tooltip(
+        message: title,
+        waitDuration: const Duration(milliseconds: 550),
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+      );
+      final badges = Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [statusBadge, kindBadge],
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (compact) ...[
+            titleWidget,
+            const SizedBox(height: 6),
+            badges,
+          ] else
+            Row(
+              children: [
+                Flexible(child: titleWidget),
+                const SizedBox(width: 8),
+                badges,
+              ],
+            ),
+          const SizedBox(height: 6),
+          Tooltip(
+            message: detailTooltip,
+            waitDuration: const Duration(milliseconds: 550),
+            child: Text(
+              detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: detailStyle,
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 class _SourceRowActions extends StatelessWidget {
   const _SourceRowActions({
+    required this.controller,
     required this.source,
     required this.scan,
     required this.showAlias,
@@ -613,6 +724,7 @@ class _SourceRowActions extends StatelessWidget {
     super.key,
   });
 
+  final MenuController controller;
   final MediaSource source;
   final SourceScanState scan;
   final bool showAlias;
@@ -627,79 +739,88 @@ class _SourceRowActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasMore = showAlias || showRelocate || showReauthenticate;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _SourceRowIconButton(
+    final settingsLabel = source.kind == MediaSourceKind.url
+        ? '管理 URL 视频地址'
+        : source.kind.isRemoteVideoSource
+        ? '管理媒体库'
+        : '来源设置';
+    final scanLabel = scan.busy
+        ? (source.kind.isRemoteVideoSource ? '取消同步' : '取消扫描')
+        : source.kind.isRemoteVideoSource
+        ? '同步媒体'
+        : '扫描媒体';
+    final removeLabel = source.kind.isRemoteVideoSource
+        ? '断开并移除'
+        : source.kind == MediaSourceKind.url
+        ? '移除 URL 媒体源'
+        : '移除媒体源';
+    return MenuAnchor(
+      controller: controller,
+      menuChildren: [
+        MenuItemButton(
           key: ValueKey('source-settings-${source.id}'),
-          tooltip: source.kind == MediaSourceKind.url ? '管理 URL 视频地址' : '设置',
+          leadingIcon: const SourceLineIcon(SourceGlyph.sliders, size: 17),
           onPressed: onSettings,
-          child: const SourceLineIcon(SourceGlyph.sliders, size: 17),
+          child: Text(settingsLabel),
         ),
-        if (source.kind != MediaSourceKind.url) ...[
-          const SizedBox(width: 14),
-          _SourceRowIconButton(
+        if (source.kind != MediaSourceKind.url)
+          MenuItemButton(
             key: ValueKey('source-scan-${source.id}'),
-            tooltip: scan.busy
-                ? (source.kind.isRemoteVideoSource ? '取消同步' : '取消扫描')
-                : source.kind.isRemoteVideoSource
-                ? '同步媒体'
-                : '扫描',
-            onPressed: onScan,
-            child: Icon(
+            leadingIcon: Icon(
               scan.busy ? Icons.close_rounded : Icons.refresh_rounded,
               size: 18,
             ),
+            onPressed: onScan,
+            child: Text(scanLabel),
           ),
-        ],
-        if (hasMore) ...[
-          const SizedBox(width: 14),
-          MenuAnchor(
-            menuChildren: [
-              if (showAlias)
-                MenuItemButton(
-                  key: ValueKey('source-alias-${source.id}'),
-                  leadingIcon: const Icon(Icons.edit_outlined, size: 17),
-                  onPressed: onAlias,
-                  child: const Text('设置别名'),
-                ),
-              if (showRelocate)
-                MenuItemButton(
-                  key: ValueKey('source-relocate-${source.id}'),
-                  leadingIcon: const Icon(
-                    Icons.drive_file_move_outline,
-                    size: 17,
-                  ),
-                  onPressed: onRelocate,
-                  child: const Text('重新定位'),
-                ),
-              if (showReauthenticate)
-                MenuItemButton(
-                  key: ValueKey('source-reauthenticate-${source.id}'),
-                  leadingIcon: const Icon(Icons.key_rounded, size: 17),
-                  onPressed: onReauthenticate,
-                  child: const Text('重新认证'),
-                ),
-            ],
-            builder: (context, controller, child) => _SourceRowIconButton(
-              key: ValueKey('source-more-${source.id}'),
-              tooltip: '更多操作',
-              onPressed: () =>
-                  controller.isOpen ? controller.close() : controller.open(),
-              child: const Icon(Icons.more_horiz_rounded, size: 19),
-            ),
+        if (showAlias)
+          MenuItemButton(
+            key: ValueKey('source-alias-${source.id}'),
+            leadingIcon: const Icon(Icons.edit_outlined, size: 17),
+            onPressed: onAlias,
+            child: const Text('编辑名称'),
           ),
-        ],
-        const SizedBox(width: 14),
-        _SourceRowIconButton(
+        if (showRelocate)
+          MenuItemButton(
+            key: ValueKey('source-relocate-${source.id}'),
+            leadingIcon: const Icon(Icons.drive_file_move_outline, size: 17),
+            onPressed: onRelocate,
+            child: const Text('重新定位'),
+          ),
+        if (showReauthenticate)
+          MenuItemButton(
+            key: ValueKey('source-reauthenticate-${source.id}'),
+            leadingIcon: const Icon(Icons.key_rounded, size: 17),
+            onPressed: onReauthenticate,
+            child: const Text('重新认证'),
+          ),
+        const Divider(height: 9),
+        MenuItemButton(
           key: ValueKey('source-remove-${source.id}'),
-          tooltip: '删除',
+          leadingIcon: const Icon(
+            Icons.delete_outline_rounded,
+            size: 18,
+            color: Color(0xFFFF4D6B),
+          ),
           onPressed: onRemove,
-          foreground: const Color(0xFFFF4D6B),
-          child: const Icon(Icons.delete_outline_rounded, size: 18),
+          child: Text(
+            removeLabel,
+            style: const TextStyle(color: Color(0xFFFF4D6B)),
+          ),
         ),
       ],
+      builder: (context, anchorController, child) => ContextMenuShortcut(
+        controller: anchorController,
+        child: _SourceRowIconButton(
+          key: ValueKey('source-more-${source.id}'),
+          tooltip: '来源操作',
+          selected: anchorController.isOpen,
+          onPressed: () => anchorController.isOpen
+              ? anchorController.close()
+              : anchorController.open(),
+          child: const Icon(Icons.more_horiz_rounded, size: 19),
+        ),
+      ),
     );
   }
 }
@@ -709,14 +830,14 @@ class _SourceRowIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     required this.child,
-    this.foreground,
+    this.selected = false,
     super.key,
   });
 
   final String tooltip;
   final VoidCallback? onPressed;
   final Widget child;
-  final Color? foreground;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -733,11 +854,13 @@ class _SourceRowIconButton extends StatelessWidget {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
-              ? (foreground ?? palette.secondary).withValues(alpha: .34)
-              : foreground ?? palette.secondary,
+              ? palette.secondary.withValues(alpha: .34)
+              : palette.secondary,
         ),
         backgroundColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.hovered)
+          (states) => selected || states.contains(WidgetState.pressed)
+              ? palette.iconChip.withValues(alpha: .92)
+              : states.contains(WidgetState.hovered)
               ? palette.control.withValues(alpha: .86)
               : Colors.transparent,
         ),
@@ -755,6 +878,8 @@ class _SourceCardSurface extends StatefulWidget {
   const _SourceCardSurface({
     required this.sourceId,
     required this.accent,
+    required this.selected,
+    required this.menuController,
     required this.onTap,
     required this.child,
     super.key,
@@ -762,6 +887,8 @@ class _SourceCardSurface extends StatefulWidget {
 
   final String sourceId;
   final Color accent;
+  final bool selected;
+  final MenuController menuController;
   final VoidCallback onTap;
   final Widget child;
 
@@ -770,66 +897,100 @@ class _SourceCardSurface extends StatefulWidget {
 }
 
 class _SourceCardSurfaceState extends State<_SourceCardSurface> {
+  final FocusNode _focusNode = FocusNode(debugLabel: 'source-row');
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = SourceSheetPalette(
       Theme.of(context).brightness == Brightness.dark,
     );
-    final active = _hovered || _focused;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return FocusableActionDetector(
-      onShowHoverHighlight: (value) => setState(() => _hovered = value),
-      onShowFocusHighlight: (value) => setState(() => _focused = value),
-      child: AnimatedContainer(
-        duration: Duration(milliseconds: reduceMotion ? 0 : 180),
-        curve: Curves.easeOutCubic,
-        transform: Matrix4.translationValues(
-          0,
-          active && !reduceMotion ? -4 : 0,
-          0,
-        ),
-        decoration: BoxDecoration(
-          color: active
-              ? Color.lerp(palette.staticSurface, palette.iconChip, .16)
-              : palette.staticSurface,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: active
-              ? [
-                  BoxShadow(
-                    color: palette.shadow.withValues(
-                      alpha: palette.dark ? .20 : .11,
-                    ),
-                    blurRadius: 22,
-                    offset: const Offset(0, 9),
-                  ),
-                ]
-              : const [],
-        ),
-        // Swift strokeBorder overlays the row without adding layout insets.
-        foregroundDecoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: _focused
-                ? widget.accent.withValues(alpha: .72)
-                : active
-                ? widget.accent.withValues(alpha: .24)
-                : palette.border,
-            width: _focused ? 1.4 : 1,
-          ),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: ValueKey('source-browse-${widget.sourceId}'),
-            onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(16),
-            hoverColor: Colors.transparent,
-            splashColor: Colors.transparent,
-            highlightColor: Colors.transparent,
-            child: widget.child,
+    final fill = _pressed
+        ? Color.lerp(palette.staticSurface, widget.accent, .13)!
+        : widget.selected
+        ? Color.lerp(palette.staticSurface, widget.accent, .07)!
+        : _hovered
+        ? Color.lerp(palette.staticSurface, palette.iconChip, .16)!
+        : palette.staticSurface;
+    final border = _focused
+        ? widget.accent.withValues(alpha: .82)
+        : _pressed
+        ? widget.accent.withValues(alpha: .42)
+        : widget.selected
+        ? widget.accent.withValues(alpha: .34)
+        : _hovered
+        ? widget.accent.withValues(alpha: .24)
+        : palette.border;
+    final pressScale = _pressed && !reduceMotion ? .995 : 1.0;
+    final transform = Matrix4.diagonal3Values(
+      pressScale,
+      pressScale,
+      1,
+    )..setTranslationRaw(0, _hovered && !_pressed && !reduceMotion ? -4 : 0, 0);
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      child: ContextMenuShortcut(
+        controller: widget.menuController,
+        child: FocusableActionDetector(
+          onShowHoverHighlight: (value) => setState(() => _hovered = value),
+          onShowFocusHighlight: (value) => setState(() => _focused = value),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onSecondaryTapUp: (_) => widget.menuController.open(),
+            child: AnimatedContainer(
+              key: ValueKey('source-surface-${widget.sourceId}'),
+              duration: Duration(milliseconds: reduceMotion ? 0 : 180),
+              curve: Curves.easeOutCubic,
+              transform: transform,
+              transformAlignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: _hovered && !_pressed
+                    ? [
+                        BoxShadow(
+                          color: palette.shadow.withValues(
+                            alpha: palette.dark ? .20 : .11,
+                          ),
+                          blurRadius: 22,
+                          offset: const Offset(0, 9),
+                        ),
+                      ]
+                    : const [],
+              ),
+              // Swift strokeBorder overlays the row without adding layout insets.
+              foregroundDecoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: border, width: _focused ? 1.6 : 1),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: ValueKey('source-browse-${widget.sourceId}'),
+                  focusNode: _focusNode,
+                  onTap: widget.onTap,
+                  onHighlightChanged: (value) {
+                    if (_pressed != value) setState(() => _pressed = value);
+                  },
+                  borderRadius: BorderRadius.circular(16),
+                  hoverColor: Colors.transparent,
+                  splashColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
+                  focusColor: Colors.transparent,
+                  child: widget.child,
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -911,6 +1072,7 @@ class _SourceBadge extends StatelessWidget {
     required this.label,
     required this.color,
     required this.icon,
+    super.key,
   });
 
   final String label;
@@ -944,97 +1106,6 @@ class _SourceBadge extends StatelessWidget {
       ],
     ),
   );
-}
-
-class _SourceProgressPanel extends StatelessWidget {
-  const _SourceProgressPanel({
-    required this.accent,
-    required this.fraction,
-    required this.label,
-  });
-
-  final Color accent;
-  final double? fraction;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: .055),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: accent.withValues(alpha: .12)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              SourceLineIcon(SourceGlyph.refresh, size: 13, color: accent),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: palette.secondary,
-                  ),
-                ),
-              ),
-              if (fraction != null)
-                Text(
-                  '${(fraction! * 100).clamp(0, 100).round()}%',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: accent,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: LinearProgressIndicator(
-              minHeight: 4,
-              value: fraction,
-              color: accent,
-              backgroundColor: accent.withValues(alpha: .12),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SourceMessagePill extends StatelessWidget {
-  const _SourceMessagePill({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: BoxDecoration(
-        color: palette.control.withValues(alpha: .68),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        message,
-        style: TextStyle(fontSize: 11.5, color: palette.secondary),
-      ),
-    );
-  }
 }
 
 class _SourcePageNotice extends StatelessWidget {

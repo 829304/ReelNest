@@ -86,6 +86,11 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
         );
     final palette = context.appPalette;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+    // Status rotation must not move the source list. Scale the fixed shell
+    // itself so 125%-200% desktop accessibility text remains readable while
+    // every status variant keeps exactly the same footprint.
+    final cardHeight = 58.0 + (textScale - 1) * 22;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
@@ -126,8 +131,9 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
                 child: Stack(
                   alignment: Alignment.bottomLeft,
                   children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 58),
+                    SizedBox(
+                      key: const ValueKey('sidebar-status-content-frame'),
+                      height: cardHeight,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,

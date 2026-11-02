@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../domain/media.dart';
 import '../../../../ui/theme/source_sheet_palette.dart';
 import '../../../sources/application/source_providers.dart';
+import '../../../sources/data/artwork_image_pipeline.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
 import '../../application/home_actions.dart';
 import '../../application/home_search_providers.dart';
@@ -357,6 +358,7 @@ class _SearchRowState extends ConsumerState<_SearchRow> {
                           child: LocalMediaArtwork(
                             source: video.source,
                             item: item,
+                            minimumDecodeWidth: searchPosterDecodeWidth,
                           ),
                         ),
                       ),

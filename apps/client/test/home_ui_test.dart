@@ -27,7 +27,9 @@ import 'package:reelnest/features/library/data/video_preferences_repository.dart
 import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
+import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
+import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/storage/library_database.dart';
 
@@ -614,6 +616,12 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('其他影片'), findsNothing);
+      expect(
+        tester
+            .widget<LocalMediaArtwork>(find.byType(LocalMediaArtwork).first)
+            .minimumDecodeWidth,
+        searchPosterDecodeWidth,
+      );
       await tester.enterText(field, '没有这个标题');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();

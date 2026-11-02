@@ -1,7 +1,9 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:isolate';
+
 import 'package:drift/drift.dart';
+
 import '../../../api/emby/emby_client.dart';
 import '../../../api/emby/emby_detail.dart';
 import '../../../domain/media_source.dart';
@@ -398,6 +400,8 @@ class EmbyLibraryRepository {
         searchTerms: entry.searchTerms,
         reportedProgress: entry.reportedProgress,
         episodePlayback: entry.episodePlayback,
+        localFavorite: entry.localFavorite,
+        providerRating: entry.providerRating,
       );
     }
     return overrides.isEmpty

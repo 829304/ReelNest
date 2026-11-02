@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../theme/design_tokens.dart';
 import '../theme/source_sheet_palette.dart';
+import 'app_feedback.dart';
+import 'source_sheet_button.dart';
 
 class DashboardPageHeader extends StatelessWidget {
   const DashboardPageHeader({
@@ -288,7 +290,7 @@ class DashboardEmptyState extends StatelessWidget {
     );
     return DashboardPanel(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 270),
+        constraints: const BoxConstraints(minHeight: 360),
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -328,6 +330,103 @@ class DashboardEmptyState extends StatelessWidget {
                 ),
               ),
               if (action != null) ...[const SizedBox(height: 16), action!],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class DashboardStatePanel extends StatelessWidget {
+  const DashboardStatePanel({
+    required this.title,
+    required this.message,
+    required this.icon,
+    this.kind = AppFeedbackKind.information,
+    this.busy = false,
+    this.actionLabel,
+    this.onAction,
+    super.key,
+  });
+
+  final String title;
+  final String message;
+  final IconData icon;
+  final AppFeedbackKind kind;
+  final bool busy;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final tint = switch (kind) {
+      AppFeedbackKind.information => Color(dark ? 0xFF87D0F4 : 0xFF2E90FA),
+      AppFeedbackKind.success => Color(dark ? 0xFF67E19A : 0xFF1F9D57),
+      AppFeedbackKind.warning => Color(dark ? 0xFFFFC66D : 0xFFD98A00),
+      AppFeedbackKind.error => Color(dark ? 0xFFFF8E8E : 0xFFD92D20),
+    };
+    final palette = SourceSheetPalette(dark);
+    return DashboardPanel(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 360),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox.square(
+                dimension: 58,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: tint.withValues(alpha: dark ? .15 : .09),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: tint.withValues(alpha: .18)),
+                  ),
+                  child: Center(
+                    child: busy
+                        ? SizedBox.square(
+                            dimension: 25,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: tint,
+                            ),
+                          )
+                        : Icon(icon, size: 27, color: tint),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 7),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: palette.secondary,
+                  ),
+                ),
+              ),
+              if (actionLabel != null && onAction != null) ...[
+                const SizedBox(height: 16),
+                SourceSheetButton(
+                  label: actionLabel!,
+                  danger: kind == AppFeedbackKind.error,
+                  outlined: true,
+                  onPressed: onAction,
+                ),
+              ],
             ],
           ),
         ),

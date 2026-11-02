@@ -478,13 +478,15 @@ List<HomeVideo> _recommendationCandidates(
 
 HomeVideo _recommendationVideo(Map<String, dynamic> row, MediaSource source) {
   final item = SourceRepository.decodeIndexedRow(row);
+  final favorite = row['favorite'] == 1;
+  final metadataRating = (row['metadata_rating'] as num?)?.toDouble();
   DateTime? date(String key) => row[key] == null
       ? null
       : DateTime.fromMillisecondsSinceEpoch(row[key] as int, isUtc: true);
   return HomeVideo(
     source: source,
-    favorite: row['favorite'] == 1,
-    metadataRating: (row['metadata_rating'] as num?)?.toDouble(),
+    favorite: favorite,
+    metadataRating: metadataRating,
     entry: VideoLibraryEntry(
       item: item,
       reportedProgress: (row['reported_progress'] as num?)?.toDouble(),
@@ -498,6 +500,21 @@ HomeVideo _recommendationVideo(Map<String, dynamic> row, MediaSource source) {
       createdAt: date('created_at')!,
       watchlist: row['watchlist'] == 1,
       userRating: (row['user_rating'] as num?)?.toDouble(),
+      localFavorite: favorite,
+      providerRating: metadataRating,
+      searchTerms: [
+        item.title,
+        item.originalTitle,
+        item.overview,
+        item.year?.toString(),
+        item.remote?.artist,
+        item.remote?.album,
+        item.remote?.externalId,
+        ...?item.remote?.genres,
+        item.remote?.videoCodec,
+        item.remote?.audioCodec,
+        item.remote?.resolution,
+      ],
     ),
   );
 }

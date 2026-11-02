@@ -63,6 +63,12 @@ void main() {
                 )
                 .decoration
             as BoxDecoration;
+    expect(
+      tester.getSize(
+        find.byKey(const ValueKey('media-card-hover-overlay-shadow')),
+      ),
+      const Size(180, 270),
+    );
     expect(hovered.boxShadow, hasLength(1));
     expect(hovered.boxShadow!.single.color.a, closeTo(.18, 1 / 255));
     expect(hovered.boxShadow!.single.color.r, 0);
@@ -98,6 +104,16 @@ void main() {
           )
           .opacity,
       1,
+    );
+    final highlight = tester.widget<DecoratedBox>(
+      find.descendant(
+        of: find.byKey(const ValueKey('pointer-inspect-tilt-highlight')),
+        matching: find.byType(DecoratedBox),
+      ),
+    );
+    expect(
+      (highlight.decoration as BoxDecoration).backgroundBlendMode,
+      BlendMode.screen,
     );
 
     await pointer.moveTo(const Offset(20, 20));

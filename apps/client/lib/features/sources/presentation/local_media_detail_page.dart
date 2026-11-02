@@ -20,6 +20,7 @@ import '../../playback/application/playback_providers.dart';
 import '../../playback/presentation/video_player_page.dart'
     show formatVideoTime;
 import '../application/source_providers.dart';
+import '../data/artwork_image_pipeline.dart';
 import 'local_media_artwork.dart';
 import 'emby_media_actions.dart';
 import 'emby_video_context_menu.dart';
@@ -811,6 +812,9 @@ class _DetailHero extends StatelessWidget {
                 item: item,
                 fit: BoxFit.cover,
                 revision: artworkRevision,
+                minimumDecodeWidth: landscape
+                    ? detailBackdropDecodeWidth
+                    : posterGridDecodeWidth,
               ),
               const DecoratedBox(
                 decoration: BoxDecoration(
@@ -1413,7 +1417,11 @@ class _EpisodeRow extends ConsumerWidget {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        LocalMediaArtwork(source: source, item: item),
+                        LocalMediaArtwork(
+                          source: source,
+                          item: item,
+                          minimumDecodeWidth: episodeThumbnailDecodeWidth,
+                        ),
                         if (watched)
                           ColoredBox(
                             color: Colors.black.withValues(alpha: .30),

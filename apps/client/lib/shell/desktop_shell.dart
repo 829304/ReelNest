@@ -33,6 +33,18 @@ class DesktopShell extends StatefulWidget {
 
 class _DesktopShellState extends State<DesktopShell> {
   double _sidebarWidth = DesignTokens.sidebarIdealWidth;
+  bool _sidebarVisible = true;
+  final FocusNode _revealSidebarFocusNode = FocusNode(
+    debugLabel: 'reveal-sidebar',
+  );
+  final ScrollController _sidebarScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _revealSidebarFocusNode.dispose();
+    _sidebarScrollController.dispose();
+    super.dispose();
+  }
 
   void _resizeSidebar(double delta) {
     setState(() {
@@ -42,100 +54,175 @@ class _DesktopShellState extends State<DesktopShell> {
     });
   }
 
+  void _setSidebarVisible(bool visible) {
+    if (_sidebarVisible == visible) return;
+    setState(() => _sidebarVisible = visible);
+    if (!visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _revealSidebarFocusNode.requestFocus();
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.appPalette;
     final uri = GoRouterState.of(context).uri;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
       backgroundColor: palette.page,
       body: SafeArea(
-        child: Row(
+        child: Stack(
           children: [
-            SizedBox(
-              key: const ValueKey('desktop-sidebar'),
-              width: _sidebarWidth,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [palette.sidebarTop, palette.sidebarBottom],
-                  ),
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: AppSidebarHoverRegion(
-                    child: Column(
-                      children: [
-                        Expanded(
-                          child: ListView(
-                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
-                            children: [
-                              _BrandHeader(
-                                onOpenFile: widget.onOpenFile,
-                                onOpenStream: widget.onOpenStream,
-                              ),
-                              const AppSidebarSectionHeader('媒体库'),
-                              AppSidebarRow(
-                                key: const ValueKey('nav-首页'),
-                                label: appDestinations[0].label,
-                                leading: Icon(appDestinations[0].icon),
-                                selected: widget.selectedIndex == 0,
-                                onTap: () => widget.onSelected(0),
-                              ),
-                              const EmbySidebar(),
-                              const AppSidebarSectionHeader('管理'),
-                              for (
-                                var index = 1;
-                                index < appDestinations.length;
-                                index++
-                              )
-                                AppSidebarRow(
-                                  key: ValueKey(
-                                    'nav-${appDestinations[index].label}',
-                                  ),
-                                  label: appDestinations[index].label,
-                                  leading: _destinationIcon(index),
-                                  selected:
-                                      widget.selectedIndex == index &&
-                                      (index != 1 || uri.path == '/sources'),
-                                  onTap: () => widget.onSelected(index),
-                                ),
-                              const SizedBox(height: 4),
-                            ],
+            Row(
+              children: [
+                AnimatedSize(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : DesignTokens.sidebarMotion,
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.centerLeft,
+                  clipBehavior: Clip.hardEdge,
+                  child: Visibility(
+                    visible: _sidebarVisible,
+                    maintainState: true,
+                    maintainAnimation: true,
+                    maintainSemantics: false,
+                    child: SizedBox(
+                      key: const ValueKey('desktop-sidebar'),
+                      width: _sidebarWidth,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [palette.sidebarTop, palette.sidebarBottom],
                           ),
                         ),
-                        const SidebarStatusCard(),
-                      ],
+                        child: Material(
+                          color: Colors.transparent,
+                          child: AppSidebarHoverRegion(
+                            child: FocusTraversalGroup(
+                              policy: ReadingOrderTraversalPolicy(),
+                              child: Column(
+                                children: [
+                                  Expanded(
+                                    child: ListView(
+                                      controller: _sidebarScrollController,
+                                      key: const PageStorageKey<String>(
+                                        'desktop-sidebar-scroll',
+                                      ),
+                                      padding: const EdgeInsets.fromLTRB(
+                                        14,
+                                        0,
+                                        14,
+                                        0,
+                                      ),
+                                      children: [
+                                        _BrandHeader(
+                                          onOpenFile: widget.onOpenFile,
+                                          onOpenStream: widget.onOpenStream,
+                                          onHideSidebar: () =>
+                                              _setSidebarVisible(false),
+                                        ),
+                                        const AppSidebarSectionHeader('媒体库'),
+                                        AppSidebarRow(
+                                          key: const ValueKey('nav-首页'),
+                                          label: appDestinations[0].label,
+                                          leading: Icon(
+                                            appDestinations[0].icon,
+                                          ),
+                                          selected: widget.selectedIndex == 0,
+                                          onTap: () => widget.onSelected(0),
+                                        ),
+                                        const EmbySidebar(),
+                                        const AppSidebarSectionHeader('管理'),
+                                        for (
+                                          var index = 1;
+                                          index < appDestinations.length;
+                                          index++
+                                        )
+                                          AppSidebarRow(
+                                            key: ValueKey(
+                                              'nav-${appDestinations[index].label}',
+                                            ),
+                                            label: appDestinations[index].label,
+                                            leading: _destinationIcon(index),
+                                            selected:
+                                                widget.selectedIndex == index &&
+                                                (index != 1 ||
+                                                    uri.path == '/sources'),
+                                            onTap: () =>
+                                                widget.onSelected(index),
+                                          ),
+                                        const SizedBox(height: 4),
+                                      ],
+                                    ),
+                                  ),
+                                  const SidebarStatusCard(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (_sidebarVisible)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.resizeColumn,
+                    child: GestureDetector(
+                      key: const ValueKey('desktop-sidebar-resizer'),
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (details) =>
+                          _resizeSidebar(details.delta.dx),
+                      child: SizedBox(
+                        width: 5,
+                        child: Center(
+                          child: VerticalDivider(
+                            width: 1,
+                            thickness: .8,
+                            color: palette.border,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: AppFloatingNoticeHost(
+                    child: ColoredBox(color: palette.page, child: widget.child),
+                  ),
+                ),
+              ],
+            ),
+            if (!_sidebarVisible)
+              Positioned(
+                left: 12,
+                top: 12,
+                child: Tooltip(
+                  message: '显示侧边栏',
+                  child: IconButton(
+                    key: const ValueKey('sidebar-toggle-show'),
+                    focusNode: _revealSidebarFocusNode,
+                    onPressed: () => _setSidebarVisible(true),
+                    icon: const Icon(Icons.view_sidebar_outlined, size: 19),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(36),
+                      maximumSize: const Size.square(36),
+                      foregroundColor: palette.secondary,
+                      backgroundColor: palette.surface.withValues(alpha: .92),
+                      side: BorderSide(
+                        color: palette.border.withValues(alpha: .82),
+                        width: .8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            MouseRegion(
-              cursor: SystemMouseCursors.resizeColumn,
-              child: GestureDetector(
-                key: const ValueKey('desktop-sidebar-resizer'),
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragUpdate: (details) =>
-                    _resizeSidebar(details.delta.dx),
-                child: SizedBox(
-                  width: 5,
-                  child: Center(
-                    child: VerticalDivider(
-                      width: 1,
-                      thickness: .8,
-                      color: palette.border,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              child: AppFloatingNoticeHost(
-                child: ColoredBox(color: palette.page, child: widget.child),
-              ),
-            ),
           ],
         ),
       ),
@@ -149,10 +236,15 @@ class _DesktopShellState extends State<DesktopShell> {
 }
 
 class _BrandHeader extends StatelessWidget {
-  const _BrandHeader({required this.onOpenFile, required this.onOpenStream});
+  const _BrandHeader({
+    required this.onOpenFile,
+    required this.onOpenStream,
+    required this.onHideSidebar,
+  });
 
   final VoidCallback onOpenFile;
   final VoidCallback onOpenStream;
+  final VoidCallback onHideSidebar;
 
   @override
   Widget build(BuildContext context) {
@@ -204,6 +296,28 @@ class _BrandHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 7),
+          Tooltip(
+            message: '隐藏侧边栏',
+            child: IconButton(
+              key: const ValueKey('sidebar-toggle-hide'),
+              onPressed: onHideSidebar,
+              icon: const Icon(Icons.view_sidebar_outlined, size: 18),
+              style: IconButton.styleFrom(
+                minimumSize: const Size.square(34),
+                maximumSize: const Size.square(34),
+                padding: EdgeInsets.zero,
+                foregroundColor: palette.secondary,
+                backgroundColor: Colors.transparent,
+                hoverColor: palette.hoverFill,
+                focusColor: palette.hoverFill,
+                side: BorderSide(color: palette.border.withValues(alpha: .72)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
           TransientPlaybackMenuButton(
             onOpenFile: onOpenFile,
             onOpenStream: onOpenStream,

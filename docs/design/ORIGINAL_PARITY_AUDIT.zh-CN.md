@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：项目一致性与文档维护者
-- 最后更新：2026-10-12
+- 最后更新：2026-11-02
 - 原版基线：`64f8ee258d87389414d5e06740a89f59cd857612`
 - 权威范围：原版源码入口、模块迁移状态与一致性缺口
 
@@ -14,9 +14,9 @@
 
 | 模块 | 当前实现状态 | 主要一致性缺口 | 详细依据 |
 |---|---|---|---|
-| 桌面外壳与导航 | 首页、媒体源、仪表盘、设置及 Emby 来源树已接入 | 原版完整侧栏分组、状态/播放卡片、字体/材质、键盘和三端对照未完成 | [项目结构](../PROJECT_STRUCTURE.zh-CN.md)、下方源码盘点 |
+| 桌面外壳与导航 | 首页、媒体源、仪表盘、设置及 Emby 来源树已接入；2026-11-01 桌面外壳/侧边栏 P0 已完成自动化与 Windows 交付验证 | 真实可见视觉、实体键鼠、高 DPI 实机及 macOS/Linux 原生验收待；音乐迷你控制、应用更新、保险库快捷锁定、赞赏和任务重试/取消等原版侧栏能力仍有缺口 | [项目结构](../PROJECT_STRUCTURE.zh-CN.md)、下方 2026-11-01 桌面外壳与侧边栏 P0 记录 |
 | 首页视频 | H1 基础闭环、H2 推荐/搜索/状态、视频健康评分及 H3 布局编排已接入；照片墙按用户决定移除 | 音乐/网址/详情补全依赖、手动集合模块及三端原生/原版对照待完成 | [首页计划](../HOME_IMPLEMENTATION_PLAN.zh-CN.md)、[健康评分](../HEALTH_SCORE.zh-CN.md)、[编排](../HOME_LAYOUT_EDITOR.zh-CN.md)、[运行状态](../HOME_RUNTIME_STATUS.zh-CN.md)、[搜索记录](../HOME_SEARCH.zh-CN.md) |
-| 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入 | `SourceRow` 原版逐像素/逐交互对照、来源策略执行服务的专项验收、macOS 持久授权、移动盘/NAS 和 macOS/Linux 原生实测仍待 | [本地来源](../LOCAL_SOURCES.zh-CN.md) |
+| 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入；2026-11-01 来源管理 `SourceRow` P0 已完成 Windows 定向交付验证 | 真实可见 UI/实体键鼠、真实服务器、高 DPI 人工视觉及 macOS/Linux 原生验收仍待；来源策略执行服务专项验收、macOS 持久授权、移动盘/NAS 也仍待 | [本地来源](../LOCAL_SOURCES.zh-CN.md)、下方 2026-11-01 来源行 P0 记录 |
 | 本地视频播放器 | 播放、续播、字幕/音轨、队列和基础设置已接入；章节/书签、循环及逐帧底层与首批 UI 已接入 | 在线字幕、时间轴预览、片头片尾策略、剩余原版控制/窗口能力、macOS/Linux 原生及完整视觉待完成 | [播放器盘点](../PLAYER_STATUS.zh-CN.md)、[高级播放首批](../PLAYER_PRECISION_BACKEND.zh-CN.md) |
 | Emby 视频 | 登录/选库、同步/浏览、详情、播放/状态、字幕、缓存/离线及批量操作已接入 | 真实 Emby 完整 V6、公共集合/分类依赖、三端原生和 UI 对照待完成 | [Emby 导航](../EMBY_NAVIGATION.zh-CN.md)、[平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |
 | Jellyfin | 原版入口和范围已确认 | 独立协议差异、连接/浏览/播放/状态及 UI 尚未迁移 | `EmbyService.swift` 及调用链 |
@@ -25,11 +25,41 @@
 | 音乐 | 已有远程音乐同步数据必须保留 | 本地/远程浏览、分组、队列、播放、歌词和 UI 作为独立模块待迁移 | `MusicLibraryView.swift`、`MusicPlayerView.swift` 等 |
 | 相册 | 2026-10-12 用户明确暂不实现，来源照片入口及首页照片墙已移除 | 移出当前计划与验收范围，恢复需用户重新确认；保留既有数据识别和隔离 | [项目范围](../PROJECT_SCOPE.zh-CN.md) |
 | 公共搜索与集合 | 首页已有跨来源视频搜索；部分本机想看/评级已接入；照片搜索按用户决定排除 | 音乐/人物搜索、智能/手动集合和完整公共入口待迁移 | `GlobalSearchView.swift`、集合相关 View |
-| 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复及部分任务/缓存入口已接入 | 网址来源检查、音乐、详情修复/重复合并、公共任务中心、通知及完整 UI 待完成 | [健康评分](../HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift` |
-| 设置与引导 | 主题、播放、缓存和部分来源设置已接入 | 原版完整设置、隐私锁、首次引导和云备份后续需求待迁移 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift` |
+| 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复及部分任务/缓存入口已接入；2026-11-02 健康/任务中心 P0 状态与共享弹窗有73项跨平台自动化覆盖 | 网址来源检查、音乐、详情修复/重复合并、公共任务中心其余能力、通知及完整 UI 待完成；macOS/Linux 原生验收待 | [健康评分](../HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift`、下方 2026-11-02 P0 记录 |
+| 设置与引导 | 2026-11-01 设置页原版对齐 P0 已按原版顺序组织当前已实现模块，并完成 Windows 自动化/交付验证 | 音乐、缩略图、隐私、关于等未实现模块仍待迁移；引导、主题预设、语言及完整数据/存储/诊断能力仍有缺口；可见 UI、实体键鼠和 macOS/Linux 原生验收待 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift`、下方设置页 P0 记录 |
 | UI 一致性总验收 | 已迁移部分参数和组件，存在组件自动化 | 所有模块均未完成 Windows/macOS/Linux 的 V7 总验收 | [平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |
 
 数据身份和持久化规则见[数据字典](../DATA_DICTIONARY.zh-CN.md)。模块进入开发或重大补齐时，使用[模块规格模板](../templates/MODULE_SPEC_TEMPLATE.zh-CN.md)逐项记录原版依据、规则、状态和验收证据。
+
+## 2026-11-02 前端 P0 收口：健康/任务中心与共享弹窗
+
+健康中心 loading/error/empty 状态使用稳定高度状态面。任务中心补齐页头取消扫描、危险态清除记录、运行中任务优先说明、总数 badge、进度槽位及适配窄窗口/200%文字缩放的响应式任务行；任务业务规则没有变化。`AppInlineNotice` 操作统一为 `SourceSheetButton` 并在窄窗/高文字缩放时换行，确认框危险操作使用统一危险按钮。来源别名和自动缓存弹窗统一22px圆角、边框、透明 surface tint 和窗口 inset，高缩放内容可滚动。
+
+全局自动化覆盖 sidebar/settings/sources/health/task/dialog，包含浅深色、Windows/macOS/Linux Flutter平台变体、200%文字缩放和高 DPI，73 tests passed；定向 analyze 11项、0 issues。Windows Release 构建成功，产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`，耗时52.1秒。平台变体和自动化通过不代表 macOS/Linux 真机验收；原生平台与可见 UI 人工验收仍待完成。详见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-02-前端-p0-收口健康任务中心与共享弹窗自动化通过)。
+
+## 2026-11-01 设置页原版对齐 P0 状态
+
+对照原版 `E:/workspace/829304/MediaLib/MediaLib/Views/SettingsView.swift`，当前已实现的设置模块按外观、视频播放与缓存、媒体库更新、元数据与匹配、字幕下载、数据/存储/诊断的顺序组织。该顺序不代表其中所有原版设置均已迁移；音乐、缩略图、隐私、关于等未实现内容继续列为待办，本批没有新增功能或改变默认值、业务规则。
+
+页面统一固定172px页头、122px模糊遮罩、最大860px内容宽，沿用28/50左缩进、54px图标和18px圆角卡片；共享设置菜单、文本框、按钮与固定高度反馈槽。长路径截断并提供 Tooltip，布局适配窄屏和高文字缩放。菜单支持 Menu/Shift+F10；页面返回恢复滚动位置和最后文本焦点，目录选择器/确认弹窗关闭后焦点回到触发控件；Reduce Motion 关闭设置过渡。
+
+设置定向59/59，全量 `flutter test` 1307 passed / 15 skipped / 0 failed，`flutter analyze` 0 issues。Windows Release 42.9秒；2026-11-01 22:59:13.8929457 +08 五秒 hidden smoke responding=true、closedNormally=true、ExitCode=0。发行打包白名单规则经核对：仅允许 `reelnest.exe`、DLL 和 `data/`，排除登录态、缓存及 PDB。自动化和 Windows 交付验证通过不等于 macOS/Linux 原生验收；可见 UI、实体键鼠、高 DPI 实机和长服务器名称真实数据仍待核对。详情见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-01-设置页原版对齐-p0windows-自动化与交付验证通过)。
+
+## 2026-11-01 桌面外壳与侧边栏 P0 状态
+
+按原版 `ContentView.swift` 保持236/252/272侧栏宽度、22子项缩进及分组、行距、圆角和颜色规则。`AppSidebarRow` 为 hover、press、selected、focus、disabled 提供明确状态，长标题截断并显示 Tooltip。底部 `SidebarStatusCard` 随 text scale 1.0–2.0稳定使用58–80px高度，使轮换/进度变化不推动导航列表。桌面侧栏支持隐藏和恢复，保留当前路由、来源子树、Emby展开态、滚动控制器与用户调整宽度；Reduce Motion 时长为零。
+
+远程目录错误重试使用统一侧栏行。ReadingOrder 方向键、Enter/Space 与鼠标、右键、Menu、Shift+F10 已覆盖；弹出菜单由 Flutter 默认处理 Escape。导航结构、来源业务、照片/音乐范围不变。
+
+自动化覆盖明暗主题、1088×720、2× DPR、200% text、Windows/macOS/Linux Flutter平台变体。定向65项通过，全量1299 passed / 15 skipped / 0 failed，`flutter analyze` clean；Windows Release51.9秒和2026-11-01 22:11:36.1965852 +08五秒 hidden smoke通过。Flutter平台变体不代表三平台原生验收；真实可见视觉、实体键鼠、高 DPI 实机、真实服务器及 macOS/Linux 原生验收仍待。详见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-01-桌面外壳与侧边栏-p0windows-验证通过)。
+
+## 2026-11-01 来源管理 SourceRow P0 状态
+
+对照原版 `E:/workspace/829304/MediaLib/Sources/MediaLib/Views/SourcesView.swift`，本地、URL、Emby、Jellyfin、Plex 来源行共用一套布局和交互骨架。状态徽标覆盖可访问/不可访问、链接健康、扫描/同步等待中、运行中、失败和取消；固定详情槽承载路径/消息/进度文本，3px进度线叠在行底部而不影响行高。窄布局、大字号和长文案截断/Tooltip 均有回归，200%文字缩放通过。远程标题显示来源类型名，别名保留在侧栏。
+
+行内仅有“来源操作”菜单入口，菜单收纳设置/管理、扫描/同步/取消、编辑名称、重新定位、重新认证与移除，并支持鼠标、右键、Menu键和 Shift+F10。远程移除显示“断开并移除”，调用既有确认流程，不引入新断连协议。hover、按压、焦点、工作中与 Reduce Motion 状态按原版规则处理；来源业务操作不变。
+
+SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/明暗主题/Windows/macOS/Linux Flutter平台变体组合32/32；全量1291 passed / 15 skipped / 0 failed，`flutter analyze` clean，`git diff --check` 无空白错误（只有既有 CRLF 提示）。Windows Release47.1秒、17:24:01 +08五秒 hidden smoke 窗口响应/正常关闭/ExitCode 0。Flutter平台变体自动化不等于 macOS/Linux 原生验收；可见 UI/实体键鼠、真实服务器及高 DPI 人工视觉仍待。详情见[本地来源阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-01-来源管理-sourcerow-p0windows-定向交付验证通过)与[本地来源文档](../LOCAL_SOURCES.zh-CN.md#2026-11-01-来源管理-sourcerow-p0windows-定向交付验证通过)。
 
 ## 历史审计记录
 

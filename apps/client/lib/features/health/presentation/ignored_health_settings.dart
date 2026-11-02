@@ -74,11 +74,13 @@ class _IgnoredHealthSettingsState extends ConsumerState<IgnoredHealthSettings> {
           const AppSettingsDescription(
             text: '在仪表盘中点「忽略」的健康检查会永久隐藏；恢复后会重新参与统计和展示。',
           ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: AppSettingsNotice(message: _error!, error: true),
-            ),
+          const SizedBox(height: 8),
+          AppSettingsFeedbackSlot(
+            key: const ValueKey('ignored-health-settings-feedback'),
+            message: _error,
+            busyLabel: _busy ? '正在恢复…' : null,
+            error: _error != null,
+          ),
         ],
       ),
     );

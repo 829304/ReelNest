@@ -16,16 +16,19 @@ import '../application/emby_providers.dart';
 import '../data/emby_detail_repository.dart';
 import 'local_media_artwork.dart';
 
-void openIndexedDetail(BuildContext context, MediaIdentity id) =>
+Future<void> openIndexedDetail(BuildContext context, MediaIdentity id) =>
     _pushIndexedDetail(GoRouter.of(context), id);
 
-void _pushIndexedDetail(GoRouter router, MediaIdentity id) => router.pushNamed(
-  'local-media-detail',
-  pathParameters: {
-    'sourceId': id.sourceId,
-    'mediaKey': base64Url.encode(utf8.encode(id.localId)).replaceAll('=', ''),
-  },
-);
+Future<void> _pushIndexedDetail(GoRouter router, MediaIdentity id) =>
+    router.pushNamed(
+      'local-media-detail',
+      pathParameters: {
+        'sourceId': id.sourceId,
+        'mediaKey': base64Url
+            .encode(utf8.encode(id.localId))
+            .replaceAll('=', ''),
+      },
+    );
 
 /// MediaTMDBExtrasView: a collapsible section, crew then cast then artwork.
 /// Fixed person/artwork strip dimensions keep the episode list from jumping.
@@ -359,22 +362,40 @@ class EmbyDetailImage extends ConsumerWidget {
       width: width,
       revision: revision,
     );
+    final pipeline = ref.watch(embyImagePipelineProvider);
+    final imageKey = (
+      sourceId: sourceId,
+      itemId: itemId,
+      backdrop: backdrop,
+      index: index,
+      width: width,
+      height: backdrop ? (width / 1.78).ceil() : width * 3 ~/ 2,
+      revision: revision,
+    );
+    final cached = pipeline.preview(imageKey);
+    final preview = cached == null
+        ? placeholder
+        : Image(
+            key: const ValueKey('detail-artwork-preview'),
+            image: cached,
+            fit: fit,
+            width: double.infinity,
+            height: double.infinity,
+            excludeFromSemantics: true,
+            errorBuilder: (_, _, _) => placeholder,
+          );
     return Image(
-      image: ref.watch(embyImagePipelineProvider).image((
-        sourceId: sourceId,
-        itemId: itemId,
-        backdrop: backdrop,
-        index: index,
-        width: width,
-        height: backdrop ? (width / 1.78).ceil() : width * 3 ~/ 2,
-        revision: revision,
-      ), () => ref.read(embyDetailImageProvider(key).future)),
+      image: pipeline.image(
+        imageKey,
+        () => ref.read(embyDetailImageProvider(key).future),
+      ),
       fit: fit,
       width: double.infinity,
       height: double.infinity,
+      excludeFromSemantics: true,
       errorBuilder: (_, _, _) => placeholder,
       frameBuilder: (_, child, frame, synchronous) =>
-          frame == null ? placeholder : child,
+          frame == null ? preview : child,
     );
   }
 }

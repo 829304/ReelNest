@@ -259,109 +259,123 @@ class _OfflineLimitSheetState extends State<OfflineLimitSheet> {
       },
       child: Dialog(
         backgroundColor: p.page,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        insetPadding: const EdgeInsets.all(20),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: p.border),
+        ),
         child: SizedBox(
           width: 500,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AppSheetHeader(
-                  title: '自定义自动缓存',
-                  subtitle: '为${widget.title}设置未看剧集的离线窗口。',
-                  icon: Icon(
-                    Icons.downloading_outlined,
-                    size: 42,
-                    color: p.accent,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 16,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.card,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Row(
-                    children: [
-                      const Expanded(child: Text('保持集数')),
-                      SizedBox(
-                        width: 168,
-                        child: Row(
-                          children: [
-                            IconButton(
-                              tooltip: '减少集数',
-                              onPressed: value == 1 ? null : () => _step(-1),
-                              icon: const Icon(Icons.remove, size: 16),
-                            ),
-                            SizedBox(
-                              width: 72,
-                              child: TextField(
-                                controller: _count,
-                                autofocus: true,
-                                textAlign: TextAlign.center,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                  LengthLimitingTextInputFormatter(2),
-                                ],
-                                onChanged: (_) => setState(() {}),
-                                onSubmitted: (_) => _save(),
-                                decoration: const InputDecoration(
-                                  suffixText: '集',
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: '增加集数',
-                              onPressed: value == 99 ? null : () => _step(1),
-                              icon: const Icon(Icons.add, size: 16),
-                            ),
-                          ],
-                        ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 640),
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AppSheetHeader(
+                      title: '自定义自动缓存',
+                      subtitle: '为${widget.title}设置未看剧集的离线窗口。',
+                      icon: Icon(
+                        Icons.downloading_outlined,
+                        size: 42,
+                        color: p.accent,
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                AppInfoNote(
-                  text:
-                      'ReelNest 会把未观看队列前 ${value ?? 3} 集保持为离线缓存；已缓存或正在缓存的剧集不会重复加入任务。',
-                  icon: const Icon(Icons.info_outline, size: 16),
-                  surface: p.card,
-                  border: p.border,
-                  iconTint: p.accent,
-                  textColor: p.secondary,
-                ),
-                if (!valid)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text('请输入 1–99 集。'),
-                  ),
-                const SizedBox(height: 18),
-                AppSheetActionFooter(
-                  panelBorder: p.panelBorder,
-                  solarLightTint: p.solar,
-                  actions: [
-                    SourceSheetButton(
-                      label: '取消',
-                      outlined: true,
-                      onPressed: () => Navigator.pop(context),
                     ),
-                    SourceSheetButton(
-                      label: '保存',
-                      prominent: true,
-                      onPressed: valid ? _save : null,
+                    const SizedBox(height: 18),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 16,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.card,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          const Expanded(child: Text('保持集数')),
+                          SizedBox(
+                            width: 168,
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  tooltip: '减少集数',
+                                  onPressed: value == 1
+                                      ? null
+                                      : () => _step(-1),
+                                  icon: const Icon(Icons.remove, size: 16),
+                                ),
+                                SizedBox(
+                                  width: 72,
+                                  child: TextField(
+                                    controller: _count,
+                                    autofocus: true,
+                                    textAlign: TextAlign.center,
+                                    keyboardType: TextInputType.number,
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.digitsOnly,
+                                      LengthLimitingTextInputFormatter(2),
+                                    ],
+                                    onChanged: (_) => setState(() {}),
+                                    onSubmitted: (_) => _save(),
+                                    decoration: const InputDecoration(
+                                      suffixText: '集',
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: '增加集数',
+                                  onPressed: value == 99
+                                      ? null
+                                      : () => _step(1),
+                                  icon: const Icon(Icons.add, size: 16),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    AppInfoNote(
+                      text:
+                          'ReelNest 会把未观看队列前 ${value ?? 3} 集保持为离线缓存；已缓存或正在缓存的剧集不会重复加入任务。',
+                      icon: const Icon(Icons.info_outline, size: 16),
+                      surface: p.card,
+                      border: p.border,
+                      iconTint: p.accent,
+                      textColor: p.secondary,
+                    ),
+                    if (!valid)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text('请输入 1–99 集。'),
+                      ),
+                    const SizedBox(height: 18),
+                    AppSheetActionFooter(
+                      panelBorder: p.panelBorder,
+                      solarLightTint: p.solar,
+                      actions: [
+                        SourceSheetButton(
+                          label: '取消',
+                          outlined: true,
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                        SourceSheetButton(
+                          label: '保存',
+                          prominent: true,
+                          onPressed: valid ? _save : null,
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

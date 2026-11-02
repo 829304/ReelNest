@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/settings_surfaces.dart';
 import '../../playback/application/online_subtitle_providers.dart';
 import '../../playback/data/online_subtitle_settings_repository.dart';
@@ -142,9 +141,6 @@ class _OnlineSubtitleSettingsState
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
     final busy = _loading || _saving != null;
     return AppSettingsSection(
       title: '字幕下载',
@@ -191,41 +187,23 @@ class _OnlineSubtitleSettingsState
                 'Podnapisi 无需密钥；配置 API Key 后会同时搜索 OpenSubtitles。'
                 '本地视频的字幕保存到影片目录，远程视频仅在当前播放会话的临时目录中使用。',
           ),
-          if (busy)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.6,
-                      color: palette.selectedTint,
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    _loading ? '读取中…' : '保存中…',
-                    style: TextStyle(fontSize: 11.5, color: palette.secondary),
-                  ),
-                ],
-              ),
+          const SizedBox(height: 8),
+          AppSettingsFeedbackSlot(
+            key: ValueKey(
+              _error == null
+                  ? 'online-subtitle-settings-feedback'
+                  : 'online-subtitle-settings-error',
             ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: AppSettingsNotice(
-                key: const ValueKey('online-subtitle-settings-error'),
-                message: _error!,
-                error: true,
-                actionLabel: _saved == null ? '重新读取' : '重试保存',
-                onAction: busy
-                    ? null
-                    : () => unawaited(_saved == null ? _load() : _saveDraft()),
-              ),
-            ),
+            message: _error,
+            busyLabel: busy ? (_loading ? '读取中…' : '保存中…') : null,
+            error: _error != null,
+            actionLabel: _error == null
+                ? null
+                : (_saved == null ? '重新读取' : '重试保存'),
+            onAction: busy || _error == null
+                ? null
+                : () => unawaited(_saved == null ? _load() : _saveDraft()),
+          ),
         ],
       ),
     );
@@ -239,42 +217,18 @@ class _OnlineSubtitleSettingsState
     required String hintText,
     bool obscureText = false,
   }) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide(color: palette.border),
-    );
-    return TextField(
+    return AppSettingsTextField(
       key: key,
       controller: controller,
       focusNode: focusNode,
       enabled: enabled,
+      error: _error != null,
       obscureText: obscureText,
-      autocorrect: false,
-      enableSuggestions: false,
-      textInputAction: TextInputAction.done,
-      onEditingComplete: () {
+      hintText: hintText,
+      onSubmitted: (_) {
         focusNode.unfocus();
         unawaited(_saveDraft());
       },
-      style: const TextStyle(fontSize: 12),
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: hintText,
-        filled: true,
-        fillColor: palette.control,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 10,
-        ),
-        border: border,
-        enabledBorder: border,
-        focusedBorder: border.copyWith(
-          borderSide: BorderSide(color: palette.selectedTint, width: 1.2),
-        ),
-      ),
     );
   }
 }

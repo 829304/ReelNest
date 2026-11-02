@@ -6,6 +6,7 @@ import '../../../domain/media_source.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/settings_surfaces.dart';
+import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/tmdb_batch_providers.dart';
 import '../application/tmdb_providers.dart';
 import '../domain/tmdb_match_tolerance.dart';
@@ -265,20 +266,24 @@ class _TmdbSettingsPanelState extends ConsumerState<TmdbSettingsPanel> {
                 subtitle: '补全尚未匹配的本地电视剧和动漫',
                 icon: Icons.auto_fix_high_rounded,
                 trailing: batch.running
-                    ? OutlinedButton.icon(
+                    ? SourceSheetButton(
                         key: const ValueKey('cancel-tmdb-batch'),
+                        label: '取消',
+                        outlined: true,
+                        height: 34,
+                        horizontalPadding: 14,
                         onPressed: () =>
                             ref.read(tmdbBatchProvider.notifier).cancel(),
-                        icon: const Icon(Icons.stop_circle_outlined, size: 17),
-                        label: const Text('取消'),
                       )
-                    : FilledButton.icon(
+                    : SourceSheetButton(
                         key: const ValueKey('start-tmdb-batch'),
+                        label: '立即匹配',
+                        prominent: true,
+                        height: 34,
+                        horizontalPadding: 14,
                         onPressed: value.hasCredential
                             ? _startBatchMatch
                             : null,
-                        icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
-                        label: const Text('立即匹配'),
                       ),
               ),
               const AppSettingsDivider(),
@@ -309,13 +314,19 @@ class _TmdbSettingsPanelState extends ConsumerState<TmdbSettingsPanel> {
                 const SizedBox(height: 12),
                 _BatchMatchStatus(state: batch),
               ],
-              if (_error != null || _notice != null) ...[
-                const SizedBox(height: 12),
-                AppSettingsNotice(
-                  message: _error ?? _notice!,
-                  error: _error != null,
-                ),
-              ],
+              const SizedBox(height: 8),
+              AppSettingsFeedbackSlot(
+                key: const ValueKey('tmdb-settings-feedback'),
+                message: _error ?? _notice,
+                busyLabel:
+                    _savingCredential ||
+                        _savingLanguage ||
+                        _savingTolerance ||
+                        _savingAutomaticInterval
+                    ? '正在保存…'
+                    : null,
+                error: _error != null,
+              ),
             ],
           );
         },
@@ -462,28 +473,22 @@ class _CredentialEditor extends StatelessWidget {
     constraints: const BoxConstraints(maxWidth: 520),
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final input = TextField(
+        final input = AppSettingsTextField(
           key: const ValueKey('tmdb-credential-input'),
           controller: controller,
           enabled: !busy,
+          busy: busy,
           obscureText: obscure,
-          autocorrect: false,
-          enableSuggestions: false,
-          textInputAction: TextInputAction.done,
           onSubmitted: (_) => onSave(),
-          decoration: InputDecoration(
-            hintText: configured
-                ? '已配置；输入新凭据以替换'
-                : 'API Key 或 Read Access Token',
-            suffixIcon: IconButton(
-              tooltip: obscure ? '显示凭据' : '隐藏凭据',
-              onPressed: busy ? null : onToggleVisibility,
-              icon: Icon(
-                obscure
-                    ? Icons.visibility_outlined
-                    : Icons.visibility_off_outlined,
-                size: 18,
-              ),
+          hintText: configured ? '已配置；输入新凭据以替换' : 'API Key 或 Read Access Token',
+          suffixIcon: IconButton(
+            tooltip: obscure ? '显示凭据' : '隐藏凭据',
+            onPressed: busy ? null : onToggleVisibility,
+            icon: Icon(
+              obscure
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 18,
             ),
           ),
         );
@@ -493,15 +498,21 @@ class _CredentialEditor extends StatelessWidget {
           alignment: WrapAlignment.end,
           children: [
             if (configured)
-              TextButton(
+              SourceSheetButton(
                 key: const ValueKey('clear-tmdb-credential'),
+                label: '清除',
+                outlined: true,
+                height: 34,
+                horizontalPadding: 12,
                 onPressed: busy ? null : onClear,
-                child: const Text('清除'),
               ),
-            FilledButton(
+            SourceSheetButton(
               key: const ValueKey('save-tmdb-credential'),
+              label: busy ? '保存中…' : '保存',
+              prominent: true,
+              height: 34,
+              horizontalPadding: 12,
               onPressed: busy ? null : onSave,
-              child: Text(busy ? '保存中…' : '保存'),
             ),
           ],
         );
@@ -538,32 +549,28 @@ class _LanguageEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 300),
       child: Row(
         children: [
           Expanded(
-            child: TextField(
+            child: AppSettingsTextField(
               key: const ValueKey('tmdb-language-input'),
               controller: controller,
               focusNode: focusNode,
               enabled: !busy,
-              textInputAction: TextInputAction.done,
               onSubmitted: (_) => onSave(),
-              decoration: const InputDecoration(hintText: 'zh-CN'),
+              hintText: 'zh-CN',
             ),
           ),
           const SizedBox(width: 8),
-          OutlinedButton(
+          SourceSheetButton(
             key: const ValueKey('save-tmdb-language'),
+            label: busy ? '保存中…' : '保存',
+            outlined: true,
+            height: 34,
+            horizontalPadding: 12,
             onPressed: busy ? null : onSave,
-            style: OutlinedButton.styleFrom(
-              side: BorderSide(color: palette.border),
-            ),
-            child: Text(busy ? '保存中…' : '保存'),
           ),
         ],
       ),

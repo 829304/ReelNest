@@ -43,7 +43,7 @@ class AppConfirmationDialog extends StatelessWidget {
       elevation: 0,
       insetPadding: const EdgeInsets.all(16),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         side: BorderSide(color: palette.border),
       ),
       child: ConstrainedBox(
@@ -132,23 +132,14 @@ class AppConfirmationDialog extends StatelessWidget {
                     onPressed: () => Navigator.pop(context, false),
                   ),
                   if (destructive)
-                    FilledButton(
+                    SourceSheetButton(
                       key: const ValueKey('app-confirmation-confirm'),
+                      label: confirmLabel,
+                      danger: true,
+                      prominent: true,
+                      height: 36,
+                      horizontalPadding: 15,
                       onPressed: () => Navigator.pop(context, true),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 15),
-                        backgroundColor: theme.colorScheme.error,
-                        foregroundColor: theme.colorScheme.onError,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(11),
-                        ),
-                        textStyle: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      child: Text(confirmLabel),
                     )
                   else
                     SourceSheetButton(

@@ -145,7 +145,12 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                 tasks.values.where(cacheTaskActive).length +
                 scans.values.where((scan) => scan.busy).length +
                 markerTasks.where((task) => task.active).length;
+            final busyScanIds = scans.entries
+                .where((entry) => entry.value.busy)
+                .map((entry) => entry.key)
+                .toList(growable: false);
             return PageContent(
+              storageKey: const PageStorageKey('task-center-scroll'),
               title: '任务中心',
               subtitle: '查看扫描、文件更新和服务同步进度。',
               header: DashboardPageHeader(
@@ -153,11 +158,27 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                 subtitle: '查看扫描、文件更新和服务同步进度。',
                 icon: const _TaskCenterIcon(),
                 actions: [
+                  if (busyScanIds.isNotEmpty)
+                    SourceSheetButton(
+                      label: '取消扫描',
+                      icon: const Icon(Icons.stop_circle_outlined, size: 15),
+                      danger: true,
+                      outlined: true,
+                      onPressed: () {
+                        final controller = ref.read(
+                          sourceScansProvider.notifier,
+                        );
+                        for (final id in busyScanIds) {
+                          controller.cancel(id);
+                        }
+                      },
+                    ),
                   if (tasks.values.any((t) => !cacheTaskActive(t)) ||
                       scans.values.any((s) => !s.busy) ||
                       markerTasks.any((task) => !task.active))
                     SourceSheetButton(
                       label: '清除记录',
+                      danger: true,
                       outlined: true,
                       onPressed: () => unawaited(
                         _run(() async {
@@ -174,7 +195,7 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
               children: [
                 if (_error != null || markerAnalysis.historyError != null)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.only(bottom: 12),
                     child: AppInlineNotice(
                       message: _error ?? markerAnalysis.historyError!,
                       kind: AppFeedbackKind.error,
@@ -189,9 +210,9 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                 else ...[
                   DashboardSectionHeading(
                     title: '任务记录',
-                    subtitle: '任务记录 · $total 项',
+                    subtitle: '运行中任务优先显示，完成与失败记录保留在下方。',
                     icon: Icons.history_rounded,
-                    badge: activeCount == 0 ? '当前空闲' : '$activeCount 项活动任务',
+                    badge: '$total 项${activeCount == 0 ? ' · 当前空闲' : ''}',
                   ),
                   for (final active in [true, false]) ...[
                     for (final entry in scans.entries.where(
@@ -400,10 +421,11 @@ class _TaskRow extends StatelessWidget {
       padding: const EdgeInsets.all(13),
       radius: 15,
       accent: active ? tint : null,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scaled = MediaQuery.textScalerOf(context).scale(13) > 18;
+          final compact = constraints.maxWidth < 560 || scaled;
+          final leading = Container(
             width: 38,
             height: 38,
             decoration: BoxDecoration(
@@ -411,60 +433,94 @@ class _TaskRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(icon, size: 20, color: tint),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    DashboardStatusBadge(
-                      label: state,
-                      tint: tint,
-                      icon: _taskStateIcon(state, active),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 7),
-                if (active) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 5,
-                      color: tint,
-                      backgroundColor: tint.withValues(alpha: .13),
+          );
+          final content = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 7),
+                  DashboardStatusBadge(
+                    label: state,
+                    tint: tint,
+                    icon: _taskStateIcon(state, active),
+                  ),
                 ],
-                Text(
+              ),
+              const SizedBox(height: 7),
+              SizedBox(
+                height: 5,
+                child: active
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 5,
+                          color: tint,
+                          backgroundColor: tint.withValues(alpha: .13),
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 7),
+              Tooltip(
+                message: detail,
+                child: Text(
                   detail,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: p.secondary),
                 ),
+              ),
+            ],
+          );
+          final actionBlock = FocusTraversalGroup(
+            policy: ReadingOrderTraversalPolicy(),
+            child: Wrap(spacing: 6, runSpacing: 6, children: actions),
+          );
+          if (compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    leading,
+                    const SizedBox(width: 12),
+                    Expanded(child: content),
+                  ],
+                ),
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Align(alignment: Alignment.centerRight, child: actionBlock),
+                ],
               ],
-            ),
-          ),
-          if (actions.isNotEmpty) ...[
-            const SizedBox(width: 10),
-            Wrap(spacing: 6, children: actions),
-          ],
-        ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              leading,
+              const SizedBox(width: 12),
+              Expanded(child: content),
+              if (actions.isNotEmpty) ...[
+                const SizedBox(width: 10),
+                actionBlock,
+              ],
+            ],
+          );
+        },
       ),
     );
   }

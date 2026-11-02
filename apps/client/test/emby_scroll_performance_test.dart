@@ -170,6 +170,10 @@ void main() {
       expect(posterDecodeSize(150, 1), (width: 192, height: 288));
       expect(posterDecodeSize(150, 2), (width: 320, height: 480));
       expect(posterDecodeSize(151, 2), posterDecodeSize(150, 2));
+      expect(posterDecodeSize(150, 1, minimumWidth: posterGridDecodeWidth), (
+        width: 512,
+        height: 768,
+      ));
       expect(posterDecodeSize(3000, 2), (width: 2048, height: 3072));
     },
   );
@@ -261,7 +265,11 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 30));
       });
       await tester.pump();
-      final target = posterDecodeSize(150, tester.view.devicePixelRatio);
+      final target = posterDecodeSize(
+        150,
+        tester.view.devicePixelRatio,
+        minimumWidth: posterGridDecodeWidth,
+      );
       expect(pipeline.keys.last.width, target.width);
       expect(pipeline.keys.last.height, target.height);
       final before = tester.widget<LocalMediaArtwork>(

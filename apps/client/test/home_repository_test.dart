@@ -158,6 +158,27 @@ void main() {
     },
   );
 
+  test(
+    'local batch watchlist and rating update every selected identity',
+    () async {
+      await seed(local, 'one');
+      await seed(local, 'two');
+      final selected = [
+        (sourceId: local.id, localId: 'one'),
+        (sourceId: local.id, localId: 'two'),
+      ];
+      await prefs.setWatchlistMany(selected, true);
+      await prefs.setRatingMany(selected, 4);
+      for (final id in selected) {
+        final value = await prefs.read(id);
+        expect(value.watchlist, isTrue);
+        expect(value.rating, 4);
+      }
+      await prefs.setRatingMany(selected, null);
+      expect((await prefs.read(selected.first)).rating, isNull);
+    },
+  );
+
   test('private descendants, photo/music sources, music classification and unselected libraries never leak', () async {
     await seed(local, 'vault', type: 'private');
     await seed(

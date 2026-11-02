@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../ui/theme/app_palette.dart';
 import '../ui/theme/design_tokens.dart';
+
+typedef AppSidebarContextMenuCallback = void Function(Offset globalPosition);
+
+class _OpenSidebarContextMenuIntent extends Intent {
+  const _OpenSidebarContextMenuIntent();
+}
 
 /// Lets adjacent rows hand hover ownership to each other without leaving two
 /// fading pills behind. Selection remains owned by the route and is never
@@ -165,7 +172,8 @@ class AppSidebarRow extends StatefulWidget {
     this.indented = false,
     this.trailing,
     this.emphasized = false,
-    this.onSecondaryTapDown,
+    this.onContextMenu,
+    this.autofocus = false,
     super.key,
   });
 
@@ -176,7 +184,8 @@ class AppSidebarRow extends StatefulWidget {
   final bool indented;
   final Widget? trailing;
   final bool emphasized;
-  final GestureTapDownCallback? onSecondaryTapDown;
+  final AppSidebarContextMenuCallback? onContextMenu;
+  final bool autofocus;
 
   @override
   State<AppSidebarRow> createState() => _AppSidebarRowState();
@@ -227,6 +236,14 @@ class _AppSidebarRowState extends State<AppSidebarRow> {
     });
   }
 
+  void _openKeyboardContextMenu() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    widget.onContextMenu?.call(
+      box.localToGlobal(Offset(box.size.width / 2, box.size.height / 2)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.appPalette;
@@ -255,128 +272,165 @@ class _AppSidebarRowState extends State<AppSidebarRow> {
       padding: EdgeInsets.only(
         left: widget.indented ? DesignTokens.sidebarChildIndent : 0,
       ),
-      child: Semantics(
-        button: interactive,
-        selected: widget.selected,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: interactive ? _handleTap : null,
-            onSecondaryTapDown: widget.onSecondaryTapDown,
-            onHover: _handleHover,
-            onFocusChange: (value) => setState(() => _focused = value),
-            onHighlightChanged: (value) => setState(() => _pressed = value),
-            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-            borderRadius: BorderRadius.circular(DesignTokens.sidebarPillRadius),
-            child: AnimatedOpacity(
-              opacity: _pressed ? .82 : (interactive ? 1 : .5),
-              duration: reduceMotion ? Duration.zero : DesignTokens.fastMotion,
-              child: Stack(
-                children: [
-                  AnimatedContainer(
-                    duration: backgroundDuration,
-                    curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: DesignTokens.sidebarRowHorizontal,
-                      vertical: DesignTokens.sidebarRowVertical,
-                    ),
-                    decoration: BoxDecoration(
-                      color: showSelected
-                          ? null
-                          : showHover
-                          ? palette.hoverFill.withValues(
-                              alpha: _pressed ? .95 : .82,
-                            )
-                          : Colors.transparent,
-                      gradient: showSelected
-                          ? LinearGradient(
-                              colors: [
-                                DesignTokens.blue.withValues(
-                                  alpha: dark ? .22 : .14,
+      child: Shortcuts(
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.f10, shift: true):
+              _OpenSidebarContextMenuIntent(),
+          SingleActivator(LogicalKeyboardKey.contextMenu):
+              _OpenSidebarContextMenuIntent(),
+        },
+        child: Actions(
+          actions: {
+            _OpenSidebarContextMenuIntent:
+                CallbackAction<_OpenSidebarContextMenuIntent>(
+                  onInvoke: (_) {
+                    _openKeyboardContextMenu();
+                    return null;
+                  },
+                ),
+          },
+          child: Semantics(
+            button: interactive,
+            selected: widget.selected,
+            enabled: interactive,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                autofocus: widget.autofocus,
+                onTap: interactive ? _handleTap : null,
+                onSecondaryTapDown: widget.onContextMenu == null
+                    ? null
+                    : (details) =>
+                          widget.onContextMenu!(details.globalPosition),
+                onHover: _handleHover,
+                onFocusChange: (value) => setState(() => _focused = value),
+                onHighlightChanged: (value) => setState(() => _pressed = value),
+                overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+                borderRadius: BorderRadius.circular(
+                  DesignTokens.sidebarPillRadius,
+                ),
+                child: AnimatedOpacity(
+                  opacity: _pressed ? .82 : (interactive ? 1 : .5),
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : DesignTokens.fastMotion,
+                  child: Stack(
+                    children: [
+                      AnimatedContainer(
+                        duration: backgroundDuration,
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: DesignTokens.sidebarRowHorizontal,
+                          vertical: DesignTokens.sidebarRowVertical,
+                        ),
+                        decoration: BoxDecoration(
+                          color: showSelected
+                              ? null
+                              : showHover
+                              ? palette.hoverFill.withValues(
+                                  alpha: _pressed ? .95 : .82,
+                                )
+                              : Colors.transparent,
+                          gradient: showSelected
+                              ? LinearGradient(
+                                  colors: [
+                                    DesignTokens.blue.withValues(
+                                      alpha: dark ? .22 : .14,
+                                    ),
+                                    DesignTokens.pink.withValues(
+                                      alpha: dark ? .16 : .10,
+                                    ),
+                                  ],
+                                )
+                              : null,
+                          borderRadius: BorderRadius.circular(
+                            DesignTokens.sidebarPillRadius,
+                          ),
+                          border: showSelected
+                              ? Border.all(
+                                  color: DesignTokens.blue.withValues(
+                                    alpha: dark ? .28 : .18,
+                                  ),
+                                  width: .8,
+                                )
+                              : null,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: widget.leading is AppSidebarIconChip
+                                  ? 28
+                                  : 18,
+                              height: widget.leading is AppSidebarIconChip
+                                  ? 28
+                                  : 18,
+                              child: IconTheme(
+                                data: IconThemeData(
+                                  size: 18,
+                                  color: widget.selected
+                                      ? palette.iconGlyph
+                                      : palette.secondary,
                                 ),
-                                DesignTokens.pink.withValues(
-                                  alpha: dark ? .16 : .10,
-                                ),
-                              ],
-                            )
-                          : null,
-                      borderRadius: BorderRadius.circular(
-                        DesignTokens.sidebarPillRadius,
-                      ),
-                      border: showSelected
-                          ? Border.all(
-                              color: DesignTokens.blue.withValues(
-                                alpha: dark ? .28 : .18,
+                                child: widget.leading,
                               ),
-                              width: .8,
-                            )
-                          : null,
-                    ),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: widget.leading is AppSidebarIconChip ? 28 : 18,
-                          height: widget.leading is AppSidebarIconChip
-                              ? 28
-                              : 18,
-                          child: IconTheme(
-                            data: IconThemeData(
-                              size: 18,
-                              color: widget.selected
-                                  ? palette.iconGlyph
-                                  : palette.secondary,
                             ),
-                            child: widget.leading,
-                          ),
-                        ),
-                        const SizedBox(width: DesignTokens.sidebarRowGap),
-                        Expanded(
-                          child: Text(
-                            widget.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: widget.selected
-                                  ? palette.iconGlyph
-                                  : widget.emphasized
-                                  ? palette.body
-                                  : palette.secondary,
-                              fontSize: DesignTokens.sidebarItemFont,
-                              height: 1.2,
-                              fontWeight: widget.selected || widget.emphasized
-                                  ? FontWeight.bold
-                                  : FontWeight.w600,
+                            const SizedBox(width: DesignTokens.sidebarRowGap),
+                            Expanded(
+                              child: Tooltip(
+                                message: widget.label,
+                                waitDuration: const Duration(milliseconds: 650),
+                                child: Text(
+                                  widget.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: widget.selected
+                                        ? palette.iconGlyph
+                                        : widget.emphasized
+                                        ? palette.body
+                                        : palette.secondary,
+                                    fontSize: DesignTokens.sidebarItemFont,
+                                    height: 1.2,
+                                    fontWeight:
+                                        widget.selected || widget.emphasized
+                                        ? FontWeight.bold
+                                        : FontWeight.w600,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        if (widget.trailing case final trailing?) ...[
-                          const SizedBox(width: 6),
-                          trailing,
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (_focused)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: AnimatedContainer(
-                          duration: reduceMotion
-                              ? Duration.zero
-                              : DesignTokens.fastMotion,
-                          margin: const EdgeInsets.all(1),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(
-                              DesignTokens.sidebarPillRadius - 1,
-                            ),
-                            border: Border.all(
-                              color: DesignTokens.blue.withValues(alpha: .72),
-                              width: 1.2,
-                            ),
-                          ),
+                            if (widget.trailing case final trailing?) ...[
+                              const SizedBox(width: 6),
+                              trailing,
+                            ],
+                          ],
                         ),
                       ),
-                    ),
-                ],
+                      if (_focused)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: AnimatedContainer(
+                              duration: reduceMotion
+                                  ? Duration.zero
+                                  : DesignTokens.fastMotion,
+                              margin: const EdgeInsets.all(1),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  DesignTokens.sidebarPillRadius - 1,
+                                ),
+                                border: Border.all(
+                                  color: DesignTokens.blue.withValues(
+                                    alpha: .72,
+                                  ),
+                                  width: 1.2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -393,7 +447,7 @@ class AppSidebarGroupHeader extends StatelessWidget {
     required this.expanded,
     required this.onTap,
     this.count = 0,
-    this.onSecondaryTapDown,
+    this.onContextMenu,
     super.key,
   });
 
@@ -402,7 +456,7 @@ class AppSidebarGroupHeader extends StatelessWidget {
   final bool expanded;
   final VoidCallback? onTap;
   final int count;
-  final GestureTapDownCallback? onSecondaryTapDown;
+  final AppSidebarContextMenuCallback? onContextMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -412,7 +466,7 @@ class AppSidebarGroupHeader extends StatelessWidget {
       emphasized: true,
       leading: leading,
       onTap: onTap,
-      onSecondaryTapDown: onSecondaryTapDown,
+      onContextMenu: onContextMenu,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

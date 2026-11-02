@@ -661,6 +661,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                                           20 * (columns - 1)) /
                                       columns,
                                   MediaQuery.devicePixelRatioOf(context),
+                                  minimumWidth: posterGridDecodeWidth,
                                 );
                                 return SliverGrid.builder(
                                   gridDelegate:

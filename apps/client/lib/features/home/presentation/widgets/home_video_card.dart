@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../sources/data/artwork_image_pipeline.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
 import '../../../playback/application/marker_analysis_providers.dart';
 import '../../../../domain/media.dart';
@@ -176,6 +177,9 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
                     source: video.source,
                     item: item,
                     backdrop: widget.progress,
+                    minimumDecodeWidth: widget.progress
+                        ? homeBackdropDecodeWidth
+                        : homePosterDecodeWidth,
                     placeholder: _GlyphPlaceholder(
                       video: video,
                       landscape: widget.progress,

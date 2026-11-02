@@ -26,6 +26,7 @@ import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/app_menu_control.dart';
+import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 
 import 'support/tmdb_fixture.dart';
 
@@ -353,7 +354,7 @@ void main() {
         find.byKey(const ValueKey('tmdb-automatic-match-interval')),
       );
 
-      final start = tester.widget<FilledButton>(
+      final start = tester.widget<SourceSheetButton>(
         find.byKey(const ValueKey('start-tmdb-batch')),
       );
       expect(start.onPressed, isNull);

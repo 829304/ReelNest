@@ -13,7 +13,9 @@ class SourceSheetButton extends StatefulWidget {
     this.icon,
     this.prominent = false,
     this.outlined = false,
+    this.danger = false,
     this.autofocus = false,
+    this.focusNode,
     this.height = 41,
     this.horizontalPadding = 18,
     super.key,
@@ -23,7 +25,9 @@ class SourceSheetButton extends StatefulWidget {
   final Widget? icon;
   final bool prominent;
   final bool outlined;
+  final bool danger;
   final bool autofocus;
+  final FocusNode? focusNode;
   final double height;
   final double horizontalPadding;
 
@@ -72,7 +76,12 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
     final pressed = enabled && _states.value.contains(WidgetState.pressed);
     final hovered = enabled && _states.value.contains(WidgetState.hovered);
     final focused = enabled && _states.value.contains(WidgetState.focused);
-    final foreground = widget.prominent ? Colors.white : palette.secondary;
+    final dangerTint = Color(palette.dark ? 0xFFFF8E8E : 0xFFD92D20);
+    final foreground = widget.prominent
+        ? Colors.white
+        : widget.danger
+        ? dangerTint
+        : palette.secondary;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Opacity(
       opacity: enabled ? 1 : .5,
@@ -83,13 +92,18 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             color: widget.prominent
-                ? null
+                ? (widget.danger ? dangerTint : null)
+                : widget.danger
+                ? dangerTint.withValues(alpha: palette.dark ? .13 : .075)
                 : (widget.outlined ? palette.card : palette.control),
-            gradient: widget.prominent ? palette.prominentGradient : null,
+            gradient: widget.prominent && !widget.danger
+                ? palette.prominentGradient
+                : null,
           ),
           child: TextButton(
             statesController: _states,
             autofocus: widget.autofocus,
+            focusNode: widget.focusNode,
             onPressed: widget.onPressed,
             style: ButtonStyle(
               foregroundColor: WidgetStatePropertyAll(foreground),
@@ -112,15 +126,19 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
               splashFactory: NoSplash.splashFactory,
               overlayColor: WidgetStateProperty.resolveWith(
                 (states) => states.contains(WidgetState.pressed)
-                    ? Colors.black.withValues(alpha: .07)
+                    ? (widget.danger && !widget.prominent
+                          ? dangerTint.withValues(alpha: .13)
+                          : Colors.black.withValues(alpha: .07))
                     : states.contains(WidgetState.hovered)
-                    ? Colors.black.withValues(alpha: .035)
+                    ? (widget.danger && !widget.prominent
+                          ? dangerTint.withValues(alpha: .07)
+                          : Colors.black.withValues(alpha: .035))
                     : Colors.transparent,
               ),
               side: WidgetStatePropertyAll(
                 BorderSide(
                   color: focused
-                      ? palette.selectedTint
+                      ? (widget.danger ? dangerTint : palette.selectedTint)
                       : widget.prominent
                       ? Colors.white.withValues(
                           alpha: hovered || pressed ? .30 : .18,

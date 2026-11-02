@@ -25,6 +25,36 @@ typedef _ArtworkIdentity = ({
   int index,
   int revision,
 });
+
+/// MediaLib's poster wall decodes its 256x384 point target into a 2x pixel
+/// bucket. Keeping the same floor prevents a card from becoming soft when it
+/// is enlarged by hover, moved to a denser display, or rendered between DPI
+/// changes. Smaller non-grid artwork can continue to use its measured size.
+const posterGridDecodeWidth = 512;
+
+/// MediaLib gives its 158x236 home poster card an explicit 2x target before
+/// the shared artwork cache applies its own 2x pixel scale. The 64px bucket
+/// resolves that path to roughly 640 physical pixels wide.
+const homePosterDecodeWidth = 640;
+
+/// The 236x138 continue-watching card resolves to the original cache's 960px
+/// maximum bucket. Backdrops remain bounded by the same shared image cache.
+const homeBackdropDecodeWidth = 960;
+
+/// Compact 40x60 search rows still need a small 2x reserve on a 1x desktop,
+/// without forcing them through the much larger poster-wall bucket.
+const searchPosterDecodeWidth = 128;
+
+/// A 320pt landscape detail hero resolves to a 640px-wide source in MediaLib.
+const detailBackdropDecodeWidth = 640;
+
+/// MediaLib renders its 120x68 episode thumbnail at a 2x pixel target. The
+/// 64px bucket therefore resolves to 256 physical pixels wide.
+const episodeThumbnailDecodeWidth = 256;
+
+/// The URL source manager's 64x40 row uses an explicit 128x80 point cache
+/// target before the original cache applies its 2x pixel scale.
+const sourceRowThumbnailDecodeWidth = 256;
 _ArtworkIdentity _identity(ArtworkImageKey key) => (
   sourceId: key.sourceId,
   itemId: key.itemId,
@@ -37,12 +67,14 @@ _ArtworkIdentity _identity(ArtworkImageKey key) => (
 /// high-DPI displays. Visible posters and their warmup must use the same key.
 ({int width, int height}) posterDecodeSize(
   double logicalWidth,
-  double pixelRatio,
-) {
+  double pixelRatio, {
+  int minimumWidth = 64,
+}) {
   final pixels = logicalWidth.isFinite && logicalWidth > 0
       ? logicalWidth * pixelRatio
       : 512.0;
-  final width = ((pixels / 64).ceil() * 64).clamp(64, 2048);
+  final floor = minimumWidth.clamp(64, 2048);
+  final width = ((pixels / 64).ceil() * 64).clamp(floor, 2048);
   return (width: width, height: width * 3 ~/ 2);
 }
 

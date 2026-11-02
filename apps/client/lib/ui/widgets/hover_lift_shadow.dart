@@ -83,34 +83,45 @@ class _HoverLiftShadowState extends State<HoverLiftShadow> {
     controller: _controller,
     overlayChildBuilder: (context) {
       final reduceMotion = MediaQuery.disableAnimationsOf(context);
-      return CompositedTransformFollower(
-        link: _link,
-        showWhenUnlinked: false,
-        child: ExcludeSemantics(
-          child: IgnorePointer(
-            child: SizedBox.fromSize(
-              size: _size,
-              child: AnimatedOpacity(
-                opacity: _paintActive ? 1 : 0,
-                duration: reduceMotion ? Duration.zero : _motion,
-                curve: Curves.easeOutCubic,
-                child: AnimatedScale(
-                  scale: _paintActive && !reduceMotion ? widget.scale : 1,
-                  alignment: Alignment.bottomCenter,
+      return Positioned(
+        left: 0,
+        top: 0,
+        width: _size.width,
+        height: _size.height,
+        child: CompositedTransformFollower(
+          link: _link,
+          showWhenUnlinked: false,
+          child: ExcludeSemantics(
+            child: IgnorePointer(
+              child: SizedBox.fromSize(
+                size: _size,
+                child: AnimatedOpacity(
+                  opacity: _paintActive ? 1 : 0,
                   duration: reduceMotion ? Duration.zero : _motion,
                   curve: Curves.easeOutCubic,
-                  child: DecoratedBox(
-                    key: const ValueKey('media-card-hover-overlay-shadow'),
-                    decoration: BoxDecoration(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(widget.cornerRadius),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: .18),
-                          blurRadius: 22,
-                          offset: const Offset(0, 8),
+                  child: AnimatedScale(
+                    scale: _paintActive && !reduceMotion ? widget.scale : 1,
+                    alignment: Alignment.bottomCenter,
+                    duration: reduceMotion ? Duration.zero : _motion,
+                    curve: Curves.easeOutCubic,
+                    child: ClipPath(
+                      clipper: _OutsideCardClipper(widget.cornerRadius),
+                      child: DecoratedBox(
+                        key: const ValueKey('media-card-hover-overlay-shadow'),
+                        decoration: BoxDecoration(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(
+                            widget.cornerRadius,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: .18),
+                              blurRadius: 22,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -126,4 +137,22 @@ class _HoverLiftShadowState extends State<HoverLiftShadow> {
       child: widget.child,
     ),
   );
+}
+
+// The overlay is above the poster. Paint only its exterior shadow, never the
+// filled shadow silhouette over the artwork itself.
+class _OutsideCardClipper extends CustomClipper<Path> {
+  const _OutsideCardClipper(this.radius);
+  final double radius;
+  @override
+  Path getClip(Size size) => Path.combine(
+    PathOperation.difference,
+    Path()..addRect((Offset.zero & size).inflate(80)),
+    Path()..addRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)),
+    ),
+  );
+  @override
+  bool shouldReclip(_OutsideCardClipper oldClipper) =>
+      radius != oldClipper.radius;
 }

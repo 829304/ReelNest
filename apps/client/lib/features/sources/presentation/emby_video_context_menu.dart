@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../ui/widgets/app_feedback.dart';
+import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../playback/application/playback_providers.dart';
 import '../../playback/data/player_preferences_repository.dart';
 import '../application/emby_library_providers.dart';
@@ -179,11 +180,14 @@ class _EmbyVideoContextMenuState extends ConsumerState<EmbyVideoContextMenu> {
           child: const Text('评级'),
         ),
       ],
-      builder: (context, controller, _) => GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onSecondaryTapDown: (event) =>
-            controller.open(position: event.localPosition),
-        child: widget.child,
+      builder: (context, controller, _) => ContextMenuShortcut(
+        controller: controller,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapDown: (event) =>
+              controller.open(position: event.localPosition),
+          child: widget.child,
+        ),
       ),
     );
   }

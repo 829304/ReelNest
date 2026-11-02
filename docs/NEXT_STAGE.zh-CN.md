@@ -1,12 +1,78 @@
 # 当前阶段与历史实施记录
 
+## 2026-11-02 前端 P0 收口：健康/任务中心与共享弹窗（自动化通过）
+
+- 健康中心 loading/error/empty 状态改为原版稳定高度状态面。任务中心增加页头取消扫描、危险态清除记录、运行中任务优先说明、总数 badge、固定进度槽位，以及适配窄窗口和200%文字缩放的响应式任务行；本轮不改变任务业务规则。
+- 公共 `AppInlineNotice` 操作统一使用 `SourceSheetButton`，窄窗口/高文字缩放时自动换行；确认框危险操作统一使用危险按钮。来源别名和自动缓存弹窗补齐22px圆角、边框、透明 surface tint、窗口 inset，并支持高缩放下滚动内容。
+- 全局自动化覆盖 sidebar/settings/sources/health/task/dialog，包含浅深色、Windows/macOS/Linux Flutter平台变体、200%文字缩放和高 DPI：73 tests passed。定向 `analyze` 覆盖11项，0 issues。
+- Windows Release 构建成功，产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`，耗时52.1秒。
+- 以上是自动化平台变体覆盖，不代表 macOS/Linux 真机验收完成；本记录未声称跨平台原生 UI 验收通过。
+
+## 2026-11-01 设置页原版对齐 P0（Windows 自动化与交付验证通过）
+
+- 对照 `E:/workspace/829304/MediaLib/MediaLib/Views/SettingsView.swift`，把当前已实现的设置模块按原版可用顺序组织：外观 → 视频播放与缓存 → 媒体库更新 → 元数据与匹配 → 字幕下载 → 数据/存储/诊断。音乐、缩略图、隐私、关于等未实现项目未标成已完成；本批未新增功能、未改默认值或业务规则。
+- 公共设置表面统一固定172px页头和122px模糊遮罩，内容最大宽度860px；沿用原版28/50左缩进、54px图标、18px圆角卡片。设置控件使用共享 `AppMenuControl`、`AppSettingsTextField`、`SourceSheetButton` 和固定高度 `AppSettingsFeedbackSlot`；长路径截断并提供 Tooltip，窄屏与高文字缩放响应式适配。
+- 下拉支持 Menu/Shift+F10，方向键、Enter、Space 和 Escape 沿用 Flutter 菜单/控件行为。设置页切换返回后恢复滚动位置及最后输入焦点；外部播放器/缓存目录选择器、清理确认弹窗关闭后将焦点还给触发按钮。Reduce Motion 下关闭设置页相关过渡。
+- 验证：设置定向组合59/59；全项目 `flutter analyze` 0 issues。完整 `flutter test` 最终1307 passed / 15 skipped / 0 failed。首轮唯一失败为 TMDB 测试仍将新 `SourceSheetButton` 强转成旧 `FilledButton`；修正测试后完整重跑通过。Windows Release42.9秒；2026-11-01 22:59:13.8929457 +08 五秒 hidden smoke responding=true、closedNormally=true、ExitCode=0。
+- Windows 发行打包白名单规则经核对：仅允许 `reelnest.exe`、`*.dll`、`data/`，排除登录态、缓存及 PDB。`git diff --check` 无空白错误，仅有既有 CRLF 提示。
+- Windows 自动化/Release/smoke 验证通过；Flutter Windows/macOS/Linux platform variant 不等于 macOS/Linux 原生验收。真实可见 UI、实体键鼠、三平台高 DPI 实机及长服务器名称真实数据仍待验收。详见[原版一致性审计](design/ORIGINAL_PARITY_AUDIT.zh-CN.md#2026-11-01-设置页原版对齐-p0状态)。
+
+## 2026-11-01 桌面外壳与侧边栏 P0（Windows 验证通过）
+
+- 对照原版 `ContentView.swift` 保持侧栏宽度最小236、默认252、最大272，子项缩进22，以及原分组、行距、圆角与颜色规则。`AppSidebarRow` 为 hover、press、selected、focus、disabled 提供明确状态，长标签显示 Tooltip。
+- 左下 `SidebarStatusCard` 按 text scale 1.0–2.0 使用稳定58–80px高度，轮换和进度更新不改变侧栏列表位置。桌面侧栏支持隐藏/恢复，保留当前路由、来源子树、Emby展开态、滚动控制器与用户调整的宽度；Reduce Motion 下折叠/恢复动画时长为零。
+- 远程目录读取失败后的重试入口改用统一侧栏行。ReadingOrder 支持方向键与 Enter/Space；行菜单支持鼠标右键、Menu、Shift+F10，弹出菜单 Escape 由 Flutter 菜单默认行为关闭。导航结构、来源业务及照片/音乐范围未改变。
+- 自动化覆盖明暗主题、1088×720、2× DPR、200% text scale 和 Windows/macOS/Linux Flutter 平台变体。定向 app/sidebar status/Emby startup/navigation 共65项通过；全量 `flutter test` 为1299 passed / 15 skipped / 0 failed；`flutter analyze` clean。Windows Release51.9秒成功；2026-11-01 22:11:36.1965852 +08 五秒 hidden smoke responding=true、closedNormally=true、exitCode=0。
+- 本批 Windows 与自动化验证通过；未完成人工可见视觉、实体键鼠、高 DPI 实机、真实服务器及 macOS/Linux 原生验收。Flutter 平台变体不代表三平台原生验收。详见[原版一致性审计](design/ORIGINAL_PARITY_AUDIT.zh-CN.md#2026-11-01-桌面外壳与侧边栏-p0状态)。
+
+## 2026-11-01 来源管理 SourceRow P0（Windows 定向交付验证通过）
+
+- 对照原版 `E:/workspace/829304/MediaLib/Sources/MediaLib/Views/SourcesView.swift`，重构本地、URL、Emby、Jellyfin、Plex 来源行。统一状态徽标覆盖可访问/不可访问、链接健康、等待扫描/同步、正在扫描/同步、扫描/同步失败与取消。
+- 扫描/同步进度显示为行底部不占布局的3px进度线；进度、消息和路径共用固定详情槽，状态显隐不改变行高。标题/状态/类型徽标响应式排布；窄窗口或大字号时状态另起一行，长名称/长路径单行截断并提供 Tooltip，200%文字缩放回归通过。远程标题继续显示 Emby/Jellyfin/Plex，别名仍显示在侧栏，避免重复。
+- 设置/管理、扫描/同步/取消、编辑名称、重新定位、重新认证和移除统一收进“来源操作”菜单；行内保留单一菜单按钮，支持鼠标、右键、Menu键和 Shift+F10。远程移除文案为“断开并移除”，仍调用已有移除确认流程，不新增断连协议或改变数据规则。
+- 行状态沿用原版意图：hover 上浮柔影；按压无阴影、压低并填色；键盘焦点1.6px强调描边；工作中使用低强度选中底色；Reduce Motion 下不位移。本地/URL/远程共用同一交互骨架，各自原有业务能力保持不变。
+- 验证：新增 SourceRow 专项4/4；来源/连接/队列/生命周期组合57/57；Emby导航、明暗主题与 Windows/macOS/Linux Flutter 平台变体组合32/32；全量1291 passed / 15 skipped / 0 failed；`flutter analyze` clean；`git diff --check` 无空白错误（仅既有 CRLF 提示）。Windows Release47.1秒；2026-11-01 17:24:01 +08 hidden smoke 5秒，窗口响应、正常关闭、ExitCode 0。未操作用户鼠标，未清理数据。
+- 自动化和 Windows Release/smoke 验证通过；真实可见 UI/实体键鼠、真实服务器、高 DPI 人工视觉及 macOS/Linux 原生验收仍待。Flutter 平台变体不等同原生平台验收。
+
+## 2026-11-01 详情页次级图片清晰度与加载稳定性 P0（Windows 验证通过）
+
+- 剧集行120×68pt缩略图按原版2×/64px桶设最低解码宽256；URL 来源管理行显示64×40，沿用 cacheTarget 128×80pt 与2×像素策略，最低显示解码宽同为256。
+- 详情图库从小图切换到1280大图时，如果同一 `source/item/backdrop/index/revision` 已有500/185等缓存变体，在高清解码完成前继续显示该身份下的缓存预览，避免短暂退回占位色块；来源/图片身份隔离规则不变。
+- 不改变 Emby/Jellyfin/Plex/URL 网络策略，不增加探测或重复下载。详情图库原有500/1280/185请求档保持不变；显示解码档只影响解码，不会让低分辨率源图增加细节。本批未清理用户缓存或数据。
+- 验证分组：定向27/27；关联66/66且 analyze clean。第一次全量中新增用例以固定40ms等待并发时序的假设失败，调整测试后最终全量1288 passed / 15 skipped / 0 failed。首次运行的 `video_screenshot` 用例另有并发临时文件竞争，单独复测26/26，且最终全量通过；不记录为产品回归。各测试组有重叠，不累加。
+- Windows Release44.8秒成功；2026-11-01 12:56:25 +08 hidden smoke观察5秒，窗口响应、正常关闭、ExitCode 0。自动化与 Windows 验证通过；人工可见视觉、真实远程低清/高延迟图片及 macOS/Linux 原生仍待验收。
+
+## 2026-11-01 首页/搜索/详情海报显示解码档 P0（Windows 交付验证通过）
+
+- 将上一批海报墙最低显示解码尺寸扩展到首页、搜索结果与详情：`artwork_image_pipeline.dart` 增加场景级下限。158×236 首页竖卡使用 `homePosterDecodeWidth = 640`（原版卡片尺寸先乘2，再进入共享2×像素桶，约632px并按64px桶取640）；236×138 继续观看横卡使用 `homeBackdropDecodeWidth = 960`；40×60 搜索海报使用 `searchPosterDecodeWidth = 128`，保持小图解码；320pt 横向详情 Hero 使用 `detailBackdropDecodeWidth = 640`，竖向详情沿用海报墙512。`HomeVideoCard`、`HomeSearchResults`、`LocalMediaDetailPage` 明确传入对应下限。首页 Hero 大背景仍按实际显示尺寸解码，不额外施加下限。
+- 这些值是显示解码档，不改变远程字节请求策略：常规海报仍使用默认700px远程档，backdrop仍用默认1280px档；可用时先取既有远程缓存/请求字节，再按场景下限解码。低于目标尺寸的源图不会因此增加细节。
+- 验证记录分组如下：首批相关4文件26/26；首页/详情/来源相关组合64/64，`flutter analyze --no-pub` 0 issues；加入首页竖/横卡、搜索缩略图和详情 Hero 解码档断言后专项31/31。最终带文件报告的全量为1287 passed / 15 skipped / 0 failed。各定向组有覆盖重叠，不累加为额外总数。
+- Windows Release45.3秒成功；2026-11-01 12:31:38 +08 五秒 hidden smoke responding=true、closedNormally=true、ExitCode=0。自动化及 Windows 交付验证通过；人工可见差异、真实低分辨率源图与 macOS/Linux 原生仍待验收。
+
+## 2026-11-01 海报清晰度 P0 修复（Windows 定向交付验证通过）
+
+- 对照原版 `ArtworkImageCache.posterGridTargetSize = 256×384pt` 及固定2×像素桶，海报墙统一采用 `posterGridDecodeWidth = 512` 作为最低物理解码宽度，对应高度768；本批不改变远程取图请求宽度。该解码规则经共享 `LocalMediaCard` 海报墙路径覆盖本地、Emby/Jellyfin/Plex 与 URL 来源；小型非网格图片继续按实际显示尺寸解码。
+- Emby 预热与可见图片请求的显示 image key/解码尺寸一致；远程字节仍由既有默认700px缓存/请求提供，再按512×768最低尺寸解码。显示解码缓存键包含尺寸，因此512像素新档位生成独立缓存项，不需清理用户缓存。源图片本身低于目标尺寸时不承诺可增加实际细节。
+- 海报悬浮 directional highlight 的 `BoxDecoration` 改用 `BlendMode.screen`，与原 Swift `.blendMode(.screen)` 对齐，避免普通白色 source-over 叠层带来的蒙雾观感。
+- 定向验证：`emby_scroll_performance_test.dart` 与 `media_card_visual_parity_test.dart` 共9/9；媒体库/Emby/首页实际定向组合164/164。其中一次旧命令误包含不存在的 `home_page_test.dart`，该命令不计通过；其余82项通过，随后真实首页定向73项通过。`flutter analyze --no-pub` 0 issues。
+- 首次默认并发全量为1286 passed / 15 skipped / 1 failed；单项失败输出被截断，未改无关代码。带文件报告的最终完整复跑为1287 passed / 15 skipped / 0 failed。Windows Release45.9秒成功；2026-11-01 12:14:41 +08 五秒 hidden smoke responding=true、closedNormally=true、ExitCode=0。
+- 自动化和 Windows 交付验证通过；人工可见清晰度、真实低分辨率源图及 macOS/Linux 原生仍待验收。
+
+## 2026-11-01 本地/URL 媒体库 LibraryView P0 完整化（Windows 交付验证通过）
+
+- 本地与持久 URL 媒体库补齐原版 `LibraryView` 控制面：组合输入安全的搜索、已看筛选、URL 已缓存筛选、类型/排序、来源扫描和选择模式；窄窗口筛选栏可横向滚动。搜索、筛选和排序作用于来源全部顶层投影；超过180项时在 isolate 执行。刷新/结果失败时保留已有海报及滚动位置；加载/空态/错误保持固定尺寸；详情返回恢复原滚动锚点。
+- 批量操作支持选择/取消当前可见项、标记已看/未看、加入想看、1–5星/清除评级、清除播放记录和移除索引。单条右键菜单支持加入/移出想看。移除本地来源只删除索引；移除 URL 条目经确认后删除条目及其本地缓存。偏好写入复用现有表/偏好项，不新增 schema。
+- 本地条目菜单提供外部打开、片头/片尾、已看/播放记录、想看、喜欢和评级；URL 条目菜单提供已看/播放记录、想看、评级、缓存和复制 URL。Local、URL、Emby、片头/片尾菜单支持 Menu 键与 Shift+F10。现有音乐来源浏览入口保留；音乐不进入首页公开视频投影。
+- 实现回归后全项目 `flutter analyze` 0 issues；受影响模块 85 项通过；最终全量 `flutter test` 1287 passed / 15 skipped / 0 failed。Windows Release 78.6秒；2026-11-01 11:27:37 +08 12 秒 smoke 窗口响应、正常关闭、ExitCode 0。上述数字为本轮实现提供的最终验证记录。
+- 本地/URL LibraryView P0 自动化及 Windows 交付验证通过；macOS/Linux 原生、真实来源数据以及可见 UI 与原版逐项对照仍待验收。功能清单和数据边界见[本地来源文档](LOCAL_SOURCES.zh-CN.md#2026-11-01本地url媒体库-libraryview-p0完整化windows-交付验证通过)。
+
 ## 2026-11-01 本地媒体库主界面 P0（Windows 与全量验证通过）
 
 - `SourceLibraryPage` 按原版 `LibraryView` / `PosterGridList` 对齐页边距32/28、`VideoLibraryPageHeader`、20/30 海报网格、150px最小列宽和独立38px返回顶部。Local 与 URL 网格统一 `FocusTraversalGroup`、`ScrollHoverScope`、`PageStorageKey` 及共享 `LocalMediaCard` 行为。
 - 新增 `library_state_panel.dart`：加载、空态、错误使用稳定最小420px卡片；分页 provider 刷新/失败时优先保留成功页，冷分页错误只在该页首格提供重试，避免整批替换已有海报。页头68px固定高度改为 minHeight，修复320px窄窗、150%字号溢出。
 - 初始实现新增 `source_library_page_test.dart` 4项，覆盖状态等高、刷新失败保留海报与滚动、10000项/高DPI/长标题/缩放、本地与URL网格一致；生命周期测试同步更新。较宽定向组18/18通过；全量 analyze 无问题（48.6秒）；全量测试1283 passed / 15 conditional skipped / 0 failed（4分43秒），作为核心实现基线。该基线取代10-31媒体库浏览 P0的中间全量1278/15/1。
-- 最终补丁为冷分页失败保留前页、仅显示一个重试入口，并避免其他失败占位持续转圈；`source_library_page_test.dart` 增至5项，最终本地页/生命周期/来源定向10/10通过，先前较宽定向18/18仍通过。此最终补丁后未重跑全量测试。
-- 最终代码变更后 Windows Release 57.4秒成功；隐藏 smoke 于2026-11-01 00:25:35 +08:00响应5秒、正常关闭、ExitCode 0。烟测目录已再次清理，仅保留 data 与发行二进制。
+- 最终补丁为冷分页失败保留前页、仅显示一个重试入口，并避免其他失败占位持续转圈；`source_library_page_test.dart` 增至5项，最终本地页/生命周期/来源定向10/10通过，先前较宽定向18/18仍通过。该批最终补丁后未重跑全量；后续 LibraryView P0 全量结果见本文最新记录。
+- 最终代码变更后 Windows Release 57.4秒成功；隐藏 smoke 于2026-11-01 00:25:35 +08:00响应5秒、正常关闭、ExitCode 0。烟测目录已再次清理，仅保留 data 与发行二进制。后续完整化批次的验证见本文最新记录。
 - 历史两项 browse/scroll 失败已由前一批修复；前一批 artwork 队列时序失败未在1283/15/0全量基线中复现。可见 UI、真实媒体和 macOS/Linux 验收仍待。
 
 ## 2026-10-31 媒体库浏览 P0（定向验证通过；全量有一项无关波动失败）

@@ -83,6 +83,20 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
     );
   }
 
+  Future<void> _showSourceMenu(MediaSource source, Offset position) async {
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      items: const [PopupMenuItem(value: 'rename', child: Text('重命名'))],
+    );
+    if (choice == 'rename' && mounted) await _rename(source);
+  }
+
   @override
   Widget build(BuildContext context) {
     final sources = ref.watch(sidebarSourcesProvider);
@@ -175,30 +189,19 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
               ),
             ),
             onTap: _ready ? () => _toggle(source.id) : null,
-            onSecondaryTapDown: (details) async {
-              final choice = await showMenu<String>(
-                context: context,
-                position: RelativeRect.fromLTRB(
-                  details.globalPosition.dx,
-                  details.globalPosition.dy,
-                  details.globalPosition.dx,
-                  details.globalPosition.dy,
-                ),
-                items: const [
-                  PopupMenuItem(value: 'rename', child: Text('重命名')),
-                ],
-              );
-              if (choice == 'rename' && mounted) await _rename(source);
-            },
+            onContextMenu: (position) => _showSourceMenu(source, position),
           ),
           if (expanded) ...[
             if (sections.hasError || catalog.hasError)
-              TextButton(
-                onPressed: () {
+              AppSidebarRow(
+                key: ValueKey('emby-sidebar-retry-${source.id}'),
+                label: '库目录读取失败，重试',
+                indented: true,
+                leading: const Icon(Icons.refresh_rounded),
+                onTap: () {
                   ref.invalidate(embyBrowseCatalogProvider(source.id));
                   ref.invalidate(embySidebarSectionsProvider(source.id));
                 },
-                child: const Text('库目录读取失败，重试'),
               ),
             for (final row in rows)
               _row(

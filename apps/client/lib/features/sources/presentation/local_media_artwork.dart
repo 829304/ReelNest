@@ -27,6 +27,7 @@ class LocalMediaArtwork extends ConsumerWidget {
     this.fit = BoxFit.cover,
     this.revision,
     this.backdrop = false,
+    this.minimumDecodeWidth = 64,
     this.placeholder,
     super.key,
   });
@@ -35,6 +36,7 @@ class LocalMediaArtwork extends ConsumerWidget {
   final BoxFit fit;
   final int? revision;
   final bool backdrop;
+  final int minimumDecodeWidth;
   final Widget? placeholder;
 
   @override
@@ -61,6 +63,7 @@ class LocalMediaArtwork extends ConsumerWidget {
           final target = posterDecodeSize(
             size.maxWidth,
             MediaQuery.devicePixelRatioOf(context),
+            minimumWidth: minimumDecodeWidth,
           );
           final imageKey = (
             sourceId: key.sourceId,
@@ -125,9 +128,11 @@ class LocalMediaArtwork extends ConsumerWidget {
   ) {
     return LayoutBuilder(
       builder: (context, size) {
-        final width = (size.maxWidth * MediaQuery.devicePixelRatioOf(context))
-            .ceil()
-            .clamp(1, 2048);
+        final measured =
+            (size.maxWidth * MediaQuery.devicePixelRatioOf(context))
+                .ceil()
+                .clamp(1, 2048);
+        final width = math.max(measured, minimumDecodeWidth).clamp(1, 2048);
         return Image(
           image: ResizeImage(
             _ScannedFileImage(file, imageRevision),
@@ -360,7 +365,11 @@ class _LocalMediaCardState extends State<LocalMediaCard> {
   }
 
   void _updateArtwork() {
-    _artwork = LocalMediaArtwork(source: widget.source, item: widget.item);
+    _artwork = LocalMediaArtwork(
+      source: widget.source,
+      item: widget.item,
+      minimumDecodeWidth: posterGridDecodeWidth,
+    );
   }
 
   @override

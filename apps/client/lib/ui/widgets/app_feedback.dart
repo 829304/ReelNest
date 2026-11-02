@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'source_sheet_button.dart';
+
 enum AppFeedbackKind { information, success, warning, error }
 
 void showAppToast(
@@ -481,26 +483,57 @@ class AppInlineNotice extends StatelessWidget {
                 ]
               : null,
         ),
-        child: Row(
-          children: [
-            Icon(icon, size: 17, color: tint),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.35,
-                  fontWeight: FontWeight.w500,
-                  color: Theme.of(context).colorScheme.onSurface,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final hasAction = onAction != null && actionLabel != null;
+            final scaled = MediaQuery.textScalerOf(context).scale(12) > 17;
+            final compact = hasAction && (constraints.maxWidth < 360 || scaled);
+            final content = Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(icon, size: 17, color: tint),
                 ),
-              ),
-            ),
-            if (onAction != null && actionLabel != null) ...[
-              const SizedBox(width: 10),
-              TextButton(onPressed: onAction, child: Text(actionLabel!)),
-            ],
-          ],
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    message,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.35,
+                      fontWeight: FontWeight.w500,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            );
+            final action = SourceSheetButton(
+              label: actionLabel ?? '',
+              height: 30,
+              horizontalPadding: 11,
+              outlined: true,
+              danger: kind == AppFeedbackKind.error,
+              onPressed: onAction,
+            );
+            if (compact) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  content,
+                  const SizedBox(height: 9),
+                  Align(alignment: Alignment.centerRight, child: action),
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: content),
+                if (hasAction) ...[const SizedBox(width: 10), action],
+              ],
+            );
+          },
         ),
       ),
     );

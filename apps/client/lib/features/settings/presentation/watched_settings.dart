@@ -100,16 +100,15 @@ class _WatchedSettingsState extends ConsumerState<WatchedSettings> {
                     onSelected: _save,
                   ),
           ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: AppSettingsNotice(
-                message: _error!,
-                error: true,
-                actionLabel: '重新读取',
-                onAction: _busy ? null : _load,
-              ),
-            ),
+          const SizedBox(height: 8),
+          AppSettingsFeedbackSlot(
+            key: const ValueKey('watched-settings-feedback'),
+            message: _error,
+            busyLabel: _busy ? (_threshold == null ? '读取中…' : '正在保存…') : null,
+            error: _error != null,
+            actionLabel: _error == null ? null : '重新读取',
+            onAction: _busy || _error == null ? null : _load,
+          ),
           const AppSettingsDivider(),
           const VideoCacheSettings(),
         ],

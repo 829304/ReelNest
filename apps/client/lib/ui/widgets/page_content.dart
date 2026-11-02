@@ -8,6 +8,8 @@ class PageContent extends StatelessWidget {
     required this.subtitle,
     required this.children,
     this.header,
+    this.storageKey,
+    this.controller,
     super.key,
   });
 
@@ -15,6 +17,8 @@ class PageContent extends StatelessWidget {
   final String subtitle;
   final List<Widget> children;
   final Widget? header;
+  final PageStorageKey<String>? storageKey;
+  final ScrollController? controller;
 
   @override
   Widget build(BuildContext context) {
@@ -22,6 +26,9 @@ class PageContent extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         return ListView(
+          key: storageKey,
+          controller: controller,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.symmetric(
             horizontal: constraints.maxWidth < 500
                 ? 20

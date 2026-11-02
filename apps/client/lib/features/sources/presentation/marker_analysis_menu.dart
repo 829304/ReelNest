@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../ui/widgets/app_feedback.dart';
+import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../playback/application/marker_analysis_providers.dart';
 
 /// The original VideoCacheMenuItems entry for a movie, series or episode.
@@ -87,7 +88,7 @@ class _MarkerAnalysisContextMenuState
     super.dispose();
   }
 
-  Future<void> _open(Offset position) async {
+  Future<void> _open([Offset? position]) async {
     final request = ++_request;
     final identity = widget.identity;
     final eligibility = markerAnalysisEligibilityProvider(identity);
@@ -118,10 +119,14 @@ class _MarkerAnalysisContextMenuState
     menuChildren: [
       MarkerAnalysisMenuItem(identity: widget.identity, assumeEligible: true),
     ],
-    builder: (context, controller, _) => GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onSecondaryTapDown: (event) => unawaited(_open(event.localPosition)),
-      child: widget.child,
+    builder: (context, controller, _) => ContextMenuShortcut(
+      controller: controller,
+      onOpen: () => unawaited(_open()),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: (event) => unawaited(_open(event.localPosition)),
+        child: widget.child,
+      ),
     ),
   );
 }

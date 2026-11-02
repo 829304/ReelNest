@@ -9,9 +9,11 @@ import 'package:reelnest/features/health/application/health_providers.dart';
 import 'package:reelnest/features/health/presentation/library_health_page.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/application/url_video_providers.dart';
+import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/data/url_video_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_sheets.dart';
+import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/source_wizard_steps.dart';
 import 'package:reelnest/features/sources/presentation/url_source_sheet.dart';
 import 'package:reelnest/storage/library_database.dart';
@@ -185,6 +187,17 @@ void main() {
       ValueKey('url-source-item-${first.identity.localId}'),
     );
     final rowSize = tester.getSize(firstRow);
+    expect(
+      tester
+          .widget<LocalMediaArtwork>(
+            find.descendant(
+              of: firstRow,
+              matching: find.byType(LocalMediaArtwork),
+            ),
+          )
+          .minimumDecodeWidth,
+      sourceRowThumbnailDecodeWidth,
+    );
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
@@ -215,7 +228,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('删除 URL 地址？'), findsOneWidget);
       expect(find.text(item.title), findsWidgets);
-      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await tester.tap(find.byKey(const ValueKey('app-confirmation-confirm')));
       await tester.pumpAndSettle();
     }
     expect(await urls.list(), isEmpty);

@@ -321,6 +321,44 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('task center remains usable at compact 200 percent scale', (
+    tester,
+  ) async {
+    final scans = _Scans();
+    final running = task('long-running-title', VideoCacheTaskState.downloading);
+    final container = await fixture(tester, tasks: [running], scans: scans);
+    tester.view.physicalSize = const Size(640, 720);
+    container.read(sourceScansProvider);
+    scans.emit(
+      const SourceScanState(
+        running: true,
+        progress: SourceScanProgress(processedFiles: 7, totalFiles: 20),
+      ),
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: const Scaffold(body: EmbyTaskCenterPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('取消扫描'), findsOneWidget);
+    expect(find.text('运行中任务优先显示，完成与失败记录保留在下方。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('取消扫描'));
+    await tester.pumpAndSettle();
+    expect(find.text('扫描已取消，保留上次索引。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'cache usage is a static capacity meter, including an empty library',
     (tester) async {

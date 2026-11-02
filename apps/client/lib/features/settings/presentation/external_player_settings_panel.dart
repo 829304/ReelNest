@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
-import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/settings_surfaces.dart';
+import '../../../ui/widgets/source_sheet_button.dart';
 import '../../playback/application/external_playback_providers.dart';
 import '../../playback/domain/external_player_settings.dart';
 
@@ -25,8 +25,17 @@ class ExternalPlayerSettingsPanel extends ConsumerStatefulWidget {
 
 class _ExternalPlayerSettingsPanelState
     extends ConsumerState<ExternalPlayerSettingsPanel> {
+  final FocusNode _chooseApplicationFocus = FocusNode(
+    debugLabel: 'choose-external-player',
+  );
   bool _busy = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _chooseApplicationFocus.dispose();
+    super.dispose();
+  }
 
   Future<void> _change(Future<void> Function() work) async {
     if (_busy) return;
@@ -69,15 +78,14 @@ class _ExternalPlayerSettingsPanelState
       setState(() {
         _error = error is SourceFailure ? error.message : '无法选择播放器应用，请重试。';
       });
+    } finally {
+      if (mounted) _chooseApplicationFocus.requestFocus();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final asyncSettings = ref.watch(externalPlayerSettingsProvider);
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
     return asyncSettings.when(
       loading: () => const SizedBox(
         height: 64,
@@ -125,7 +133,9 @@ class _ExternalPlayerSettingsPanelState
             ),
           ),
           AnimatedSize(
-            duration: const Duration(milliseconds: 180),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
             child: settings.mode == ExternalPlayerMode.external
@@ -140,6 +150,7 @@ class _ExternalPlayerSettingsPanelState
                         trailing: _ApplicationControl(
                           path: settings.applicationPath,
                           busy: _busy,
+                          chooseFocusNode: _chooseApplicationFocus,
                           onUseSystem: settings.applicationPath == null
                               ? null
                               : () => _change(
@@ -160,19 +171,12 @@ class _ExternalPlayerSettingsPanelState
           const AppSettingsDescription(
             text: '选“内置”使用 ReelNest 播放器；选“系统”交给系统默认或指定的视频播放器打开。播放窗口中的显式“用系统播放器打开”不会改变这里的默认选择。',
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            AppSettingsNotice(message: _error!, error: true),
-          ],
-          if (_busy)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: LinearProgressIndicator(
-                minHeight: 2,
-                color: palette.selectedTint,
-                backgroundColor: palette.control,
-              ),
-            ),
+          const SizedBox(height: 8),
+          AppSettingsFeedbackSlot(
+            message: _error,
+            busyLabel: _busy ? '正在保存…' : null,
+            error: _error != null,
+          ),
         ],
       ),
     );
@@ -183,12 +187,14 @@ class _ApplicationControl extends StatelessWidget {
   const _ApplicationControl({
     required this.path,
     required this.busy,
+    required this.chooseFocusNode,
     required this.onUseSystem,
     required this.onChoose,
   });
 
   final String? path;
   final bool busy;
+  final FocusNode chooseFocusNode;
   final VoidCallback? onUseSystem;
   final VoidCallback onChoose;
 
@@ -203,16 +209,22 @@ class _ApplicationControl extends StatelessWidget {
           alignment: WrapAlignment.end,
           children: [
             if (path != null)
-              TextButton(
+              SourceSheetButton(
                 key: const ValueKey('use-system-video-player'),
+                label: '系统默认',
+                outlined: true,
+                height: 34,
+                horizontalPadding: 12,
                 onPressed: busy ? null : onUseSystem,
-                child: const Text('系统默认'),
               ),
-            OutlinedButton.icon(
+            SourceSheetButton(
               key: const ValueKey('choose-external-video-player'),
+              label: '选择…',
+              focusNode: chooseFocusNode,
+              outlined: true,
+              height: 34,
+              horizontalPadding: 12,
               onPressed: busy ? null : onChoose,
-              icon: const Icon(Icons.apps_rounded, size: 16),
-              label: const Text('选择…'),
             ),
           ],
         );

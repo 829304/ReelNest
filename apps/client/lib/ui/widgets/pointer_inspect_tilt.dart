@@ -115,6 +115,7 @@ class _PointerInspectTiltState extends State<PointerInspectTilt> {
                     borderRadius: BorderRadius.circular(widget.cornerRadius),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
+                        backgroundBlendMode: BlendMode.screen,
                         gradient: LinearGradient(
                           begin: Alignment(normalizedX * 2, normalizedY * 2),
                           end: Alignment(-normalizedX * 2, -normalizedY * 2),

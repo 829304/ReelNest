@@ -13,11 +13,14 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/data/artwork_decode_queue.dart';
+import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_detail_extras.dart';
+import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/platform/external_links.dart';
 import 'package:reelnest/storage/credential_store.dart';
@@ -475,6 +478,17 @@ void main() {
         BorderRadius.circular(12),
       );
       expect(
+        tester
+            .widget<LocalMediaArtwork>(
+              find.descendant(
+                of: artworkSurface,
+                matching: find.byType(LocalMediaArtwork),
+              ),
+            )
+            .minimumDecodeWidth,
+        posterGridDecodeWidth,
+      );
+      expect(
         find.byKey(const ValueKey('media-detail-actions')),
         findsOneWidget,
       );
@@ -597,6 +611,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(EmbyArtworkViewer), findsNothing);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('larger detail artwork keeps a cached preview while decoding', (
+    tester,
+  ) async {
+    final queue = ArtworkDecodeQueue();
+    final pipeline = ArtworkImagePipeline(decodes: queue);
+    final fullReady = Completer<Uint8List>();
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    );
+    addTearDown(() {
+      pipeline.dispose();
+      queue.dispose();
+    });
+
+    Widget artwork(int width) => ProviderScope(
+      overrides: [
+        embyImagePipelineProvider.overrideWithValue(pipeline),
+        embyDetailImageProvider.overrideWith((ref, key) async {
+          if (key.width == 1280) return fullReady.future;
+          return png;
+        }),
+      ],
+      child: MaterialApp(
+        home: SizedBox(
+          width: 220,
+          height: 140,
+          child: EmbyDetailImage(
+            sourceId: 'source',
+            itemId: 'artwork',
+            width: width,
+            revision: 1,
+            backdrop: true,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(artwork(500));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 40)),
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widgetList<RawImage>(find.byType(RawImage))
+          .any((image) => image.image != null),
+      isTrue,
+    );
+
+    await tester.pumpWidget(artwork(1280));
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('detail-artwork-preview')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widgetList<RawImage>(find.byType(RawImage))
+          .any((image) => image.image != null),
+      isTrue,
+    );
+    fullReady.complete(png);
     await tester.pumpWidget(const SizedBox());
   });
 }

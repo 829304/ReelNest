@@ -112,6 +112,8 @@ class VideoLibraryEntry {
     this.searchTerms = const [],
     this.reportedProgress,
     this.episodePlayback = const [],
+    this.localFavorite = false,
+    this.providerRating,
   });
   final IndexedMedia item;
   final PlaybackRecord record;
@@ -120,6 +122,11 @@ class VideoLibraryEntry {
   final double? userRating;
   final List<String?> searchTerms;
   final double? reportedProgress;
+  final bool localFavorite;
+  final double? providerRating;
+
+  bool get favorite => item.remote?.favorite ?? localFavorite;
+  double? get score => item.remote?.rating ?? providerRating;
 
   /// Read-only projection; never write an episode position into its parent.
   final List<PlaybackRecord> episodePlayback;
@@ -167,6 +174,8 @@ class VideoLibraryEntry {
         searchTerms: searchTerms,
         reportedProgress: reportedProgress,
         episodePlayback: List.unmodifiable(records),
+        localFavorite: localFavorite,
+        providerRating: providerRating,
       );
 }
 
@@ -243,7 +252,7 @@ List<VideoLibraryEntry> filterVideoLibrary(
       LibraryWatchFilter.unwatched => !e.watched(threshold),
       LibraryWatchFilter.watched => e.watched(threshold),
       LibraryWatchFilter.watchlist => e.watchlist,
-      LibraryWatchFilter.favorites => e.item.remote?.favorite == true,
+      LibraryWatchFilter.favorites => e.favorite,
     };
     return matched &&
         (settings.genre.isEmpty ||
@@ -275,9 +284,7 @@ List<VideoLibraryEntry> filterVideoLibrary(
         a.item.remote?.durationMs ?? 0,
       ),
       VideoLibrarySort.progress => b.progress.compareTo(a.progress),
-      VideoLibrarySort.score => (b.item.remote?.rating ?? 0).compareTo(
-        a.item.remote?.rating ?? 0,
-      ),
+      VideoLibrarySort.score => (b.score ?? 0).compareTo(a.score ?? 0),
       VideoLibrarySort.rating => (b.userRating ?? 0).compareTo(
         a.userRating ?? 0,
       ),

@@ -14,11 +14,13 @@ import 'package:reelnest/features/playback/application/marker_analysis_providers
 import 'package:reelnest/features/playback/data/marker_analysis_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
 import 'package:reelnest/features/sources/data/emby_cache_repository.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_offline_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_task_center.dart';
+import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/marker_analysis_menu.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
@@ -234,6 +236,12 @@ void main() {
     );
     await tester.pump();
     expect(harness.eligibility.calls, 0);
+    expect(
+      tester
+          .widget<LocalMediaArtwork>(find.byType(LocalMediaArtwork))
+          .minimumDecodeWidth,
+      homePosterDecodeWidth,
+    );
 
     await tester.tap(
       find.byKey(ValueKey('home-open-$identity')),
@@ -269,6 +277,22 @@ void main() {
     }
     expect(harness.markers.enqueued, identity);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: harness.container,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(body: HomeVideoCard(video: video, progress: true)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<LocalMediaArtwork>(find.byType(LocalMediaArtwork))
+          .minimumDecodeWidth,
+      homeBackdropDecodeWidth,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

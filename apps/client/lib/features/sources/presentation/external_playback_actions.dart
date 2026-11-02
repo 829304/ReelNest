@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../ui/widgets/app_feedback.dart';
+import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
+import '../../library/application/video_preferences_provider.dart';
+import '../../playback/application/playback_providers.dart';
 import '../../playback/application/external_playback_providers.dart';
 import '../application/emby_providers.dart';
 import '../application/source_providers.dart';
@@ -117,23 +120,108 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
     }
   }
 
+  Future<void> _run(Future<void> Function() work) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await work();
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          sourceErrorMessage(error),
+          kind: AppFeedbackKind.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<List<MediaIdentity>> _targets() async {
+    final id = widget.item.identity;
+    return (await ref.read(sourceRepositoryProvider).indexedSelection(
+      id.sourceId,
+      [id.localId],
+      descendants: true,
+    )).map((item) => item.identity).toList();
+  }
+
   @override
-  Widget build(BuildContext context) => MenuAnchor(
-    controller: _controller,
-    menuChildren: [
-      MenuItemButton(
-        key: const ValueKey('open-local-video-externally'),
-        leadingIcon: const Icon(Icons.open_in_new_rounded, size: 16),
-        onPressed: _busy ? null : () => unawaited(_open()),
-        child: const Text('外部打开'),
+  Widget build(BuildContext context) {
+    final id = widget.item.identity;
+    final preferences = ref.watch(videoPreferencesProvider(id)).value;
+    final record = ref.watch(playbackRecordProvider(id)).value;
+    final repository = ref.watch(videoPreferencesRepositoryProvider);
+    Widget action(
+      String title,
+      Future<void> Function() work, {
+      IconData? icon,
+    }) => MenuItemButton(
+      onPressed: _busy ? null : () => unawaited(_run(work)),
+      leadingIcon: icon == null ? null : Icon(icon, size: 16),
+      child: Text(title),
+    );
+    return MenuAnchor(
+      controller: _controller,
+      menuChildren: [
+        MenuItemButton(
+          key: const ValueKey('open-local-video-externally'),
+          leadingIcon: const Icon(Icons.open_in_new_rounded, size: 16),
+          onPressed: _busy ? null : () => unawaited(_open()),
+          child: const Text('外部打开'),
+        ),
+        MarkerAnalysisMenuItem(identity: widget.item.identity),
+        const Divider(),
+        action(record?.watched == true ? '清除已观看' : '标记为已观看', () async {
+          final targets = await _targets();
+          await ref
+              .read(playbackRepositoryProvider)
+              .markWatched(targets, record?.watched != true);
+          ref
+              .read(sourceRepositoryProvider)
+              .traceChanged(sourceIds: [id.sourceId]);
+        }),
+        if ((record?.lastPlayedAt != null) ||
+            (record?.position ?? Duration.zero) > Duration.zero)
+          action('删除播放记录', () async {
+            await ref
+                .read(playbackRepositoryProvider)
+                .clearHistory(await _targets());
+            ref
+                .read(sourceRepositoryProvider)
+                .traceChanged(sourceIds: [id.sourceId]);
+          }),
+        action(
+          preferences?.watchlist == true ? '移出想看' : '加入想看',
+          () => repository.setWatchlist(id, preferences?.watchlist != true),
+        ),
+        action(
+          preferences?.favorite == true ? '取消喜欢' : '喜欢',
+          () => repository.setLocalFavorite(id, preferences?.favorite != true),
+        ),
+        SubmenuButton(
+          menuChildren: [
+            action('清除评级', () => repository.setRatingMany([id], null)),
+            const Divider(),
+            for (var stars = 1; stars <= 5; stars++)
+              action(
+                '★' * stars,
+                () => repository.setRatingMany([id], stars.toDouble()),
+              ),
+          ],
+          child: const Text('评级'),
+        ),
+      ],
+      builder: (context, controller, _) => ContextMenuShortcut(
+        controller: controller,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapDown: (event) =>
+              controller.open(position: event.localPosition),
+          child: widget.child,
+        ),
       ),
-      MarkerAnalysisMenuItem(identity: widget.item.identity),
-    ],
-    builder: (context, controller, _) => GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onSecondaryTapDown: (event) =>
-          controller.open(position: event.localPosition),
-      child: widget.child,
-    ),
-  );
+    );
+  }
 }

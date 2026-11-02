@@ -10,6 +10,7 @@ import '../../../ui/widgets/app_sheet.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/source_providers.dart';
 import '../application/url_video_providers.dart';
+import '../data/artwork_image_pipeline.dart';
 import 'local_media_artwork.dart';
 import 'source_confirmation_dialog.dart';
 
@@ -730,6 +731,7 @@ class _UrlThumbnail extends ConsumerWidget {
       source: source,
       item: item,
       fit: BoxFit.cover,
+      minimumDecodeWidth: sourceRowThumbnailDecodeWidth,
       placeholder: placeholder,
     );
   }

@@ -140,6 +140,193 @@ void main() {
   );
 
   testWidgets(
+    'desktop sidebar collapse preserves route and restores the original width',
+    (tester) async {
+      await start(tester, const Size(1088, 720));
+      await tester.tap(find.text('前往媒体源添加'));
+      await tester.pumpAndSettle();
+      expect(find.text('媒体源待添加'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('sidebar-toggle-hide')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('desktop-sidebar')), findsNothing);
+      expect(find.byKey(const ValueKey('sidebar-toggle-show')), findsOneWidget);
+      expect(find.text('媒体源待添加'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('sidebar-toggle-show')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const ValueKey('desktop-sidebar'))).width,
+        DesignTokens.sidebarIdealWidth,
+      );
+      expect(find.text('媒体源待添加'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets('sidebar rows support arrows activation and keyboard menu', (
+    tester,
+  ) async {
+    var activated = '';
+    Offset? menuPosition;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: DesignTokens.sidebarIdealWidth,
+            child: AppSidebarHoverRegion(
+              child: FocusTraversalGroup(
+                policy: ReadingOrderTraversalPolicy(),
+                child: Column(
+                  children: [
+                    AppSidebarRow(
+                      key: const ValueKey('keyboard-row-a'),
+                      label: '第一项',
+                      leading: const Icon(Icons.home_outlined),
+                      autofocus: true,
+                      onTap: () => activated = 'a',
+                    ),
+                    AppSidebarRow(
+                      key: const ValueKey('keyboard-row-b'),
+                      label: '第二项',
+                      leading: const Icon(Icons.video_library_outlined),
+                      onTap: () => activated = 'b',
+                      onContextMenu: (position) => menuPosition = position,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(activated, 'b');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(menuPosition, isNotNull);
+    expect(menuPosition!.dx, greaterThan(0));
+    expect(menuPosition!.dy, greaterThan(0));
+
+    menuPosition = null;
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    expect(menuPosition, isNotNull);
+  });
+
+  testWidgets('sidebar row transitions honor Reduce Motion', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: SizedBox(
+              width: DesignTokens.sidebarIdealWidth,
+              child: AppSidebarHoverRegion(
+                child: AppSidebarRow(
+                  key: const ValueKey('reduced-motion-row'),
+                  label: '无动画导航项',
+                  leading: const Icon(Icons.home_outlined),
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(700, 500));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(
+      tester.getCenter(find.byKey(const ValueKey('reduced-motion-row'))),
+    );
+    await tester.pump();
+
+    final surfaces = tester.widgetList<AnimatedContainer>(
+      find.descendant(
+        of: find.byKey(const ValueKey('reduced-motion-row')),
+        matching: find.byType(AnimatedContainer),
+      ),
+    );
+    expect(surfaces, isNotEmpty);
+    expect(
+      surfaces.every((surface) => surface.duration == Duration.zero),
+      isTrue,
+    );
+  });
+
+  testWidgets(
+    'desktop sidebar stays stable at 200 percent text and high DPI',
+    (tester) async {
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(2176, 1440);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repository = SourceRepository(
+        database: LibraryDatabase(NativeDatabase.memory()),
+        adapters: {},
+      );
+      addTearDown(repository.close);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sourceRepositoryProvider.overrideWithValue(repository),
+            onlineSubtitleSettingsRepositoryProvider.overrideWithValue(
+              FakeOnlineSubtitleSettingsRepository(
+                PlayerPreferencesRepository(repository.database),
+              ),
+            ),
+            tmdbSettingsRepositoryProvider.overrideWithValue(
+              FakeTmdbSettingsRepository(repository.database),
+            ),
+            credentialStoreProvider.overrideWithValue(_MemoryCredentialStore()),
+            sourcesProvider.overrideWith((ref) async => <MediaSource>[]),
+          ],
+          child: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: const ReelNestApp(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DesktopShell), findsOneWidget);
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('sidebar-status-content-frame')))
+            .height,
+        80,
+      );
+      await tester.tap(find.byKey(const ValueKey('nav-设置')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('settings-section-appearance')))
+            .width,
+        lessThanOrEqualTo(860),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
     'desktop sidebar keeps the original source status card at the bottom',
     (tester) async {
       await start(tester, const Size(1280, 800));
@@ -191,6 +378,7 @@ void main() {
         updatedAt: now,
       ),
     );
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -215,6 +403,65 @@ void main() {
     expect(find.text('6 个媒体源'), findsOneWidget);
     expect(find.text('全部在线 · 刚刚'), findsOneWidget);
   });
+
+  testWidgets(
+    'desktop settings keep original width order fixed header and route state',
+    (tester) async {
+      await start(tester, const Size(1280, 800));
+      await tester.tap(find.byKey(const ValueKey('nav-设置')));
+      await tester.pumpAndSettle();
+
+      final page = find.byType(SettingsPage);
+      final header = find.descendant(of: page, matching: find.text('设置'));
+      final appearance = find.byKey(
+        const ValueKey('settings-section-appearance'),
+      );
+      expect(header, findsOneWidget);
+      expect(appearance, findsOneWidget);
+      expect(tester.getSize(appearance).width, closeTo(860, .1));
+      expect(
+        tester.getTopLeft(appearance).dy,
+        lessThan(tester.getTopLeft(find.text('视频播放与缓存')).dy),
+      );
+
+      final headerTop = tester.getTopLeft(header).dy;
+      final scrollable = settingsPageScroll();
+      final subtitleLanguage = find.byKey(
+        const ValueKey('online-subtitle-language'),
+      );
+      await tester.scrollUntilVisible(
+        subtitleLanguage,
+        420,
+        scrollable: scrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(subtitleLanguage);
+      await tester.pump();
+      final settingFocus = tester.widget<TextField>(subtitleLanguage).focusNode;
+      expect(settingFocus?.hasFocus, isTrue);
+
+      final offset = tester.state<ScrollableState>(scrollable).position.pixels;
+      expect(offset, greaterThan(300));
+      expect(tester.getTopLeft(header).dy, closeTo(headerTop, .1));
+
+      await tester.tap(find.byKey(const ValueKey('nav-首页')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-设置')));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.state<ScrollableState>(settingsPageScroll()).position.pixels,
+        closeTo(offset, .1),
+      );
+      expect(settingFocus?.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets(
     'wide mobile template does not select desktop navigation by width',

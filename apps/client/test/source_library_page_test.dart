@@ -1,16 +1,20 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/application/local_library_providers.dart';
+import 'package:reelnest/features/sources/domain/emby_library.dart';
+import 'package:reelnest/features/playback/domain/playback_record.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
 import 'package:reelnest/storage/library_database.dart';
+import 'package:reelnest/ui/widgets/context_menu_shortcut.dart';
 
 class _PagedLocalRepository extends SourceRepository {
   _PagedLocalRepository({
@@ -25,9 +29,9 @@ class _PagedLocalRepository extends SourceRepository {
   final int total;
   final MediaSourceKind kind;
   final String name;
-  final calls = <int>[];
-  final failures = <int>{};
-  Completer<IndexedMediaPage>? pendingFirstPage;
+  var resultCalls = 0;
+  bool failResults = false;
+  Completer<List<VideoLibraryEntry>>? pendingResults;
 
   late final MediaSource fixtureSource = MediaSource(
     id: 'local',
@@ -45,34 +49,37 @@ class _PagedLocalRepository extends SourceRepository {
     fixtureSource,
   ];
 
-  @override
-  Future<IndexedMediaPage> browse(
-    String id, {
-    int offset = 0,
-    int limit = 60,
-    bool topLevelOnly = false,
-  }) async {
-    calls.add(offset);
-    final pending = pendingFirstPage;
-    if (offset == 0 && pending != null) {
-      return pending.future;
-    }
-    if (failures.contains(offset)) {
+  Future<List<VideoLibraryEntry>> results(VideoLibrarySettings settings) async {
+    resultCalls++;
+    if (pendingResults case final pending?) return pending.future;
+    if (failResults) {
       throw const SourceFailure('分页读取失败');
     }
-    final end = math.min(offset + limit, total);
-    return IndexedMediaPage(
-      total: total,
-      items: [
-        for (var index = offset; index < end; index++)
-          IndexedMedia(
-            identity: (sourceId: id, localId: 'video-$index.mp4'),
-            title: '媒体标题 ${index.toString().padLeft(5, '0')}',
-            type: 'movie',
-            bytes: 1024,
-            modified: DateTime(2026),
+    return filterVideoLibrary(
+      [
+        for (var index = 0; index < total; index++)
+          VideoLibraryEntry(
+            item: IndexedMedia(
+              identity: (
+                sourceId: fixtureSource.id,
+                localId: 'video-$index.mp4',
+              ),
+              title: index == 1
+                  ? '中文电影'
+                  : '媒体标题 ${index.toString().padLeft(5, '0')}',
+              type: 'movie',
+              bytes: 1024,
+              modified: DateTime(2026),
+            ),
+            record: PlaybackRecord(
+              identity: (sourceId: 'local', localId: 'video-$index.mp4'),
+            ),
+            createdAt: DateTime(2026),
+            searchTerms: [index == 1 ? '中文电影' : '媒体标题 $index'],
           ),
       ],
+      settings,
+      .9,
     );
   }
 }
@@ -93,7 +100,13 @@ void main() {
     if (closeRepository) addTearDown(repository.close);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [sourceRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(repository),
+          localVideoLibraryResultsProvider.overrideWith((ref, query) {
+            ref.watch(sourceChangesProvider);
+            return repository.results(query.settings);
+          }),
+        ],
         child: const MaterialApp(
           home: Scaffold(body: SourceLibraryPage(sourceId: 'local')),
         ),
@@ -110,8 +123,8 @@ void main() {
     tester,
   ) async {
     final repository = _PagedLocalRepository();
-    final pending = Completer<IndexedMediaPage>();
-    repository.pendingFirstPage = pending;
+    final pending = Completer<List<VideoLibraryEntry>>();
+    repository.pendingResults = pending;
     await pumpPage(tester, repository, settle: false);
 
     final loading = find.byKey(const ValueKey('source-library-loading'));
@@ -142,7 +155,7 @@ void main() {
     await tester.pump();
     final before = scroll.offset;
 
-    repository.failures.add(0);
+    repository.failResults = true;
     repository.traceChanged();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -154,31 +167,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('cold pagination failure keeps earlier cards and one retry', (
+  testWidgets('narrow controls scroll and Chinese search do not overflow', (
     tester,
   ) async {
-    final repository = _PagedLocalRepository(total: 120)..failures.add(60);
-    await pumpPage(tester, repository);
-    final scroll = tester
-        .widget<CustomScrollView>(find.byType(CustomScrollView))
-        .controller!;
-    // The second 60-card page starts around the middle of this 120-item grid.
-    scroll.jumpTo(scroll.position.maxScrollExtent / 2);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-
-    expect(find.byKey(const ValueKey('source-page-error-60')), findsOneWidget);
+    final repository = _PagedLocalRepository(total: 120);
+    await pumpPage(tester, repository, physicalSize: const Size(720, 900));
     expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget.key is ValueKey<String> &&
-            (widget.key! as ValueKey<String>).value.startsWith(
-              'source-page-loading-60-',
-            ),
-      ),
-      findsNothing,
+      find.byKey(const ValueKey('local-library-filter-scroll')),
+      findsOneWidget,
     );
-    expect(repository.calls, containsAllInOrder([0, 60]));
+    await tester.enterText(
+      find.byKey(const ValueKey('local-library-search')),
+      '中文',
+    );
+    await tester.pump(const Duration(milliseconds: 230));
+    await tester.pumpAndSettle();
+    expect(find.text('中文电影'), findsWidgets);
+    expect(find.byType(LocalMediaCard), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -243,6 +248,47 @@ void main() {
     expect(urlDelegate.crossAxisSpacing, fileDelegate.crossAxisSpacing);
     expect(urlDelegate.mainAxisSpacing, fileDelegate.mainAxisSpacing);
     expect(urlDelegate.childAspectRatio, fileDelegate.childAspectRatio);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selection mode keeps visible selection and exposes batch bar', (
+    tester,
+  ) async {
+    final repository = _PagedLocalRepository(total: 8);
+    await pumpPage(tester, repository);
+    await tester.tap(find.byKey(const ValueKey('local-library-select')));
+    await tester.pump();
+    await tester.tap(find.byType(LocalMediaCard).first);
+    await tester.pump();
+    expect(find.text('已选 1'), findsOneWidget);
+    expect(find.text('已看'), findsOneWidget);
+    expect(find.text('移出库'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('focused context target opens its menu from the Menu key', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MenuAnchor(
+            menuChildren: const [MenuItemButton(child: Text('菜单动作'))],
+            builder: (_, controller, _) => ContextMenuShortcut(
+              controller: controller,
+              child: const Focus(
+                autofocus: true,
+                child: SizedBox(width: 100, height: 100),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pumpAndSettle();
+    expect(find.text('菜单动作'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -64,10 +64,13 @@ class _AutomaticScanSettingsPanelState
           const AppSettingsDescription(
             text: '本机文件夹有变动会很快更新；移动硬盘和网络位置按固定间隔检查。暂时连不上的来源会先跳过，之后自动再试。',
           ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            AppSettingsNotice(message: _error!, error: true),
-          ],
+          const SizedBox(height: 8),
+          AppSettingsFeedbackSlot(
+            key: const ValueKey('automatic-scan-settings-feedback'),
+            message: _error,
+            busyLabel: _busy ? '正在保存…' : null,
+            error: _error != null,
+          ),
         ],
       ),
     );

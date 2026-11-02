@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:drift/drift.dart';
+
 import '../../../domain/media_source.dart';
 import '../../../storage/preference_store.dart';
 import '../../sources/data/source_repository.dart';
@@ -40,22 +42,63 @@ class VideoPreferencesRepository {
   }
 
   Future<void> setWatchlist(MediaIdentity id, bool value) async {
+    await setWatchlistMany([id], value);
+  }
+
+  Future<void> setWatchlistMany(
+    Iterable<MediaIdentity> identities,
+    bool value,
+  ) async {
+    final ids = identities.toSet();
+    if (ids.isEmpty) return;
     await sources.database.transaction(() async {
-      final item = await sources.media(id);
-      await sources.database.customStatement(
-        '''
+      for (final id in ids) {
+        final item = await sources.media(id);
+        await sources.database.customStatement(
+          '''
         INSERT INTO media_library_preferences(source_id,local_id,watchlist,created_at)
         VALUES (?,?,?,?) ON CONFLICT(source_id,local_id) DO UPDATE SET watchlist=excluded.watchlist
       ''',
-        [
-          id.sourceId,
-          id.localId,
-          value ? 1 : 0,
-          item.modified.millisecondsSinceEpoch,
-        ],
-      );
+          [
+            id.sourceId,
+            id.localId,
+            value ? 1 : 0,
+            item.modified.millisecondsSinceEpoch,
+          ],
+        );
+      }
     });
-    sources.libraryPreferencesChanged([id.sourceId]);
+    sources.libraryPreferencesChanged(ids.map((id) => id.sourceId));
+  }
+
+  Future<void> setRatingMany(
+    Iterable<MediaIdentity> identities,
+    double? rating,
+  ) async {
+    final ids = identities.toSet();
+    if (ids.isEmpty) return;
+    if (rating != null && (rating < 1 || rating > 5)) {
+      throw const SourceFailure('评级必须在 1 到 5 星之间。');
+    }
+    await sources.database.transaction(() async {
+      for (final id in ids) {
+        final item = await sources.media(id);
+        await sources.database.customStatement(
+          '''
+          INSERT INTO media_library_preferences(source_id,local_id,user_rating,created_at)
+          VALUES (?,?,?,?) ON CONFLICT(source_id,local_id)
+          DO UPDATE SET user_rating=excluded.user_rating
+        ''',
+          [
+            id.sourceId,
+            id.localId,
+            rating,
+            item.modified.millisecondsSinceEpoch,
+          ],
+        );
+      }
+    });
+    sources.libraryPreferencesChanged(ids.map((id) => id.sourceId));
   }
 
   Future<void> setLocalFavorite(MediaIdentity id, bool value) async {

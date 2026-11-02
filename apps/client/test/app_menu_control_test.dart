@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
 import 'package:reelnest/ui/theme/design_tokens.dart';
@@ -118,6 +119,49 @@ void main() {
     await tester.tap(control);
     await tester.pump();
     expect(find.byType(PopupMenuItem<int>), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('menu control supports Menu Shift F10 arrows and Escape', (
+    tester,
+  ) async {
+    var selected = 1;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: AppMenuControl<int>(
+            value: selected,
+            label: '选项 $selected',
+            values: const [1, 2, 3],
+            itemLabel: _label,
+            autofocus: true,
+            onSelected: (value) => selected = value,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuItem<int>), findsNWidgets(3));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuItem<int>), findsNothing);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuItem<int>), findsNWidgets(3));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(selected, 2);
     expect(tester.takeException(), isNull);
   });
 }

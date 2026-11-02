@@ -1,24 +1,33 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
+import '../../../ui/widgets/app_confirmation_dialog.dart';
+import '../../../ui/widgets/app_feedback.dart';
+import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/library_state_panel.dart';
 import '../../../ui/widgets/scroll_hover_scope.dart';
 import '../../../ui/widgets/video_library_page_header.dart';
+import '../../home/application/home_providers.dart';
+import '../../library/application/video_preferences_provider.dart';
+import '../../playback/application/playback_providers.dart';
+import '../application/emby_library_providers.dart';
+import '../application/emby_providers.dart';
+import '../application/local_library_providers.dart';
 import '../application/source_providers.dart';
+import '../application/url_video_providers.dart';
 import '../domain/emby_library.dart';
+import 'emby_detail_extras.dart';
+import 'emby_library_selection_bar.dart';
 import 'emby_video_library_page.dart';
+import 'external_playback_actions.dart';
 import 'local_media_artwork.dart';
-import 'marker_analysis_menu.dart';
 import 'url_video_context_menu.dart';
 
-/// Desktop local/URL library translated from MediaLib's `LibraryView` and
-/// `PosterGridList` geometry. Remote sources keep their richer server-specific
-/// page, while all cards share focus, hover suppression and scroll rhythm.
+/// Desktop translation of MediaLib's LibraryView for file and URL sources.
 class SourceLibraryPage extends ConsumerStatefulWidget {
   const SourceLibraryPage({
     required this.sourceId,
@@ -26,48 +35,242 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
     this.section = EmbyVideoSection.videos,
     super.key,
   });
-
   final String sourceId;
   final String? libraryId;
   final EmbyVideoSection section;
-
   @override
   ConsumerState<SourceLibraryPage> createState() => _SourceLibraryPageState();
 }
 
 class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
-  late final ScrollController _scroll = ScrollController();
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+  final _selected = <MediaIdentity>{};
+  Timer? _debounce;
+  Future<void> _saving = Future.value();
+  VideoLibrarySettings? _settings;
+  String? _settingsError;
+  int _generation = 0;
+  bool _selectionMode = false, _batchBusy = false;
+
+  EmbyVideoDestination get _destination => (
+    sourceId: widget.sourceId,
+    section: widget.section,
+    libraryId: widget.libraryId,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
+  void _loadSettings() {
+    final generation = ++_generation;
+    final repository = ref.read(embyLibraryRepositoryProvider);
+    _saving
+        .then((_) => repository.settings(_destination))
+        .then((settings) {
+          if (mounted && generation == _generation) {
+            setState(() {
+              _settings = settings;
+              _settingsError = null;
+              _search.text = settings.search;
+            });
+          }
+        })
+        .catchError((Object error) {
+          if (mounted && generation == _generation) {
+            setState(() => _settingsError = sourceErrorMessage(error));
+          }
+        });
+  }
+
+  @override
+  void didUpdateWidget(SourceLibraryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sourceId != widget.sourceId ||
+        oldWidget.libraryId != widget.libraryId ||
+        oldWidget.section != widget.section) {
+      _debounce?.cancel();
+      _search.clear();
+      _settings = null;
+      _settingsError = null;
+      _selectionMode = false;
+      _selected.clear();
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+      _loadSettings();
+    }
+  }
 
   @override
   void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _change(VideoLibrarySettings value, {bool persist = true}) {
+    setState(() => _settings = value);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (!persist) return;
+    final repository = ref.read(embyLibraryRepositoryProvider),
+        destination = _destination;
+    _saving = _saving
+        .then((_) => repository.saveSettings(destination, value))
+        .catchError((Object _) {
+          if (mounted) {
+            showAppToast(context, '浏览设置保存失败，请重试。', kind: AppFeedbackKind.error);
+          }
+        });
+  }
+
+  void _commitSearch() {
+    _debounce?.cancel();
+    if (_settings case final settings?) {
+      _change(settings.copyWith(search: _search.text.trim()), persist: false);
+    }
+  }
+
+  Future<void> _batch(Future<String> Function(List<MediaIdentity>) work) async {
+    if (_batchBusy || _selected.isEmpty) return;
+    final generation = _generation;
+    setState(() => _batchBusy = true);
+    try {
+      final message = await work(_selected.toList());
+      if (mounted && generation == _generation) {
+        showAppToast(context, message, kind: AppFeedbackKind.success);
+      }
+    } catch (error) {
+      if (mounted && generation == _generation) {
+        showAppToast(
+          context,
+          sourceErrorMessage(error),
+          kind: AppFeedbackKind.error,
+        );
+      }
+    } finally {
+      if (mounted && generation == _generation) {
+        setState(() => _batchBusy = false);
+      }
+    }
+  }
+
+  Future<List<MediaIdentity>> _descendants(List<MediaIdentity> ids) async =>
+      (await ref
+              .read(sourceRepositoryProvider)
+              .indexedSelection(
+                widget.sourceId,
+                ids.map((id) => id.localId),
+                descendants: true,
+              ))
+          .map((item) => item.identity)
+          .toList();
+
+  Future<void> _mark(bool watched, {bool clear = false}) => _batch((ids) async {
+    final targets = await _descendants(ids),
+        playback = ref.read(playbackRepositoryProvider);
+    if (clear) {
+      await playback.clearHistory(targets);
+    } else {
+      await playback.markWatched(targets, watched);
+    }
+    ref
+        .read(sourceRepositoryProvider)
+        .traceChanged(sourceIds: [widget.sourceId]);
+    ref.read(homePlaybackRevisionsProvider.notifier).refresh([widget.sourceId]);
+    return clear
+        ? '播放记录已清除'
+        : watched
+        ? '已标记为已观看'
+        : '已标记为未观看';
+  });
+
+  Future<void> _remove(MediaSource source) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AppConfirmationDialog(
+        title: '移出所选 ${_selected.length} 个条目？',
+        message: source.kind == MediaSourceKind.url
+            ? '将删除所选 URL 条目及其本地缓存；不会影响原始网络资源。'
+            : '仅从媒体库索引移除，不会删除磁盘上的文件；下次扫描可能重新入库。',
+        confirmLabel: '移出媒体库',
+        destructive: true,
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    await _batch((ids) async {
+      if (source.kind == MediaSourceKind.url) {
+        await ref.read(urlVideoRepositoryProvider).remove(ids.toSet());
+      } else {
+        await ref
+            .read(sourceRepositoryProvider)
+            .removeIndexedItems(ids.toSet());
+      }
+      if (mounted) {
+        setState(() {
+          _selected.clear();
+          _selectionMode = false;
+        });
+      }
+      return '已移出媒体库';
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final sources = ref.watch(sourcesProvider);
-    // Dependency reloads retain the previous value in AsyncLoading. Keep the
-    // same library subtree alive while its source configuration is refreshed.
     final source = sources.value
-        ?.where((source) => source.id == widget.sourceId)
+        ?.where((value) => value.id == widget.sourceId)
         .firstOrNull;
     if (source?.kind.isRemoteVideoSource == true) {
-      return EmbyVideoLibraryPage(
-        destination: (
-          sourceId: widget.sourceId,
-          section: widget.section,
-          libraryId: widget.libraryId,
-        ),
-      );
+      return EmbyVideoLibraryPage(destination: _destination);
     }
-
-    final firstPage = ref.watch(
-      sourceMediaProvider((sourceId: widget.sourceId, offset: 0)),
-    );
-    final firstData = firstPage.value;
     final palette = SourceSheetPalette(
       Theme.of(context).brightness == Brightness.dark,
+    );
+    final settings = _settings;
+    final results = settings == null || source == null
+        ? null
+        : ref.watch(
+            localVideoLibraryResultsProvider((
+              sourceId: widget.sourceId,
+              settings: settings,
+            )),
+          );
+    final entries = results?.value;
+    final cachedIds = (ref.watch(embyCachedVideosProvider).value ?? const [])
+        .where((entry) => entry.identity.sourceId == widget.sourceId)
+        .map((entry) => entry.identity)
+        .toSet();
+    final genres = entries == null
+        ? <String>[]
+        : (entries
+              .expand((entry) => entry.item.remote?.genres ?? <String>[])
+              .where((value) => value.trim().isNotEmpty)
+              .toSet()
+              .toList()
+            ..sort(libraryTitleCompare));
+    final sorts = VideoLibrarySort.values
+        .where(
+          (sort) => switch (sort) {
+            VideoLibrarySort.runtime =>
+              entries?.any((e) => (e.item.remote?.durationMs ?? 0) > 0) == true,
+            VideoLibrarySort.score =>
+              entries?.any((e) => e.score != null) == true,
+            VideoLibrarySort.rating =>
+              entries?.any((e) => e.userRating != null) == true,
+            _ => true,
+          },
+        )
+        .toList();
+    final scan =
+        ref.watch(sourceScansProvider)[widget.sourceId] ??
+        const SourceScanState();
+    SliverPadding inset(Widget child, {double bottom = 16}) => SliverPadding(
+      padding: EdgeInsets.fromLTRB(32, 16, 32, bottom),
+      sliver: SliverToBoxAdapter(child: child),
     );
 
     return ColoredBox(
@@ -83,144 +286,433 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                 ),
                 controller: _scroll,
                 slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(32, 28, 32, 16),
-                    sliver: SliverToBoxAdapter(
-                      child: VideoLibraryPageHeader(
-                        title: source?.name ?? '媒体库',
-                        subtitle: firstData == null
-                            ? '浏览、筛选和管理当前内容'
-                            : '浏览、筛选和管理当前内容 · ${firstData.total} 项',
-                        actions: OutlinedButton.icon(
-                          key: const ValueKey('manage-media-sources'),
-                          onPressed: () => context.go('/sources'),
-                          icon: const Icon(Icons.tune_rounded, size: 17),
-                          label: const Text('管理媒体源'),
-                        ),
-                      ),
+                  inset(
+                    _header(
+                      source,
+                      settings != null,
+                      entries?.length ?? 0,
+                      scan.busy,
+                      palette,
                     ),
                   ),
-                  if (sources.hasError && source == null)
-                    _status(
-                      palette,
-                      key: const ValueKey('source-library-source-error'),
-                      icon: Icons.folder_off_outlined,
-                      title: '无法读取媒体源',
-                      message: sourceErrorMessage(sources.error!),
-                      actionLabel: '重试',
-                      onAction: () => ref.invalidate(sourcesProvider),
-                    )
-                  else if (!sources.isLoading &&
-                      sources.hasValue &&
-                      source == null)
-                    _status(
-                      palette,
-                      key: const ValueKey('source-library-removed'),
-                      icon: Icons.folder_off_outlined,
-                      title: '此媒体源已移除。',
-                      message: '可以返回媒体源管理，选择其他来源或重新添加。',
-                    )
-                  else if (source == null)
-                    _loading(palette, '正在载入媒体库')
-                  else if (firstData == null && firstPage.hasError)
-                    _status(
-                      palette,
-                      key: const ValueKey('source-library-error'),
-                      icon: Icons.error_outline_rounded,
-                      title: '无法载入${source.name}',
-                      message: sourceErrorMessage(firstPage.error!),
-                      actionLabel: '重试',
-                      onAction: () => ref.invalidate(
-                        sourceMediaProvider((sourceId: source.id, offset: 0)),
-                      ),
-                    )
-                  else if (firstData == null)
-                    _loading(palette, '正在载入${source.name}')
-                  else if (firstData.total == 0)
-                    _status(
-                      palette,
-                      key: const ValueKey('source-library-empty'),
-                      icon: Icons.movie_creation_outlined,
-                      title: '暂无${source.name}',
-                      message: '没有可显示的媒体。请检查来源或重新扫描。',
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(32, 8, 32, 28),
-                      sliver: SliverLayoutBuilder(
-                        builder: (context, constraints) {
-                          // PosterGridList: minimum 150, 20/30 column/row gap.
-                          final columns =
-                              ((constraints.crossAxisExtent + 20) / 170)
-                                  .floor()
-                                  .clamp(1, 100);
-                          return SliverGrid.builder(
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: columns,
-                                  crossAxisSpacing: 20,
-                                  mainAxisSpacing: 30,
-                                  childAspectRatio: 2 / 3,
+                  if (settings != null && source != null)
+                    inset(
+                      _LibraryControlBar(
+                        palette: palette,
+                        filters: [
+                          for (final filter in LibraryWatchFilter.values)
+                            _LibraryFilterChip(
+                              key: ValueKey(
+                                'local-library-filter-${filter.name}',
+                              ),
+                              title: filter.label,
+                              selected: settings.filter == filter,
+                              palette: palette,
+                              onPressed: () =>
+                                  _change(settings.copyWith(filter: filter)),
+                            ),
+                        ],
+                        trailing: [
+                          if (source.kind == MediaSourceKind.url &&
+                              (cachedIds.isNotEmpty || settings.cachedOnly))
+                            _LibraryFilterChip(
+                              key: const ValueKey(
+                                'local-library-filter-cached',
+                              ),
+                              title: '已缓存',
+                              selected: settings.cachedOnly,
+                              palette: palette,
+                              onPressed: () => _change(
+                                settings.copyWith(
+                                  cachedOnly: !settings.cachedOnly,
                                 ),
-                            itemCount: firstData.total,
-                            itemBuilder: (context, index) =>
-                                _LibraryItemAtIndex(
-                                  source: source,
-                                  index: index,
-                                ),
-                          );
-                        },
+                                persist: false,
+                              ),
+                            ),
+                          if (genres.isNotEmpty)
+                            AppMenuControl<String>(
+                              key: const ValueKey('local-library-genre-menu'),
+                              value: settings.genre,
+                              label: settings.genre.isEmpty
+                                  ? '全部类型'
+                                  : settings.genre,
+                              values: ['', ...genres],
+                              itemLabel: (value) =>
+                                  value.isEmpty ? '全部类型' : value,
+                              onSelected: (genre) =>
+                                  _change(settings.copyWith(genre: genre)),
+                            ),
+                          AppMenuControl<VideoLibrarySort>(
+                            key: const ValueKey('local-library-sort-menu'),
+                            value: sorts.contains(settings.sort)
+                                ? settings.sort
+                                : VideoLibrarySort.title,
+                            label:
+                                '${settings.sort.label} · ${settings.reverse ? '倒序' : '正序'}',
+                            values: sorts,
+                            itemLabel: (value) => value.label,
+                            onSelected: (sort) => _change(
+                              settings.copyWith(
+                                sort: sort,
+                                reverse: sort == settings.sort
+                                    ? !settings.reverse
+                                    : false,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
+                      bottom: 8,
                     ),
+                  if (scan.busy || scan.message != null)
+                    inset(
+                      Text(
+                        scan.busy ? '正在扫描媒体库…' : scan.message!,
+                        style: TextStyle(color: palette.secondary),
+                      ),
+                      bottom: 8,
+                    ),
+                  ..._contentSlivers(
+                    sources,
+                    source,
+                    settings,
+                    results,
+                    palette,
+                    cachedIds,
+                  ),
                 ],
               ),
             ),
           ),
-          Positioned(right: 22, bottom: 18, child: _scrollToTopButton(palette)),
+          AnimatedPositioned(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            right: 22,
+            bottom: _selectionMode ? 94 : 18,
+            child: _scrollToTopButton(palette),
+          ),
+          if (_selectionMode && source != null)
+            Positioned(
+              left: 32,
+              right: 32,
+              bottom: 16,
+              child: EmbyLibrarySelectionBar(
+                count: _selected.length,
+                allSelected:
+                    entries?.isNotEmpty == true &&
+                    entries!.every((e) => _selected.contains(e.item.identity)),
+                busy: _batchBusy,
+                onSelectAll: () => setState(() {
+                  final visible =
+                      entries?.map((entry) => entry.item.identity).toSet() ??
+                      <MediaIdentity>{};
+                  if (visible.isNotEmpty && visible.every(_selected.contains)) {
+                    _selected.removeAll(visible);
+                  } else {
+                    _selected.addAll(visible);
+                  }
+                }),
+                onWatched: _mark,
+                onWatchlist: () => _batch((ids) async {
+                  await ref
+                      .read(videoPreferencesRepositoryProvider)
+                      .setWatchlistMany(ids, true);
+                  return '已加入想看';
+                }),
+                onRating: (rating) => _batch((ids) async {
+                  await ref
+                      .read(videoPreferencesRepositoryProvider)
+                      .setRatingMany(ids, rating);
+                  return rating == null ? '已清除评级' : '评级已更新';
+                }),
+                onClearHistory: () => _mark(false, clear: true),
+                onRemove: () => _remove(source),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _loading(SourceSheetPalette palette, String title) => SliverPadding(
-    padding: const EdgeInsets.fromLTRB(32, 0, 32, 28),
-    sliver: SliverToBoxAdapter(
-      child: LibraryLoadingPanel(
-        key: const ValueKey('source-library-loading'),
-        palette: palette,
-        title: title,
+  Widget _header(
+    MediaSource? source,
+    bool ready,
+    int count,
+    bool scanning,
+    SourceSheetPalette palette,
+  ) {
+    final search = TextField(
+      key: const ValueKey('local-library-search'),
+      controller: _search,
+      enabled: ready,
+      textInputAction: TextInputAction.search,
+      style: const TextStyle(fontSize: 13),
+      decoration: InputDecoration(
+        hintText: '搜索${source?.name ?? '媒体库'}',
+        isDense: true,
+        prefixIcon: const Icon(Icons.search_rounded, size: 17),
+        suffixIcon: _search.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '清除搜索',
+                icon: const Icon(Icons.close_rounded, size: 16),
+                onPressed: () {
+                  _search.clear();
+                  _commitSearch();
+                  setState(() {});
+                },
+              ),
+        filled: true,
+        fillColor: palette.control,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: BorderSide(color: palette.border),
+        ),
       ),
-    ),
-  );
+      onChanged: (_) {
+        setState(() {});
+        _debounce?.cancel();
+        if (!_search.value.composing.isCollapsed) return;
+        _debounce = Timer(const Duration(milliseconds: 220), _commitSearch);
+      },
+      onSubmitted: (_) => _commitSearch(),
+    );
+    return VideoLibraryPageHeader(
+      title: source?.name ?? '媒体库',
+      subtitle: '浏览、筛选和管理当前内容 · $count 项',
+      actions: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(width: 226, child: search),
+          if (source?.kind.isFileSource == true) ...[
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              key: const ValueKey('local-library-scan'),
+              onPressed: scanning
+                  ? null
+                  : () => ref
+                        .read(sourceScansProvider.notifier)
+                        .scan(widget.sourceId),
+              icon: scanning
+                  ? const SizedBox.square(
+                      dimension: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 17),
+              label: Text(scanning ? '扫描中' : '扫描'),
+            ),
+          ],
+          const SizedBox(width: 10),
+          OutlinedButton.icon(
+            key: const ValueKey('local-library-select'),
+            onPressed: _batchBusy
+                ? null
+                : () => setState(() {
+                    _selectionMode = !_selectionMode;
+                    if (!_selectionMode) _selected.clear();
+                  }),
+            icon: Icon(
+              _selectionMode
+                  ? Icons.check_circle_rounded
+                  : Icons.check_circle_outline_rounded,
+              size: 17,
+            ),
+            label: Text(_selectionMode ? '完成' : '选择'),
+          ),
+        ],
+      ),
+    );
+  }
 
-  Widget _status(
-    SourceSheetPalette palette, {
-    required Key key,
-    required IconData icon,
-    required String title,
-    required String message,
-    String? actionLabel,
-    VoidCallback? onAction,
-  }) => SliverPadding(
-    padding: const EdgeInsets.fromLTRB(32, 0, 32, 28),
-    sliver: SliverToBoxAdapter(
-      child: LibraryStatusPanel(
-        key: key,
-        palette: palette,
-        icon: icon,
-        title: title,
-        message: message,
-        actionLabel: actionLabel,
-        onAction: onAction,
+  List<Widget> _contentSlivers(
+    AsyncValue<List<MediaSource>> sources,
+    MediaSource? source,
+    VideoLibrarySettings? settings,
+    AsyncValue<List<VideoLibraryEntry>>? results,
+    SourceSheetPalette palette,
+    Set<MediaIdentity> cachedIds,
+  ) {
+    Widget status({
+      required Key key,
+      required IconData icon,
+      required String title,
+      required String message,
+      String? action,
+      VoidCallback? retry,
+    }) => SliverPadding(
+      padding: const EdgeInsets.fromLTRB(32, 8, 32, 28),
+      sliver: SliverToBoxAdapter(
+        child: LibraryStatusPanel(
+          key: key,
+          palette: palette,
+          icon: icon,
+          title: title,
+          message: message,
+          actionLabel: action,
+          onAction: retry,
+        ),
       ),
-    ),
-  );
+    );
+    Widget loading(String title) => SliverPadding(
+      padding: const EdgeInsets.fromLTRB(32, 8, 32, 28),
+      sliver: SliverToBoxAdapter(
+        child: LibraryLoadingPanel(
+          key: const ValueKey('source-library-loading'),
+          palette: palette,
+          title: title,
+        ),
+      ),
+    );
+    if (sources.hasError && source == null) {
+      return [
+        status(
+          key: const ValueKey('source-library-source-error'),
+          icon: Icons.folder_off_outlined,
+          title: '无法读取媒体源',
+          message: sourceErrorMessage(sources.error!),
+          action: '重试',
+          retry: () => ref.invalidate(sourcesProvider),
+        ),
+      ];
+    }
+    if (!sources.isLoading && sources.hasValue && source == null) {
+      return [
+        status(
+          key: const ValueKey('source-library-removed'),
+          icon: Icons.folder_off_outlined,
+          title: '此媒体源已移除。',
+          message: '可以返回媒体源管理，选择其他来源或重新添加。',
+        ),
+      ];
+    }
+    if (source == null || settings == null || results == null) {
+      if (_settingsError != null) {
+        return [
+          status(
+            key: const ValueKey('source-library-settings-error'),
+            icon: Icons.error_outline_rounded,
+            title: _settingsError!,
+            message: '浏览设置未能读取，媒体索引本身仍然保留。',
+            action: '重试',
+            retry: _loadSettings,
+          ),
+        ];
+      }
+      return [loading('正在载入${source?.name ?? '媒体库'}')];
+    }
+    return results.when(
+      skipLoadingOnReload: true,
+      skipError: true,
+      loading: () => [loading('正在载入${source.name}')],
+      error: (error, _) => [
+        status(
+          key: const ValueKey('source-library-error'),
+          icon: Icons.error_outline_rounded,
+          title: '无法载入${source.name}',
+          message: sourceErrorMessage(error),
+          action: '重试',
+          retry: () => ref.invalidate(localVideoLibraryResultsProvider),
+        ),
+      ],
+      data: (entries) {
+        if (entries.isEmpty) {
+          return [
+            status(
+              key: const ValueKey('source-library-empty'),
+              icon: settings.search.isNotEmpty
+                  ? Icons.search_off_rounded
+                  : Icons.movie_creation_outlined,
+              title: settings.search.isNotEmpty
+                  ? '没有匹配的内容'
+                  : '暂无${source.name}',
+              message: settings.search.isNotEmpty
+                  ? '尝试缩短关键词，或清除部分筛选条件。'
+                  : '没有可显示的媒体。请检查来源或重新扫描。',
+            ),
+          ];
+        }
+        return [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(32, 8, 32, _selectionMode ? 130 : 28),
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) {
+                final columns = ((constraints.crossAxisExtent + 20) / 170)
+                    .floor()
+                    .clamp(1, 100);
+                return SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: 20,
+                    mainAxisSpacing: 30,
+                    childAspectRatio: 2 / 3,
+                  ),
+                  itemCount: entries.length,
+                  itemBuilder: (itemContext, index) {
+                    final entry = entries[index];
+                    final card = LocalMediaCard(
+                      key: ValueKey(entry.item.identity),
+                      source: source,
+                      item: entry.item,
+                      progress: entry.progress,
+                      rating: entry.score,
+                      badges: [
+                        if (cachedIds.contains(entry.item.identity)) '已缓存',
+                        if (entry.watchlist) '想看',
+                        if (entry.favorite) '喜欢',
+                        if (entry.watched(.9)) '已看',
+                        if (entry.item.year != null) '${entry.item.year}',
+                      ],
+                      selectionMode: _selectionMode,
+                      selected: _selected.contains(entry.item.identity),
+                      onOpen: () async {
+                        final id = entry.item.identity;
+                        if (_selectionMode) {
+                          setState(() {
+                            if (!_selected.remove(id)) _selected.add(id);
+                          });
+                          return;
+                        }
+                        await openIndexedDetail(context, id);
+                        if (itemContext.mounted) {
+                          await Scrollable.ensureVisible(
+                            itemContext,
+                            alignment: .5,
+                            duration:
+                                MediaQuery.disableAnimationsOf(itemContext)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                          );
+                        }
+                      },
+                    );
+                    return Align(
+                      alignment: Alignment.topCenter,
+                      child: AspectRatio(
+                        aspectRatio: entry.item.type == 'music' ? 1 : 2 / 3,
+                        child: source.kind == MediaSourceKind.url
+                            ? UrlVideoContextMenu(item: entry.item, child: card)
+                            : LocalVideoContextMenu(
+                                item: entry.item,
+                                child: card,
+                              ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ];
+      },
+    );
+  }
 
   Widget _scrollToTopButton(SourceSheetPalette palette) => Material(
     key: const ValueKey('source-library-scroll-to-top'),
     color: palette.card.withValues(alpha: .94),
-    elevation: 0,
-    shadowColor: Colors.black.withValues(alpha: .18),
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(19),
       side: BorderSide(color: palette.border, width: .8),
@@ -241,80 +733,123 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       icon: Icon(Icons.arrow_upward_rounded, size: 18, color: palette.menuText),
       constraints: const BoxConstraints.tightFor(width: 38, height: 38),
       padding: EdgeInsets.zero,
-      splashRadius: 19,
     ),
   );
 }
 
-class _LibraryItemAtIndex extends ConsumerWidget {
-  const _LibraryItemAtIndex({required this.source, required this.index});
-
-  final MediaSource source;
-  final int index;
-
+class _LibraryControlBar extends StatelessWidget {
+  const _LibraryControlBar({
+    required this.palette,
+    required this.filters,
+    required this.trailing,
+  });
+  final SourceSheetPalette palette;
+  final List<Widget> filters, trailing;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final key = (sourceId: source.id, offset: (index ~/ 60) * 60);
-    final pageState = ref.watch(sourceMediaProvider(key));
-    // Riverpod retains a successful value while a dependency reloads or a
-    // refresh fails. Render it first so a transient page error never replaces
-    // already visible posters with sixty retry buttons.
-    final page = pageState.value;
-    if (page != null) {
-      final position = index % 60;
-      if (position >= page.items.length) return const SizedBox.shrink();
-      return _LibraryMediaCard(source: source, item: page.items[position]);
-    }
-
-    final position = index % 60;
-    return LibraryPosterPlaceholder(
-      key: ValueKey(
-        pageState.hasError
-            ? position == 0
-                  ? 'source-page-error-${key.offset}'
-                  : 'source-page-error-placeholder-${key.offset}-$position'
-            : 'source-page-loading-${key.offset}-$position',
+  Widget build(BuildContext context) {
+    final group = Container(
+      key: const ValueKey('local-library-watch-filters'),
+      padding: const EdgeInsets.all(5),
+      constraints: const BoxConstraints(minHeight: 44),
+      decoration: BoxDecoration(
+        color: palette.control,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: palette.border, width: .8),
       ),
-      retry: pageState.hasError && position == 0
-          ? () => ref.invalidate(sourceMediaProvider(key))
-          : null,
-      loading: !pageState.hasError,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children:
+            filters
+                .expand((control) => [control, const SizedBox(width: 7)])
+                .toList()
+              ..removeLast(),
+      ),
+    );
+    final tail = Wrap(
+      spacing: 7,
+      runSpacing: 7,
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: trailing,
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: palette.card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: palette.border, width: .8),
+      ),
+      child: LayoutBuilder(
+        builder: (_, constraints) => constraints.maxWidth >= 720
+            ? Row(
+                children: [
+                  group,
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Align(alignment: Alignment.centerRight, child: tail),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SingleChildScrollView(
+                    key: const ValueKey('local-library-filter-scroll'),
+                    scrollDirection: Axis.horizontal,
+                    child: group,
+                  ),
+                  if (trailing.isNotEmpty) ...[
+                    const SizedBox(height: 9),
+                    Align(alignment: Alignment.centerRight, child: tail),
+                  ],
+                ],
+              ),
+      ),
     );
   }
 }
 
-class _LibraryMediaCard extends StatelessWidget {
-  const _LibraryMediaCard({required this.source, required this.item});
-
-  final MediaSource source;
-  final IndexedMedia item;
-
+class _LibraryFilterChip extends StatelessWidget {
+  const _LibraryFilterChip({
+    required this.title,
+    required this.selected,
+    required this.onPressed,
+    required this.palette,
+    super.key,
+  });
+  final String title;
+  final bool selected;
+  final VoidCallback onPressed;
+  final SourceSheetPalette palette;
   @override
-  Widget build(BuildContext context) {
-    final card = LocalMediaCard(
-      key: ValueKey(item.identity),
-      source: source,
-      item: item,
-      onOpen: () => context.pushNamed(
-        'local-media-detail',
-        pathParameters: {
-          'sourceId': source.id,
-          // Opaque token keeps slash-containing and Unicode file keys out of
-          // URL parsing; source scope is still checked in SQL.
-          'mediaKey': base64Url
-              .encode(utf8.encode(item.identity.localId))
-              .replaceAll('=', ''),
-        },
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: Material(
+      color: selected ? palette.activePill : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 28,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Center(
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: selected
+                      ? palette.activePillText
+                      : palette.idlePillText,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
-    );
-    return Align(
-      alignment: Alignment.topCenter,
-      child: AspectRatio(
-        aspectRatio: item.type == 'music' ? 1 : 2 / 3,
-        child: source.kind == MediaSourceKind.url
-            ? UrlVideoContextMenu(item: item, child: card)
-            : MarkerAnalysisContextMenu(identity: item.identity, child: card),
-      ),
-    );
-  }
+    ),
+  );
 }
