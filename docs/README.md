@@ -1,10 +1,12 @@
 # ReelNest 文档
 
-更新时间：2026-11-02。
+更新时间：2026-11-04。
 
 本目录保存 ReelNest 的项目约束、实施计划、模块说明、验证记录和历史试验资料。ReelNest 是 MediaLib 的 Flutter 重构版；第一阶段只开发和验收 Windows、macOS、Linux，功能、UI 与交互不自行增删改。
 
 ## 当前快照
+
+- 公共视频分类导航与浏览（2026-11-04）：功能已实现，Windows 定向交付验证通过。最终前端三文件17/17、analyze clean、12 Dart 文件格式检查0 changed，Windows Release44.7秒及隔离副本五秒 smoke通过。阶段全量1336/18/0在最后 UI 路由和 retry 调整前运行，最终修改后未重跑。人工 UI/鼠标、真实媒体播放和 macOS/Linux 原生验收待。详见[分类计划](PUBLIC_VIDEO_CATEGORIES.zh-CN.md)与[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过)。
 
 - URL poster：持久 URL 视频支持手动截帧、自定义封面及自动/手动操作仲裁。Windows 定向交付通过：14文件157/157，analyze/format/diff-check通过，Release 55.6秒及五秒 smoke通过。decoder deadline 最后改动后未重跑全量，历史全量有非全绿限制；macOS/Linux、真实可见 UI 和公网验收仍待。详见[专项计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md)。
 - 前端 P0 收口：健康/任务中心与共享弹窗（2026-11-02）：健康中心 loading/error/empty 稳定高度；任务中心状态、取消/清除操作和窄窗/200%文字缩放任务行完善，任务业务规则不变。`AppInlineNotice`、危险确认按钮及来源别名/自动缓存弹窗样式收口。sidebar/settings/sources/health/task/dialog 的浅深色、Windows/macOS/Linux Flutter变体、200%文字缩放和高 DPI 自动化共73项通过，定向 analyze 11项0 issues；Windows Release 成功，产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`，耗时52.1秒。跨平台变体不代表 macOS/Linux 真机验收。详见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-02-前端-p0-收口健康任务中心与共享弹窗自动化通过)及[一致性审计](design/ORIGINAL_PARITY_AUDIT.zh-CN.md#2026-11-02-前端-p0-收口健康任务中心与共享弹窗)。

@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：项目一致性与文档维护者
-- 最后更新：2026-11-02
+- 最后更新：2026-11-04
 - 原版基线：`64f8ee258d87389414d5e06740a89f59cd857612`
 - 权威范围：原版源码入口、模块迁移状态与一致性缺口
 
@@ -17,15 +17,16 @@
 |---|---|---|---|
 | 桌面外壳与导航 | 首页、媒体源、仪表盘、设置及 Emby 来源树已接入；2026-11-01 桌面外壳/侧边栏 P0 已完成自动化与 Windows 交付验证 | 真实可见视觉、实体键鼠、高 DPI 实机及 macOS/Linux 原生验收待；音乐迷你控制、应用更新、保险库快捷锁定、赞赏和任务重试/取消等原版侧栏能力仍有缺口 | [项目结构](../PROJECT_STRUCTURE.zh-CN.md)、下方 2026-11-01 桌面外壳与侧边栏 P0 记录 |
 | 首页视频 | H1 基础闭环、H2 推荐/搜索/状态、视频健康评分及 H3 布局编排已接入；照片墙按用户决定移除 | 音乐/网址/详情补全依赖、手动集合模块及三端原生/原版对照待完成 | [首页计划](../HOME_IMPLEMENTATION_PLAN.zh-CN.md)、[健康评分](../HEALTH_SCORE.zh-CN.md)、[编排](../HOME_LAYOUT_EDITOR.zh-CN.md)、[运行状态](../HOME_RUNTIME_STATUS.zh-CN.md)、[搜索记录](../HOME_SEARCH.zh-CN.md) |
+| 公共视频分类 | 2026-11-04 授权批次功能已实现，Windows 定向交付验证通过：七类本地/URL 公共顶层视频入口；远程、隐私和子条目隔离 | 全量未覆盖最后 UI 路由/retry 调整；人工 UI/鼠标、真实媒体播放、macOS/Linux 原生验收待；智能/手动集合为独立批次 | [公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过) |
 | 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入；URL poster 于2026-11-02完成 Windows 定向交付（14文件157/157、analyze/format、Release/smoke通过） | decoder deadline 最后业务改动后未重跑全量；最后全量不全绿，专项恢复组的截图并发旧用例仍有未定位的偶发失败。真实可见UI、公网及 macOS/Linux 原生验收待；来源策略执行服务、macOS持久授权、移动盘/NAS也仍待 | [本地来源](../LOCAL_SOURCES.zh-CN.md)、[URL 视频来源计划](../URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)、下方 2026-11-01 来源行 P0 记录 |
 | 本地视频播放器 | 播放、续播、字幕/音轨、队列和基础设置已接入；章节/书签、循环及逐帧底层与首批 UI 已接入 | 在线字幕、时间轴预览、片头片尾策略、剩余原版控制/窗口能力、macOS/Linux 原生及完整视觉待完成 | [播放器盘点](../PLAYER_STATUS.zh-CN.md)、[高级播放首批](../PLAYER_PRECISION_BACKEND.zh-CN.md) |
-| Emby 视频 | 登录/选库、同步/浏览、详情、播放/状态、字幕、缓存/离线及批量操作已接入 | 真实 Emby 完整 V6、公共集合/分类依赖、三端原生和 UI 对照待完成 | [Emby 导航](../EMBY_NAVIGATION.zh-CN.md)、[平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |
+| Emby 视频 | 登录/选库、同步/浏览、详情、播放/状态、字幕、缓存/离线及批量操作已接入 | 真实 Emby 完整 V6、公共集合依赖、三端原生和 UI 对照待完成；公共本地/URL 视频分类为独立开发批次 | [Emby 导航](../EMBY_NAVIGATION.zh-CN.md)、[平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md)、[公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md) |
 | Jellyfin | 原版入口和范围已确认 | 独立协议差异、连接/浏览/播放/状态及 UI 尚未迁移 | `EmbyService.swift` 及调用链 |
 | Plex | 原版入口和范围已确认 | 地址/Token 认证、选库、浏览、播放和状态尚未迁移 | `PlexService.swift` |
 | ReelNest Server | 品牌和可选来源边界已确认；旧 Mlink 试验隔离保留 | 正式服务端迁移、连接入口和完整原行为尚未迁移 | [Mlink 历史记录](../MLINK_CONNECTION.zh-CN.md) |
 | 音乐 | 已有远程音乐同步数据必须保留 | 本地/远程浏览、分组、队列、播放、歌词和 UI 作为独立模块待迁移 | `MusicLibraryView.swift`、`MusicPlayerView.swift` 等 |
 | 相册 | 2026-10-12 用户明确暂不实现，来源照片入口及首页照片墙已移除 | 移出当前计划与验收范围，恢复需用户重新确认；保留既有数据识别和隔离 | [项目范围](../PROJECT_SCOPE.zh-CN.md) |
-| 公共搜索与集合 | 首页已有跨来源视频搜索；部分本机想看/评级已接入；照片搜索按用户决定排除 | 音乐/人物搜索、智能/手动集合和完整公共入口待迁移 | `GlobalSearchView.swift`、集合相关 View |
+| 公共搜索与集合 | 首页已有跨来源视频搜索；公共分类导航与浏览于2026-11-04 开始开发；部分本机想看/评级已接入；照片搜索按用户决定排除 | 音乐/人物搜索、智能/手动集合和公共分类批次的实现/验收仍待完成 | `GlobalSearchView.swift`、集合相关 View、[公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md) |
 | 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复及部分任务/缓存入口已接入；2026-11-02 健康/任务中心 P0 状态与共享弹窗有73项跨平台自动化覆盖 | 网址来源检查、音乐、详情修复/重复合并、公共任务中心其余能力、通知及完整 UI 待完成；macOS/Linux 原生验收待 | [健康评分](../HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift`、下方 2026-11-02 P0 记录 |
 | 设置与引导 | 2026-11-01 设置页原版对齐 P0 已按原版顺序组织当前已实现模块，并完成 Windows 自动化/交付验证 | 音乐、缩略图、隐私、关于等未实现模块仍待迁移；引导、主题预设、语言及完整数据/存储/诊断能力仍有缺口；可见 UI、实体键鼠和 macOS/Linux 原生验收待 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift`、下方设置页 P0 记录 |
 | UI 一致性总验收 | 已迁移部分参数和组件，存在组件自动化 | 所有模块均未完成 Windows/macOS/Linux 的 V7 总验收 | [平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |

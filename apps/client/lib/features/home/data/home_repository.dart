@@ -70,7 +70,14 @@ class HomeRepository {
     UNION SELECT child.local_id FROM media child INDEXED BY media_parent JOIN blocked parent
       ON child.parent_id = parent.local_id WHERE child.source_id = ?
   ), scope AS NOT MATERIALIZED (
-    SELECT m.*, r.value AS remote_metadata, a.updated_at AS activity_updated_at,
+    SELECT $_videoColumns FROM media m $_videoJoins
+    WHERE m.source_id = ? AND m.type NOT IN ('music','photo','private','privateCollection')
+      AND m.local_id NOT IN (SELECT local_id FROM blocked)
+      AND (? = '[]' OR json_extract(r.value,'\$.libraryId') IN (SELECT value FROM json_each(?)))
+  )''';
+
+  static const _videoColumns =
+      '''m.*, r.value AS remote_metadata, a.updated_at AS activity_updated_at,
       COALESCE(p.created_at,m.modified) AS created_at,
       p.user_rating, COALESCE(p.watchlist,0) AS watchlist,
       COALESCE(json_extract(r.value,'\$.favorite'), f.value = 'true',0) AS favorite,
@@ -81,8 +88,10 @@ class HomeRepository {
       CASE WHEN t.key IS NULL THEN json_extract(r.value,'\$.playedPercentage') / 100.0 END AS reported_progress,
       COALESCE(s.watched,json_extract(r.value,'\$.watched'),0) AS watched,
       CASE WHEN s.last_played_at IS NOT NULL THEN NULLIF(s.last_played_at,0)
-        ELSE CAST(ROUND((julianday(json_extract(r.value,'\$.lastPlayedAt')) - 2440587.5) * 86400000) AS INTEGER) END AS last_played_at
-    FROM media m
+        ELSE CAST(ROUND((julianday(json_extract(r.value,'\$.lastPlayedAt')) - 2440587.5) * 86400000) AS INTEGER) END AS last_played_at''';
+
+  static const _videoJoins =
+      '''
     LEFT JOIN remote_media_metadata r USING(source_id,local_id)
     LEFT JOIN local_movie_metadata lm USING(source_id,local_id)
     LEFT JOIN local_series_metadata lt USING(source_id,local_id)
@@ -90,11 +99,59 @@ class HomeRepository {
     LEFT JOIN media_library_preferences p USING(source_id,local_id)
     LEFT JOIN playback_states s USING(source_id,local_id)
     LEFT JOIN player_preferences t ON t.key = '${PlaybackRepository.localTracePrefix}' || json_array(m.source_id,m.local_id)
-    LEFT JOIN player_preferences f ON f.key = 'library.favorite.' || json_array(m.source_id,m.local_id)
-    WHERE m.source_id = ? AND m.type NOT IN ('music','photo','private','privateCollection')
-      AND m.local_id NOT IN (SELECT local_id FROM blocked)
-      AND (? = '[]' OR json_extract(r.value,'\$.libraryId') IN (SELECT value FROM json_each(?)))
-  )''';
+    LEFT JOIN player_preferences f ON f.key = 'library.favorite.' || json_array(m.source_id,m.local_id)''';
+
+  static const _publicVideoFrom = '''FROM sources src
+    CROSS JOIN media m INDEXED BY media_parent ON m.source_id = src.id''';
+  static const _publicVideoWhere =
+      '''src.kind IN ('localFolder','removableDrive','mountedNas','url')
+    AND src.media_type NOT IN ('music','photo','private','privateCollection')
+    AND m.parent_id IS NULL
+    AND m.type IN ('movie','tvShow','anime','documentary','variety','homeVideo','other')''';
+
+  Future<Set<String>> publicTopLevelVideoTypes() async {
+    final rows = await sources.database.customSelect('''
+      SELECT DISTINCT m.type $_publicVideoFrom WHERE $_publicVideoWhere
+    ''').get();
+    return {for (final row in rows) row.read<String>('type')};
+  }
+
+  Future<List<VideoLibraryEntry>> publicCategoryEntries(
+    SourceMediaType type,
+  ) async {
+    final rows = await sources.database
+        .customSelect(
+          '''
+      SELECT $_videoColumns $_publicVideoFrom $_videoJoins
+      WHERE $_publicVideoWhere AND m.type = ?
+    ''',
+          variables: [Variable(type.storageValue)],
+        )
+        .get();
+    final data = rows.map((row) => row.data).toList();
+    List<VideoLibraryEntry> decode() => data.map(_videoLibraryEntry).toList();
+    return data.length > 180 ? Isolate.run(decode) : decode();
+  }
+
+  Future<void> ensurePublicCategoryMedia(
+    SourceMediaType type,
+    MediaIdentity identity,
+  ) async {
+    final row = await sources.database
+        .customSelect(
+          '''
+      SELECT 1 FROM media m JOIN sources src ON src.id = m.source_id
+      WHERE m.source_id = ? AND m.local_id = ? AND m.type = ? AND $_publicVideoWhere
+    ''',
+          variables: [
+            Variable(identity.sourceId),
+            Variable(identity.localId),
+            Variable(type.storageValue),
+          ],
+        )
+        .getSingleOrNull();
+    if (row == null) throw const SourceFailure('此视频已移除或不属于当前分类。');
+  }
 
   List<Variable> _variables(MediaSource source) {
     final selected = source.kind.isRemoteVideoSource
@@ -477,45 +534,50 @@ List<HomeVideo> _recommendationCandidates(
 }
 
 HomeVideo _recommendationVideo(Map<String, dynamic> row, MediaSource source) {
+  final entry = _videoLibraryEntry(row);
+  return HomeVideo(
+    source: source,
+    favorite: entry.localFavorite,
+    metadataRating: entry.providerRating,
+    entry: entry,
+  );
+}
+
+VideoLibraryEntry _videoLibraryEntry(Map<String, dynamic> row) {
   final item = SourceRepository.decodeIndexedRow(row);
   final favorite = row['favorite'] == 1;
   final metadataRating = (row['metadata_rating'] as num?)?.toDouble();
   DateTime? date(String key) => row[key] == null
       ? null
       : DateTime.fromMillisecondsSinceEpoch(row[key] as int, isUtc: true);
-  return HomeVideo(
-    source: source,
-    favorite: favorite,
-    metadataRating: metadataRating,
-    entry: VideoLibraryEntry(
-      item: item,
-      reportedProgress: (row['reported_progress'] as num?)?.toDouble(),
-      record: PlaybackRecord(
-        identity: item.identity,
-        position: Duration(milliseconds: row['position_ms'] as int),
-        duration: Duration(milliseconds: row['duration_ms'] as int),
-        watched: row['watched'] == 1,
-        lastPlayedAt: date('last_played_at'),
-      ),
-      createdAt: date('created_at')!,
-      watchlist: row['watchlist'] == 1,
-      userRating: (row['user_rating'] as num?)?.toDouble(),
-      localFavorite: favorite,
-      providerRating: metadataRating,
-      searchTerms: [
-        item.title,
-        item.originalTitle,
-        item.overview,
-        item.year?.toString(),
-        item.remote?.artist,
-        item.remote?.album,
-        item.remote?.externalId,
-        ...?item.remote?.genres,
-        item.remote?.videoCodec,
-        item.remote?.audioCodec,
-        item.remote?.resolution,
-      ],
+  return VideoLibraryEntry(
+    item: item,
+    reportedProgress: (row['reported_progress'] as num?)?.toDouble(),
+    record: PlaybackRecord(
+      identity: item.identity,
+      position: Duration(milliseconds: row['position_ms'] as int),
+      duration: Duration(milliseconds: row['duration_ms'] as int),
+      watched: row['watched'] == 1,
+      lastPlayedAt: date('last_played_at'),
     ),
+    createdAt: date('created_at')!,
+    watchlist: row['watchlist'] == 1,
+    userRating: (row['user_rating'] as num?)?.toDouble(),
+    localFavorite: favorite,
+    providerRating: metadataRating,
+    searchTerms: [
+      item.title,
+      item.originalTitle,
+      item.overview,
+      item.year?.toString(),
+      item.remote?.artist,
+      item.remote?.album,
+      item.remote?.externalId,
+      ...?item.remote?.genres,
+      item.remote?.videoCodec,
+      item.remote?.audioCodec,
+      item.remote?.resolution,
+    ],
   );
 }
 

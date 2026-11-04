@@ -293,9 +293,11 @@ List<VideoLibraryEntry> filterVideoLibrary(
     final title = settings.sort == VideoLibrarySort.title
         ? 0
         : compareTitles(a.item.title, b.item.title);
-    return title != 0
-        ? title
-        : a.item.identity.localId.compareTo(b.item.identity.localId);
+    if (title != 0) return title;
+    final id = a.item.identity.localId.compareTo(b.item.identity.localId);
+    return id != 0
+        ? id
+        : a.item.identity.sourceId.compareTo(b.item.identity.sourceId);
   });
   return result;
 }

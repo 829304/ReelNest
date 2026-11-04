@@ -51,7 +51,7 @@
 
 ## 仍待迁移与验收
 
-本批不是完整 `LibraryView`：手动集合、公共海报设置/其他布局与原版其他功能仍保留在迁移清单中。批量选择/右键操作和离线缓存筛选已在后续批次接入，见 [右键与多选](EMBY_LIBRARY_ACTIONS.zh-CN.md)。库名/题材/库类型推断已按原 `RemoteLibraryClassificationPolicy` 接入 `IndexedMedia.displayType`，媒体身份和播放类型保持同步器的原始值，见 [评级与分类](EMBY_CLASSIFICATION_RATING.zh-CN.md)。首页和公共分类页仍需消费该投影，当前不能据此视为公共分类页面完成。
+本批不是完整 `LibraryView`：手动集合、公共海报设置/其他布局与原版其他功能仍保留在迁移清单中。批量选择/右键操作和离线缓存筛选已在后续批次接入，见 [右键与多选](EMBY_LIBRARY_ACTIONS.zh-CN.md)。库名/题材/库类型推断已按原 `RemoteLibraryClassificationPolicy` 接入 `IndexedMedia.displayType`，媒体身份和播放类型保持同步器的原始值，见 [评级与分类](EMBY_CLASSIFICATION_RATING.zh-CN.md)。公共本地/URL 视频分类页面于 2026-11-04 另行启动开发，范围和状态见[公共视频分类计划](PUBLIC_VIDEO_CATEGORIES.zh-CN.md)；这不改变 Emby 来源专用导航，也不表示 Emby 分类并入公共分类。
 
 中文拼音使用锁定的 [lpinyin 2.0.3](https://pub.dev/packages/lpinyin)，已覆盖常见汉字全拼/首字母与英文词首字母。尚未等效原 `CFStringTransform(.toLatin)` 对全部文字体系、重音和地区排序的处理；当前数字分段自然排序也不能替代完整 `localizedStandardCompare`。这些属于未迁移的一致性项，不视为用户同意降级，后续公共搜索/排序适配需继续补齐。
 

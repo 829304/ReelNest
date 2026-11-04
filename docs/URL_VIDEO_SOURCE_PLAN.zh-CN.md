@@ -1,6 +1,6 @@
 # 持久 URL 视频媒体源计划（2026-10-28）
 
-状态：**2026-11-02 URL poster 专项 Windows 定向交付通过。** 14文件157/157、analyze/format/diff-check通过，Windows Release与 smoke通过；decoder deadline 最后改动后未重跑全量，完整套件不标绿。真实可见 UI、公网服务及 macOS/Linux 原生验收仍待。
+状态：**2026-11-02 URL poster 专项 Windows 定向交付通过。** 14文件157/157、analyze/format/diff-check通过，Windows Release与 smoke通过；decoder deadline 最后改动后未重跑全量，完整套件不标绿。真实可见 UI、公网服务及 macOS/Linux 原生验收仍待。2026-11-04 公共视频分类导航与浏览已单独启动开发，见[专项计划](PUBLIC_VIDEO_CATEGORIES.zh-CN.md)；下文在此前日期记载的“分类入口未迁移”均为对应批次的历史状态，不回算 URL 批次。
 
 2026-11-01 URL 来源管理行缩略图解码档补充：原版行显示64×40，`cacheTarget` 为128×80pt，经2×像素桶得到256px；ReelNest 将显示解码最低宽设为256px。该补充不改变 URL 图片网络策略、请求或下载，不清理缓存；低分辨率源图不会凭空增加细节。详情图库缓存预览稳定性见[详情图 P0 记录](EMBY_DETAILS.zh-CN.md#2026-11-01详情图库次级图片清晰度与加载稳定性-p0)。
 
@@ -122,4 +122,4 @@
 - `dart analyze lib test integration_test` 无问题（`apps/client/build/url-cache-final-analyze.log`）；12个变更新增 Dart 文件格式检查0 changed。Windows Release 67.7秒成功（`apps/client/build/url-cache-release.log`）；五秒 `windows-smoke` 于 `2026-10-31T19:31:42.0886533+08:00` 通过（`HiddenWindowResponding=true`、`ClosedNormally=true`、`ExitCode=0`），报告 `apps/client/build/url-cache-smoke.json` 已实际复制并核验。本轮未修改 Flutter SDK。
 - 本轮未运行全量 Flutter 测试；此前 Emby browse/scroll 两项已在媒体库浏览 P0 中修复并通过目标回归。URL 缓存专项不改变其全量测试口径。macOS/Linux、真实公网及人工可见 UI 验收仍待。
 
-阶段状态：**HTTP(S) URL 单视频缓存已完成其批次 Windows 定向交付验证。** 这不代表整个 URL 模块完成：全量测试、真实公网、人工可见 UI、macOS/Linux 验收未完成；2026-11-02 URL poster 专项已有工作区代码路径但整体仍待验收，当前 Windows 原生 BMP/TIFF/HEIC 解码探针3/3通过，不等于端到端或跨平台支持完成；全局其他视频分类入口仍未迁移。
+阶段状态：**HTTP(S) URL 单视频缓存已完成其批次 Windows 定向交付验证。** 这不代表整个 URL 模块完成：全量测试、真实公网、人工可见 UI、macOS/Linux 验收未完成；2026-11-02 URL poster 专项已有工作区代码路径但整体仍待验收，当前 Windows 原生 BMP/TIFF/HEIC 解码探针3/3通过，不等于端到端或跨平台支持完成。公共视频分类导航与浏览已于2026-11-04另行启动开发，URL 来源历史批次不因此重算；当前进度见[公共分类计划](PUBLIC_VIDEO_CATEGORIES.zh-CN.md)。

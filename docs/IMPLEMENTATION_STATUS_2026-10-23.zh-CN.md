@@ -1,5 +1,7 @@
 # ReelNest 已实现与未实现能力盘点（2026-10-23）
 
+本文保留 2026-10-23 的历史盘点基线。公共视频分类导航与浏览于2026-11-04完成 Windows 定向交付验证；全量测试在最后 UI 路由与 retry 调整前运行，真实可见 UI/鼠标、真实媒体播放及 macOS/Linux 原生验收仍待。详见[专项计划](PUBLIC_VIDEO_CATEGORIES.zh-CN.md)和[最新阶段记录](NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过)。
+
 本盘点主要记录 2026-10-23 的阶段基线；2026-10-26 TMDB 本地电影元数据最新证据以阶段表及[专项计划](TMDB_MOVIE_METADATA_PLAN.zh-CN.md)为准。
 
 URL poster 封面管理已完成 Windows 定向交付：最终14文件157/157、analyze clean、14 Dart format 0 changed、diff-check通过；Windows Release 55.6秒及五秒 smoke（2026-11-02 11:12:37 +08，响应/正常关闭/ExitCode 0）通过。最后默认全量1299/18/1的失败为 home UI 加载阶段 WebSocket upgrade 异常，另有恢复组截图并发旧用例偶发失败且根因未定位；decoder deadline 最后改动后未重跑全量，不宣称全量通过。macOS/Linux、真实可见 UI 与公网验收待，详见[URL 专项计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)。

@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/domain/source_options.dart';
 import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
@@ -13,6 +14,9 @@ import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/data/remote_index_writer.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/application/public_video_library_providers.dart';
+import 'package:reelnest/features/sources/data/url_video_repository.dart';
+import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/storage/library_database.dart';
 
 void main() {
@@ -115,6 +119,185 @@ void main() {
   tearDown(() => sources.close());
   List<String> ids(HomeVideoPage page) =>
       page.items.map((v) => v.item.identity.localId).toList();
+
+  test(
+    'public video categories use top-level local and URL identities',
+    () async {
+      final private = await source('vault', file: true, mediaType: 'private');
+      final photos = await source('photos', file: true, mediaType: 'photo');
+      final second = await source('second', file: true);
+      final urls = UrlVideoRepository(sources);
+      await urls.add('https://example.test/sample.mp4', title: 'Saved clip');
+      final saved = (await urls.list()).single.identity;
+      await seed(
+        local,
+        'clip',
+        type: 'homeVideo',
+        favorite: true,
+        listed: true,
+      );
+      await seed(second, 'clip', type: 'homeVideo');
+      await seed(local, 'series', type: 'tvShow', series: true);
+      await seed(local, 'episode', type: 'movie', parent: 'series');
+      await seed(private, 'vault-clip', type: 'homeVideo');
+      await seed(photos, 'album-clip', type: 'homeVideo');
+      await seed(remote, 'remote-clip', type: 'homeVideo');
+      await seed(remote, 'remote-anime', type: 'anime');
+
+      expect(await home.publicTopLevelVideoTypes(), {'tvShow', 'homeVideo'});
+      final entries = await home.publicCategoryEntries(
+        SourceMediaType.homeVideo,
+      );
+      expect(
+        entries.map((entry) => entry.item.identity),
+        unorderedEquals([
+          (sourceId: local.id, localId: 'clip'),
+          (sourceId: second.id, localId: 'clip'),
+          saved,
+        ]),
+      );
+      final clip = entries.singleWhere(
+        (entry) => entry.item.identity.sourceId == local.id,
+      );
+      expect(clip.favorite, isTrue);
+      expect(clip.watchlist, isTrue);
+      expect(await home.publicCategoryEntries(SourceMediaType.movie), isEmpty);
+      await home.ensurePublicCategoryMedia(SourceMediaType.homeVideo, saved);
+      for (final (type, identity) in [
+        (SourceMediaType.movie, saved),
+        (SourceMediaType.movie, (sourceId: local.id, localId: 'episode')),
+        (
+          SourceMediaType.homeVideo,
+          (sourceId: remote.id, localId: 'remote-clip'),
+        ),
+        (
+          SourceMediaType.homeVideo,
+          (sourceId: private.id, localId: 'vault-clip'),
+        ),
+      ]) {
+        await expectLater(
+          home.ensurePublicCategoryMedia(type, identity),
+          throwsA(isA<SourceFailure>()),
+        );
+      }
+    },
+  );
+
+  test(
+    'public navigation refreshes when a URL source appears or disappears',
+    () async {
+      final container = ProviderContainer(
+        overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+      );
+      addTearDown(container.dispose);
+      final categories = container.listen(
+        publicVideoCategoriesProvider,
+        (_, _) {},
+      );
+      final query = publicVideoLibraryResultsProvider((
+        category: PublicVideoCategory.homeVideos,
+        settings: const VideoLibrarySettings(search: 'saved'),
+      ));
+      final results = container.listen(query, (_, _) {});
+      addTearDown(categories.close);
+      addTearDown(results.close);
+      await container.read(sidebarSourcesProvider.future);
+      expect(
+        await container.read(publicVideoCategoriesProvider.future),
+        isEmpty,
+      );
+      expect(await container.read(query.future), isEmpty);
+
+      final urls = UrlVideoRepository(sources);
+      await urls.add('https://example.test/sample.mp4', title: 'Saved clip');
+      await urls.add('https://example.test/other.mp4', title: 'Another clip');
+      await container.pump();
+      await container.read(sidebarSourcesProvider.future);
+      expect(await container.read(publicVideoCategoriesProvider.future), [
+        PublicVideoCategory.homeVideos,
+      ]);
+      expect(
+        (await container.read(query.future)).map((entry) => entry.item.title),
+        ['Saved clip'],
+      );
+
+      await urls.remove(
+        (await urls.list()).map((video) => video.identity).toSet(),
+      );
+      await container.pump();
+      await container.read(sidebarSourcesProvider.future);
+      expect(
+        await container.read(publicVideoCategoriesProvider.future),
+        isEmpty,
+      );
+      expect(await container.read(query.future), isEmpty);
+    },
+  );
+
+  test(
+    'large public categories filter without loading unrelated sources',
+    () async {
+      await sources.database.transaction(() async {
+        for (var index = 0; index < 185; index++) {
+          await seed(
+            local,
+            'clip $index',
+            type: 'homeVideo',
+            watched: index == 14,
+          );
+        }
+        await seed(
+          remote,
+          'clip 14 from remote',
+          type: 'homeVideo',
+          watched: true,
+        );
+      });
+      final container = ProviderContainer(
+        overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+      );
+      addTearDown(container.dispose);
+      await container.read(sidebarSourcesProvider.future);
+      final query = publicVideoLibraryResultsProvider((
+        category: PublicVideoCategory.homeVideos,
+        settings: const VideoLibrarySettings(
+          filter: LibraryWatchFilter.watched,
+        ),
+      ));
+      final subscription = container.listen(query, (_, _) {});
+      addTearDown(subscription.close);
+      final results = await container.read(query.future);
+      expect(results.map((entry) => entry.item.title), ['clip 14']);
+    },
+  );
+
+  test(
+    'mixed index removal rolls back when any identity has disappeared',
+    () async {
+      final urls = UrlVideoRepository(sources);
+      await urls.add('https://example.test/sample.mp4', title: 'Saved clip');
+      final saved = (await urls.list()).single.identity;
+      await seed(local, 'clip', type: 'homeVideo');
+      final file = (sourceId: local.id, localId: 'clip');
+      final stale = (sourceId: local.id, localId: 'gone');
+      await expectLater(
+        sources.removeIndexedItems({saved, file, stale}),
+        throwsA(isA<SourceFailure>()),
+      );
+      expect((await urls.list()).single.identity, saved);
+      expect((await sources.media(file)).identity, file);
+      expect(await sources.removeIndexedItems({saved, file}), 2);
+      expect(await urls.list(), isEmpty);
+      expect(
+        (await sources.sources()).map((source) => source.id),
+        isNot(contains(saved.sourceId)),
+      );
+      expect(
+        await home.publicCategoryEntries(SourceMediaType.homeVideo),
+        isEmpty,
+      );
+    },
+  );
 
   test(
     'local and Emby share collections but identities and state remain isolated',

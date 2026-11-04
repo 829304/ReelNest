@@ -8,7 +8,9 @@ ReelNest 是 [MediaLib](https://github.com/829304/MediaLib) 的 Flutter 多平�
 
 ## 当前状态
 
-截至 2026-11-02（下列模块记录各自最后验证批次）：
+截至 2026-11-04（下列模块记录各自最后验证批次）：
+
+- 公共视频分类导航与浏览功能已实现，Windows 定向交付验证通过：最终前端三文件17/17、analyze clean、12 Dart 文件格式检查0 changed、Windows Release44.7秒及隔离副本五秒 smoke正常关闭。全量1336/18/0在最后 UI 路由与 retry 调整前运行，最终修改后未重跑；真实可见像素/鼠标、真实媒体播放及 macOS/Linux 原生仍待验收。详见[公共分类计划](docs/PUBLIC_VIDEO_CATEGORIES.zh-CN.md)和[阶段记录](docs/NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过)。
 
 - URL 视频 poster 封面支持管理行手动截帧、自定义图片导入及自动/手动操作仲裁。Windows 定向交付通过：14文件157/157，analyze/format/diff-check通过，Release 55.6秒及五秒 smoke通过。全量存在非全绿限制，且 decoder deadline 最后改动后未重跑；macOS/Linux、真实可见 UI 与公网验收待完成。范围与证据见[URL 封面专项计划](docs/URL_VIDEO_SOURCE_PLAN.zh-CN.md)。
 - 原版侧边栏状态卡 P0 第三批 Windows 定向交付验证通过：失效文件/疑似重复状态轮换及原版卡片尺寸、glyph、渐变、转场和进度条已收口；最终交叉组59/59、复核7/7、analyze、Windows Release44.7秒和五秒 hidden smoke通过。可见窗口逐像素、真实健康数据长时轮换及 macOS/Linux 仍待；音乐迷你控制、更新、保险库、赞赏和任务操作仍未迁移。详见[阶段记录](docs/NEXT_STAGE.zh-CN.md#2026-10-29-侧边栏状态卡-p0-第三批收口windows-定向交付验证通过)。

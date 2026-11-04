@@ -572,17 +572,28 @@ class SourceRepository {
     _requireNoMaintenance();
     if (_scans.isNotEmpty) throw const SourceFailure('请先取消扫描并等待结束。');
     if (requested.isEmpty) return 0;
+    final grouped = <String, List<String>>{};
+    for (final id in requested) {
+      grouped.putIfAbsent(id.sourceId, () => []).add(id.localId);
+    }
     _indexMaintenance = true;
     final done = _maintenanceDone = Completer<void>();
     try {
-      final removed = await database.transaction(() async {
-        final all = (await inventory()).items;
-        final byId = {for (final item in all) item.identity: item};
+      final (removed, removedContainers) = await database.transaction(() async {
+        final selected = [
+          for (final entry in grouped.entries)
+            ...await indexedSelection(
+              entry.key,
+              entry.value,
+              descendants: true,
+            ),
+        ];
+        final byId = {for (final item in selected) item.identity: item};
         if (requested.any((id) => !byId.containsKey(id))) {
           throw const SourceFailure('部分内容已移除，请刷新后重试。');
         }
         final children = <MediaIdentity, List<IndexedMedia>>{};
-        for (final item in all) {
+        for (final item in selected) {
           if (item.parentId != null) {
             (children[(
                       sourceId: item.identity.sourceId,
@@ -613,13 +624,18 @@ class SourceRepository {
             variables: [Variable(id.sourceId), Variable(id.localId)],
           );
         }
-        return count;
+        final containers = await database.customUpdate(
+          '''
+          DELETE FROM sources WHERE kind = 'url'
+            AND id IN (SELECT value FROM json_each(?))
+            AND NOT EXISTS (SELECT 1 FROM media WHERE source_id = sources.id)
+        ''',
+          variables: [Variable(jsonEncode(grouped.keys.toList()))],
+        );
+        return (count, containers);
       });
       if (removed > 0) {
-        _changed(
-          sourceIds: requested.map((id) => id.sourceId),
-          configuration: false,
-        );
+        _changed(sourceIds: grouped.keys, configuration: removedContainers > 0);
       }
       return removed;
     } finally {

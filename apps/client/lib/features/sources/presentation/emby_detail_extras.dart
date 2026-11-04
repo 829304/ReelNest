@@ -16,19 +16,31 @@ import '../application/emby_providers.dart';
 import '../data/emby_detail_repository.dart';
 import 'local_media_artwork.dart';
 
-Future<void> openIndexedDetail(BuildContext context, MediaIdentity id) =>
-    _pushIndexedDetail(GoRouter.of(context), id);
+Future<void> openIndexedDetail(
+  BuildContext context,
+  MediaIdentity id, {
+  String routeName = 'local-media-detail',
+  Map<String, String> additionalPathParameters = const {},
+}) => _pushIndexedDetail(
+  GoRouter.of(context),
+  id,
+  routeName: routeName,
+  additionalPathParameters: additionalPathParameters,
+);
 
-Future<void> _pushIndexedDetail(GoRouter router, MediaIdentity id) =>
-    router.pushNamed(
-      'local-media-detail',
-      pathParameters: {
-        'sourceId': id.sourceId,
-        'mediaKey': base64Url
-            .encode(utf8.encode(id.localId))
-            .replaceAll('=', ''),
-      },
-    );
+Future<void> _pushIndexedDetail(
+  GoRouter router,
+  MediaIdentity id, {
+  String routeName = 'local-media-detail',
+  Map<String, String> additionalPathParameters = const {},
+}) => router.pushNamed(
+  routeName,
+  pathParameters: {
+    ...additionalPathParameters,
+    'sourceId': id.sourceId,
+    'mediaKey': base64Url.encode(utf8.encode(id.localId)).replaceAll('=', ''),
+  },
+);
 
 /// MediaTMDBExtrasView: a collapsible section, crew then cast then artwork.
 /// Fixed person/artwork strip dimensions keep the episode list from jumping.

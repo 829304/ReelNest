@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../domain/source_media_type.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_confirmation_dialog.dart';
 import '../../../ui/widgets/app_feedback.dart';
@@ -17,6 +18,7 @@ import '../../playback/application/playback_providers.dart';
 import '../application/emby_library_providers.dart';
 import '../application/emby_providers.dart';
 import '../application/local_library_providers.dart';
+import '../application/public_video_library_providers.dart';
 import '../application/source_providers.dart';
 import '../application/url_video_providers.dart';
 import '../domain/emby_library.dart';
@@ -33,11 +35,22 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
     required this.sourceId,
     this.libraryId,
     this.section = EmbyVideoSection.videos,
+    this.publicCategory,
     super.key,
   });
+
+  const SourceLibraryPage.public({
+    required PublicVideoCategory category,
+    super.key,
+  }) : sourceId = 'public-video',
+       libraryId = null,
+       section = EmbyVideoSection.videos,
+       publicCategory = category;
+
   final String sourceId;
   final String? libraryId;
   final EmbyVideoSection section;
+  final PublicVideoCategory? publicCategory;
   @override
   ConsumerState<SourceLibraryPage> createState() => _SourceLibraryPageState();
 }
@@ -56,7 +69,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
   EmbyVideoDestination get _destination => (
     sourceId: widget.sourceId,
     section: widget.section,
-    libraryId: widget.libraryId,
+    libraryId: widget.publicCategory?.name ?? widget.libraryId,
   );
 
   @override
@@ -91,7 +104,8 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sourceId != widget.sourceId ||
         oldWidget.libraryId != widget.libraryId ||
-        oldWidget.section != widget.section) {
+        oldWidget.section != widget.section ||
+        oldWidget.publicCategory != widget.publicCategory) {
       _debounce?.cancel();
       _search.clear();
       _settings = null;
@@ -157,16 +171,21 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     }
   }
 
-  Future<List<MediaIdentity>> _descendants(List<MediaIdentity> ids) async =>
-      (await ref
-              .read(sourceRepositoryProvider)
-              .indexedSelection(
-                widget.sourceId,
-                ids.map((id) => id.localId),
-                descendants: true,
-              ))
-          .map((item) => item.identity)
-          .toList();
+  Future<List<MediaIdentity>> _descendants(List<MediaIdentity> ids) async {
+    final repository = ref.read(sourceRepositoryProvider);
+    final grouped = <String, List<String>>{};
+    for (final id in ids) {
+      grouped.putIfAbsent(id.sourceId, () => []).add(id.localId);
+    }
+    final selected = await Future.wait([
+      for (final entry in grouped.entries)
+        repository.indexedSelection(entry.key, entry.value, descendants: true),
+    ]);
+    return [
+      for (final items in selected)
+        for (final item in items) item.identity,
+    ];
+  }
 
   Future<void> _mark(bool watched, {bool clear = false}) => _batch((ids) async {
     final targets = await _descendants(ids),
@@ -176,10 +195,9 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     } else {
       await playback.markWatched(targets, watched);
     }
-    ref
-        .read(sourceRepositoryProvider)
-        .traceChanged(sourceIds: [widget.sourceId]);
-    ref.read(homePlaybackRevisionsProvider.notifier).refresh([widget.sourceId]);
+    final sourceIds = targets.map((id) => id.sourceId).toSet();
+    ref.read(sourceRepositoryProvider).traceChanged(sourceIds: sourceIds);
+    ref.read(homePlaybackRevisionsProvider.notifier).refresh(sourceIds);
     return clear
         ? '播放记录已清除'
         : watched
@@ -187,12 +205,25 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         : '已标记为未观看';
   });
 
-  Future<void> _remove(MediaSource source) async {
+  Future<void> _remove(Map<String, MediaSource> sources) async {
+    final selectedSources = {
+      for (final id in _selected) id.sourceId: ?sources[id.sourceId],
+    };
+    final containsUrl = selectedSources.values.any(
+      (source) => source.kind == MediaSourceKind.url,
+    );
+    final containsFile = selectedSources.values.any(
+      (source) => source.kind.isFileSource,
+    );
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AppConfirmationDialog(
         title: '移出所选 ${_selected.length} 个条目？',
-        message: source.kind == MediaSourceKind.url
+        message: widget.publicCategory != null
+            ? '仅从媒体库索引移除，不会删除本地文件或原始网络资源；重新扫描或重新添加后可能再次出现。'
+            : containsUrl && containsFile
+            ? 'URL 条目及其本地缓存会被移除；本地文件只从媒体库索引移除，不会删除磁盘文件。'
+            : containsUrl
             ? '将删除所选 URL 条目及其本地缓存；不会影响原始网络资源。'
             : '仅从媒体库索引移除，不会删除磁盘上的文件；下次扫描可能重新入库。',
         confirmLabel: '移出媒体库',
@@ -201,12 +232,29 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     );
     if (confirm != true || !mounted) return;
     await _batch((ids) async {
-      if (source.kind == MediaSourceKind.url) {
-        await ref.read(urlVideoRepositoryProvider).remove(ids.toSet());
-      } else {
+      if (widget.publicCategory != null) {
         await ref
             .read(sourceRepositoryProvider)
             .removeIndexedItems(ids.toSet());
+        if (mounted) {
+          setState(() {
+            _selected.clear();
+            _selectionMode = false;
+          });
+        }
+        return '已移出媒体库';
+      }
+      final urlIds = ids
+          .where((id) => sources[id.sourceId]?.kind == MediaSourceKind.url)
+          .toSet();
+      final indexedIds = ids
+          .where((id) => sources[id.sourceId]?.kind != MediaSourceKind.url)
+          .toSet();
+      if (urlIds.isNotEmpty) {
+        await ref.read(urlVideoRepositoryProvider).remove(urlIds);
+      }
+      if (indexedIds.isNotEmpty) {
+        await ref.read(sourceRepositoryProvider).removeIndexedItems(indexedIds);
       }
       if (mounted) {
         setState(() {
@@ -218,21 +266,50 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     });
   }
 
+  void _scanPublic(
+    Iterable<MediaSource> sources,
+    PublicVideoCategory category,
+  ) {
+    final matching = publicVideoScanSources(sources, category);
+    if (matching.isEmpty) {
+      showAppToast(
+        context,
+        '当前${category.label}分类没有可扫描的媒体源。自动识别来源可在媒体源页面使用“扫描全部”。',
+        kind: AppFeedbackKind.warning,
+      );
+      return;
+    }
+    unawaited(ref.read(sourceScansProvider.notifier).scanAll(matching));
+  }
+
   @override
   Widget build(BuildContext context) {
     final sources = ref.watch(sourcesProvider);
-    final source = sources.value
-        ?.where((value) => value.id == widget.sourceId)
-        .firstOrNull;
-    if (source?.kind.isRemoteVideoSource == true) {
+    final sourceById = {
+      for (final source in sources.value ?? const <MediaSource>[])
+        source.id: source,
+    };
+    final category = widget.publicCategory;
+    final source = category == null ? sourceById[widget.sourceId] : null;
+    if (category == null && source?.kind.isRemoteVideoSource == true) {
       return EmbyVideoLibraryPage(destination: _destination);
     }
     final palette = SourceSheetPalette(
       Theme.of(context).brightness == Brightness.dark,
     );
     final settings = _settings;
-    final results = settings == null || source == null
+    final readyForResults = category != null
+        ? sources.hasValue
+        : source != null;
+    final results = settings == null || !readyForResults
         ? null
+        : category != null
+        ? ref.watch(
+            publicVideoLibraryResultsProvider((
+              category: category,
+              settings: settings,
+            )),
+          )
         : ref.watch(
             localVideoLibraryResultsProvider((
               sourceId: widget.sourceId,
@@ -240,13 +317,25 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
             )),
           );
     final entries = results?.value;
+    final publicCategoryEntries = category == null
+        ? null
+        : ref.watch(publicVideoCategoryEntriesProvider(category));
+    final optionEntries = publicCategoryEntries?.value ?? entries;
     final cachedIds = (ref.watch(embyCachedVideosProvider).value ?? const [])
-        .where((entry) => entry.identity.sourceId == widget.sourceId)
+        .where(
+          (entry) =>
+              category != null || entry.identity.sourceId == widget.sourceId,
+        )
         .map((entry) => entry.identity)
         .toSet();
-    final genres = entries == null
+    final categoryHasCached =
+        optionEntries?.any(
+          (entry) => cachedIds.contains(entry.item.identity),
+        ) ==
+        true;
+    final genres = optionEntries == null
         ? <String>[]
-        : (entries
+        : (optionEntries
               .expand((entry) => entry.item.remote?.genres ?? <String>[])
               .where((value) => value.trim().isNotEmpty)
               .toSet()
@@ -256,18 +345,29 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         .where(
           (sort) => switch (sort) {
             VideoLibrarySort.runtime =>
-              entries?.any((e) => (e.item.remote?.durationMs ?? 0) > 0) == true,
+              optionEntries?.any((e) => (e.item.remote?.durationMs ?? 0) > 0) ==
+                  true,
             VideoLibrarySort.score =>
-              entries?.any((e) => e.score != null) == true,
+              optionEntries?.any((e) => e.score != null) == true,
             VideoLibrarySort.rating =>
-              entries?.any((e) => e.userRating != null) == true,
+              optionEntries?.any((e) => e.userRating != null) == true,
             _ => true,
           },
         )
         .toList();
-    final scan =
-        ref.watch(sourceScansProvider)[widget.sourceId] ??
-        const SourceScanState();
+    final allScans = ref.watch(sourceScansProvider);
+    final scanSources = category == null
+        ? <MediaSource>[?source]
+        : publicVideoScanSources(sourceById.values, category);
+    final scanStates = [
+      for (final scanSource in scanSources) ?allScans[scanSource.id],
+    ];
+    final scanning = scanStates.any((state) => state.busy);
+    final scanMessage = scanStates
+        .where((state) => state.message != null)
+        .map((state) => state.message!)
+        .firstOrNull;
+    final title = category?.label ?? source?.name ?? '媒体库';
     SliverPadding inset(Widget child, {double bottom = 16}) => SliverPadding(
       padding: EdgeInsets.fromLTRB(32, 16, 32, bottom),
       sliver: SliverToBoxAdapter(child: child),
@@ -288,14 +388,20 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                 slivers: [
                   inset(
                     _header(
-                      source,
+                      title,
                       settings != null,
                       entries?.length ?? 0,
-                      scan.busy,
+                      scanning,
+                      category != null || source?.kind.isFileSource == true,
+                      category == null
+                          ? () => ref
+                                .read(sourceScansProvider.notifier)
+                                .scan(widget.sourceId)
+                          : () => _scanPublic(sourceById.values, category),
                       palette,
                     ),
                   ),
-                  if (settings != null && source != null)
+                  if (settings != null && readyForResults)
                     inset(
                       _LibraryControlBar(
                         palette: palette,
@@ -313,7 +419,8 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                             ),
                         ],
                         trailing: [
-                          if (source.kind == MediaSourceKind.url &&
+                          if (((category != null && categoryHasCached) ||
+                                  source?.kind == MediaSourceKind.url) &&
                               (cachedIds.isNotEmpty || settings.cachedOnly))
                             _LibraryFilterChip(
                               key: const ValueKey(
@@ -364,10 +471,10 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                       ),
                       bottom: 8,
                     ),
-                  if (scan.busy || scan.message != null)
+                  if (scanning || scanMessage != null)
                     inset(
                       Text(
-                        scan.busy ? '正在扫描媒体库…' : scan.message!,
+                        scanning ? '正在扫描媒体库…' : scanMessage!,
                         style: TextStyle(color: palette.secondary),
                       ),
                       bottom: 8,
@@ -379,6 +486,8 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                     results,
                     palette,
                     cachedIds,
+                    sourceById,
+                    title,
                   ),
                 ],
               ),
@@ -393,7 +502,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
             bottom: _selectionMode ? 94 : 18,
             child: _scrollToTopButton(palette),
           ),
-          if (_selectionMode && source != null)
+          if (_selectionMode && readyForResults)
             Positioned(
               left: 32,
               right: 32,
@@ -428,7 +537,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                   return rating == null ? '已清除评级' : '评级已更新';
                 }),
                 onClearHistory: () => _mark(false, clear: true),
-                onRemove: () => _remove(source),
+                onRemove: () => _remove(sourceById),
               ),
             ),
         ],
@@ -437,10 +546,12 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
   }
 
   Widget _header(
-    MediaSource? source,
+    String title,
     bool ready,
     int count,
     bool scanning,
+    bool showScan,
+    VoidCallback onScan,
     SourceSheetPalette palette,
   ) {
     final search = TextField(
@@ -450,7 +561,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       textInputAction: TextInputAction.search,
       style: const TextStyle(fontSize: 13),
       decoration: InputDecoration(
-        hintText: '搜索${source?.name ?? '媒体库'}',
+        hintText: '搜索$title',
         isDense: true,
         prefixIcon: const Icon(Icons.search_rounded, size: 17),
         suffixIcon: _search.text.isEmpty
@@ -480,21 +591,17 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       onSubmitted: (_) => _commitSearch(),
     );
     return VideoLibraryPageHeader(
-      title: source?.name ?? '媒体库',
+      title: title,
       subtitle: '浏览、筛选和管理当前内容 · $count 项',
       actions: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(width: 226, child: search),
-          if (source?.kind.isFileSource == true) ...[
+          if (showScan) ...[
             const SizedBox(width: 10),
             OutlinedButton.icon(
               key: const ValueKey('local-library-scan'),
-              onPressed: scanning
-                  ? null
-                  : () => ref
-                        .read(sourceScansProvider.notifier)
-                        .scan(widget.sourceId),
+              onPressed: scanning ? null : onScan,
               icon: scanning
                   ? const SizedBox.square(
                       dimension: 15,
@@ -533,7 +640,10 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     AsyncValue<List<VideoLibraryEntry>>? results,
     SourceSheetPalette palette,
     Set<MediaIdentity> cachedIds,
+    Map<String, MediaSource> sourceById,
+    String pageTitle,
   ) {
+    final publicCategory = widget.publicCategory;
     Widget status({
       required Key key,
       required IconData icon,
@@ -565,7 +675,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         ),
       ),
     );
-    if (sources.hasError && source == null) {
+    if (sources.hasError && (source == null || publicCategory != null)) {
       return [
         status(
           key: const ValueKey('source-library-source-error'),
@@ -577,7 +687,10 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         ),
       ];
     }
-    if (!sources.isLoading && sources.hasValue && source == null) {
+    if (publicCategory == null &&
+        !sources.isLoading &&
+        sources.hasValue &&
+        source == null) {
       return [
         status(
           key: const ValueKey('source-library-removed'),
@@ -587,7 +700,9 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         ),
       ];
     }
-    if (source == null || settings == null || results == null) {
+    if ((publicCategory == null && source == null) ||
+        settings == null ||
+        results == null) {
       if (_settingsError != null) {
         return [
           status(
@@ -600,20 +715,29 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
           ),
         ];
       }
-      return [loading('正在载入${source?.name ?? '媒体库'}')];
+      return [loading('正在载入$pageTitle')];
     }
     return results.when(
       skipLoadingOnReload: true,
       skipError: true,
-      loading: () => [loading('正在载入${source.name}')],
+      loading: () => [loading('正在载入$pageTitle')],
       error: (error, _) => [
         status(
           key: const ValueKey('source-library-error'),
           icon: Icons.error_outline_rounded,
-          title: '无法载入${source.name}',
+          title: '无法载入$pageTitle',
           message: sourceErrorMessage(error),
           action: '重试',
-          retry: () => ref.invalidate(localVideoLibraryResultsProvider),
+          retry: () {
+            if (publicCategory == null) {
+              ref.invalidate(localVideoLibraryResultsProvider);
+            } else {
+              ref.invalidate(
+                publicVideoCategoryEntriesProvider(publicCategory),
+              );
+              ref.invalidate(publicVideoLibraryResultsProvider);
+            }
+          },
         ),
       ],
       data: (entries) {
@@ -624,12 +748,12 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
               icon: settings.search.isNotEmpty
                   ? Icons.search_off_rounded
                   : Icons.movie_creation_outlined,
-              title: settings.search.isNotEmpty
-                  ? '没有匹配的内容'
-                  : '暂无${source.name}',
+              title: settings.search.isNotEmpty ? '没有匹配的内容' : '暂无$pageTitle',
               message: settings.search.isNotEmpty
                   ? '尝试缩短关键词，或清除部分筛选条件。'
-                  : '没有可显示的媒体。请检查来源或重新扫描。',
+                  : publicCategory == null
+                  ? '没有可显示的媒体。请检查来源或重新扫描。'
+                  : '接入媒体源并完成扫描后，内容会自动归入此页。',
             ),
           ];
         }
@@ -651,9 +775,12 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                   itemCount: entries.length,
                   itemBuilder: (itemContext, index) {
                     final entry = entries[index];
+                    final itemSource =
+                        sourceById[entry.item.identity.sourceId] ?? source;
+                    if (itemSource == null) return const SizedBox.shrink();
                     final card = LocalMediaCard(
                       key: ValueKey(entry.item.identity),
-                      source: source,
+                      source: itemSource,
                       item: entry.item,
                       progress: entry.progress,
                       rating: entry.score,
@@ -674,7 +801,16 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                           });
                           return;
                         }
-                        await openIndexedDetail(context, id);
+                        await openIndexedDetail(
+                          context,
+                          id,
+                          routeName: publicCategory == null
+                              ? 'local-media-detail'
+                              : 'public-media-detail',
+                          additionalPathParameters: publicCategory == null
+                              ? const {}
+                              : {'category': publicCategory.name},
+                        );
                         if (itemContext.mounted) {
                           await Scrollable.ensureVisible(
                             itemContext,
@@ -692,7 +828,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                       alignment: Alignment.topCenter,
                       child: AspectRatio(
                         aspectRatio: entry.item.type == 'music' ? 1 : 2 / 3,
-                        child: source.kind == MediaSourceKind.url
+                        child: itemSource.kind == MediaSourceKind.url
                             ? UrlVideoContextMenu(item: entry.item, child: card)
                             : LocalVideoContextMenu(
                                 item: entry.item,
@@ -736,6 +872,20 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     ),
   );
 }
+
+/// Mirrors AppState.scanLocalSources: remote servers and URL rows are never
+/// rescanned from a public category; an automatic file source participates in
+/// every category because its indexed items are classified individually.
+List<MediaSource> publicVideoScanSources(
+  Iterable<MediaSource> sources,
+  PublicVideoCategory category,
+) => [
+  for (final source in sources)
+    if (source.kind.isFileSource &&
+        (source.mediaType == category.mediaType ||
+            source.mediaType == SourceMediaType.auto))
+      source,
+];
 
 class _LibraryControlBar extends StatelessWidget {
   const _LibraryControlBar({

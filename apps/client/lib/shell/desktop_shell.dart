@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../features/playback/presentation/transient_playback_controls.dart';
 import '../features/sources/presentation/emby_sidebar.dart';
+import '../features/sources/presentation/public_video_sidebar.dart';
 import '../ui/theme/app_palette.dart';
 import '../ui/theme/design_tokens.dart';
 import '../ui/widgets/source_icons.dart';
@@ -135,6 +136,7 @@ class _DesktopShellState extends State<DesktopShell> {
                                           selected: widget.selectedIndex == 0,
                                           onTap: () => widget.onSelected(0),
                                         ),
+                                        const PublicVideoSidebar(),
                                         const EmbySidebar(),
                                         const AppSidebarSectionHeader('管理'),
                                         for (

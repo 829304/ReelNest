@@ -17,6 +17,8 @@ import '../features/settings/presentation/settings_page.dart';
 import '../features/sources/presentation/sources_page.dart';
 import '../features/sources/presentation/source_library_page.dart';
 import '../features/sources/presentation/local_media_detail_page.dart';
+import '../features/sources/application/public_video_library_providers.dart';
+import '../features/sources/presentation/public_video_detail_page.dart';
 import '../shell/app_shell.dart';
 import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
@@ -134,6 +136,58 @@ GoRouter createRouter({
                       },
                     ),
                   ],
+                ),
+              ],
+            ),
+            GoRoute(
+              path: '/library/:category',
+              builder: (context, state) {
+                final category = PublicVideoCategory.values
+                    .where(
+                      (value) => value.name == state.pathParameters['category'],
+                    )
+                    .firstOrNull;
+                return category == null
+                    ? const InvalidPublicVideoRoutePage()
+                    : SourceLibraryPage.public(
+                        key: state.pageKey,
+                        category: category,
+                      );
+              },
+              routes: [
+                GoRoute(
+                  name: 'public-media-detail',
+                  path: 'media/:sourceId/:mediaKey',
+                  builder: (context, state) {
+                    try {
+                      final category = PublicVideoCategory.values
+                          .where(
+                            (value) =>
+                                value.name == state.pathParameters['category'],
+                          )
+                          .firstOrNull;
+                      if (category == null) {
+                        return const InvalidPublicVideoRoutePage();
+                      }
+                      final localId = utf8.decode(
+                        base64Url.decode(
+                          base64Url.normalize(
+                            state.pathParameters['mediaKey']!,
+                          ),
+                        ),
+                      );
+                      return PublicVideoDetailPage(
+                        key: state.pageKey,
+                        category: category,
+                        identity: (
+                          sourceId: state.pathParameters['sourceId']!,
+                          localId: localId,
+                        ),
+                      );
+                    } on FormatException {
+                      return const Center(child: Text('媒体地址无效。'));
+                    }
+                  },
                 ),
               ],
             ),
