@@ -120,6 +120,8 @@ class EmbyCacheRepository {
   final _queue = <VideoCacheTask>[];
   bool _draining = false, _disposed = false;
   final _imageWaiters = <({String key, Completer<void> ready})>[];
+  @visibleForTesting
+  int get queuedArtworkCount => _imageWaiters.length;
   final _imagePriorities = <String, ArtworkPriority>{};
   int? _lastImageSweep;
   int _imageActive = 0;

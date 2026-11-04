@@ -9,10 +9,12 @@ import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/app_sheet.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/source_providers.dart';
+import '../application/url_video_cover_service.dart';
 import '../application/url_video_providers.dart';
 import '../data/artwork_image_pipeline.dart';
 import 'local_media_artwork.dart';
 import 'source_confirmation_dialog.dart';
+import 'url_cover_file_picker.dart';
 
 /// SourcesView.urlConfiguration. This is a persistent library entry, not the
 /// player's temporary "open URL" action.
@@ -176,6 +178,10 @@ class _UrlSourceManagementSheetState
     });
   }
 
+  void _clearFeedback() {
+    if (mounted && _message != null) setState(() => _message = null);
+  }
+
   Future<void> _perform(Future<void> Function() action) async {
     if (_busy) return;
     setState(() {
@@ -247,10 +253,39 @@ class _UrlSourceManagementSheetState
     });
   }
 
-  Future<void> _captureCover(UrlVideo item) => _perform(() async {
-    await ref.read(urlVideoCoverServiceProvider).capture(item.identity);
+  void _applyCoverResult(UrlVideo item, UrlCoverResult result) {
+    if (!mounted) return;
+    if (result != UrlCoverResult.updated) {
+      _clearFeedback();
+      return;
+    }
     ref.invalidate(sourceMediaDetailProvider(item.identity));
-    _feedback('已完成封面截取尝试。', AppFeedbackKind.success);
+    ref.invalidate(urlVideosProvider);
+    _feedback('已更新封面。', AppFeedbackKind.success);
+  }
+
+  Future<void> _captureCover(UrlVideo item) => _perform(() async {
+    _feedback('正在截取封面…', AppFeedbackKind.information);
+    final result = await ref
+        .read(urlVideoCoverServiceProvider)
+        .capture(item.identity);
+    _applyCoverResult(item, result);
+  });
+
+  Future<void> _chooseCustomCover(UrlVideo item) => _perform(() async {
+    final String? path;
+    try {
+      path = await ref.read(urlCoverFilePickerProvider)();
+    } catch (_) {
+      throw const SourceFailure('无法选择封面图片，请重试。');
+    }
+    if (!mounted) return;
+    if (path == null) return;
+    _feedback('正在导入封面…', AppFeedbackKind.information);
+    final result = await ref
+        .read(urlVideoCoverServiceProvider)
+        .importFile(item.identity, path);
+    _applyCoverResult(item, result);
   });
 
   @override
@@ -505,12 +540,12 @@ class _UrlSourceManagementSheetState
             ),
           ),
           const SizedBox(width: 8),
-          _UrlActionButton(
+          _UrlCoverMenu(
             key: ValueKey('url-source-cover-${item.identity.localId}'),
-            tooltip: '从视频截取封面',
-            icon: Icons.photo_outlined,
             palette: palette,
-            onPressed: _busy ? null : () => _captureCover(item),
+            enabled: !_busy,
+            onCapture: () => unawaited(_captureCover(item)),
+            onChooseFile: () => unawaited(_chooseCustomCover(item)),
           ),
           const SizedBox(width: 4),
           _UrlActionButton(
@@ -639,6 +674,48 @@ class _UrlItemSurfaceState extends State<_UrlItemSurface> {
   }
 }
 
+class _UrlCoverMenu extends StatelessWidget {
+  const _UrlCoverMenu({
+    required this.palette,
+    required this.enabled,
+    required this.onCapture,
+    required this.onChooseFile,
+    super.key,
+  });
+
+  final SourceSheetPalette palette;
+  final bool enabled;
+  final VoidCallback onCapture;
+  final VoidCallback onChooseFile;
+
+  @override
+  Widget build(BuildContext context) => MenuAnchor(
+    menuChildren: [
+      MenuItemButton(
+        key: const ValueKey('url-source-cover-capture'),
+        leadingIcon: const Icon(Icons.camera_outlined, size: 17),
+        onPressed: enabled ? onCapture : null,
+        child: const Text('从视频截取封面'),
+      ),
+      MenuItemButton(
+        key: const ValueKey('url-source-cover-custom'),
+        leadingIcon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
+        onPressed: enabled ? onChooseFile : null,
+        child: const Text('选择自定义封面…'),
+      ),
+    ],
+    builder: (context, controller, _) => _UrlActionButton(
+      tooltip: '封面',
+      icon: Icons.photo_outlined,
+      palette: palette,
+      selected: controller.isOpen,
+      onPressed: !enabled
+          ? null
+          : () => controller.isOpen ? controller.close() : controller.open(),
+    ),
+  );
+}
+
 class _UrlActionButton extends StatelessWidget {
   const _UrlActionButton({
     required this.tooltip,
@@ -646,6 +723,7 @@ class _UrlActionButton extends StatelessWidget {
     required this.palette,
     required this.onPressed,
     this.destructive = false,
+    this.selected = false,
     super.key,
   });
 
@@ -654,6 +732,7 @@ class _UrlActionButton extends StatelessWidget {
   final SourceSheetPalette palette;
   final VoidCallback? onPressed;
   final bool destructive;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -672,14 +751,16 @@ class _UrlActionButton extends StatelessWidget {
           if (states.contains(WidgetState.disabled)) {
             return tint.withValues(alpha: .34);
           }
-          if (states.contains(WidgetState.hovered) ||
+          if (selected ||
+              states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {
             return destructive ? tint : palette.selectedTint;
           }
           return tint;
         }),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.hovered) ||
+          if (selected ||
+              states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {
             return destructive
                 ? tint.withValues(alpha: .08)

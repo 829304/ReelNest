@@ -24,6 +24,7 @@ import 'package:reelnest/features/sources/presentation/local_media_artwork.dart'
 import 'package:reelnest/features/sources/presentation/marker_analysis_menu.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
+import 'package:reelnest/ui/widgets/dashboard_surfaces.dart';
 
 class _Scans extends SourceScans {
   @override
@@ -339,7 +340,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('任务记录 · 3 项'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is DashboardSectionHeading &&
+            widget.title == '任务记录' &&
+            widget.badge == '3 项',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('已分析 4/10 个视频'), findsOneWidget);
     expect(find.text('新增 2 个待审核标记'), findsOneWidget);
     final progress = tester.widget<LinearProgressIndicator>(

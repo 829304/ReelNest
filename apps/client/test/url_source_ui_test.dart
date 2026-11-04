@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/library_health.dart';
+import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/health/application/health_providers.dart';
 import 'package:reelnest/features/health/presentation/library_health_page.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/application/url_video_cover_service.dart';
 import 'package:reelnest/features/sources/application/url_video_providers.dart';
 import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
@@ -15,11 +17,17 @@ import 'package:reelnest/features/sources/data/url_video_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_sheets.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/source_wizard_steps.dart';
+import 'package:reelnest/features/sources/presentation/url_cover_file_picker.dart';
 import 'package:reelnest/features/sources/presentation/url_source_sheet.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
 
 void main() {
+  Future<void> pumpCoverUi(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
   testWidgets('source wizard steps share original geometry and semantics', (
     tester,
   ) async {
@@ -117,7 +125,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('打开'));
-    await tester.pumpAndSettle();
+    await pumpCoverUi(tester);
     await tester.enterText(
       find.byKey(const ValueKey('url-source-url')),
       'https://media.example/series/trailer.mp4',
@@ -237,6 +245,162 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('URL cover menu captures and imports only confirmed updates', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final sources = SourceRepository(
+      database: LibraryDatabase(NativeDatabase.memory()),
+      adapters: const {},
+    );
+    final urls = UrlVideoRepository(sources);
+    await urls.add('https://media.example/cover.mp4', title: '封面测试');
+    final item = (await urls.list()).single;
+    final covers = _CoverService(sources);
+    String? selectedPath = 'C:/images/custom.heic';
+    addTearDown(covers.dispose);
+    addTearDown(sources.close);
+    final container = ProviderContainer(
+      overrides: [
+        sourceRepositoryProvider.overrideWithValue(sources),
+        urlVideoRepositoryProvider.overrideWithValue(urls),
+        urlVideoHealthProvider.overrideWith(_NoopHealth.new),
+        urlVideoCoverServiceProvider.overrideWithValue(covers),
+        urlCoverFilePickerProvider.overrideWithValue(() async => selectedPath),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const _SheetHost(add: false),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await pumpCoverUi(tester);
+
+    final menu = find.byKey(
+      ValueKey('url-source-cover-${item.identity.localId}'),
+    );
+    await tester.tap(menu);
+    await pumpCoverUi(tester);
+    expect(find.text('从视频截取封面'), findsOneWidget);
+    expect(find.text('选择自定义封面…'), findsOneWidget);
+    expect(find.text('选择背景图…'), findsNothing);
+    await tester.tap(find.text('从视频截取封面'));
+    await pumpCoverUi(tester);
+    expect(covers.captures, [item.identity]);
+    expect(find.text('已更新封面。'), findsOneWidget);
+
+    covers.captureResult = UrlCoverResult.superseded;
+    await tester.tap(menu);
+    await pumpCoverUi(tester);
+    await tester.tap(find.text('从视频截取封面'));
+    await pumpCoverUi(tester);
+    expect(find.text('已更新封面。'), findsNothing);
+
+    covers.captureResult = UrlCoverResult.cancelled;
+    await tester.tap(menu);
+    await pumpCoverUi(tester);
+    await tester.tap(find.text('从视频截取封面'));
+    await pumpCoverUi(tester);
+    expect(find.text('已更新封面。'), findsNothing);
+
+    await tester.tap(menu);
+    await pumpCoverUi(tester);
+    await tester.tap(find.text('选择自定义封面…'));
+    await pumpCoverUi(tester);
+    expect(covers.imports, [(item.identity, 'C:/images/custom.heic')]);
+    expect(find.text('已更新封面。'), findsOneWidget);
+
+    selectedPath = null;
+    await tester.tap(menu);
+    await pumpCoverUi(tester);
+    await tester.tap(find.text('选择自定义封面…'));
+    await pumpCoverUi(tester);
+    expect(covers.imports, hasLength(1));
+    expect(find.text('已更新封面。'), findsNothing);
+    expect(
+      urlCoverImageExtensions,
+      containsAll(['jpeg', 'png', 'heic', 'tiff', 'webp', 'bmp']),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'URL cover failures use the service message without false success',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final sources = SourceRepository(
+        database: LibraryDatabase(NativeDatabase.memory()),
+        adapters: const {},
+      );
+      final urls = UrlVideoRepository(sources);
+      await urls.add('https://media.example/failure.mp4', title: '失败测试');
+      final item = (await urls.list()).single;
+      final covers = _CoverService(sources)
+        ..captureError = const SourceFailure('封面截取失败，无法从该视频读取画面。');
+      const selectedPath = 'C:/images/broken.webp';
+      addTearDown(covers.dispose);
+      addTearDown(sources.close);
+      final container = ProviderContainer(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(sources),
+          urlVideoRepositoryProvider.overrideWithValue(urls),
+          urlVideoHealthProvider.overrideWith(_NoopHealth.new),
+          urlVideoCoverServiceProvider.overrideWithValue(covers),
+          urlCoverFilePickerProvider.overrideWithValue(
+            () async => selectedPath,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.dark,
+            home: const _SheetHost(add: false),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await pumpCoverUi(tester);
+      await tester.tap(
+        find.byKey(ValueKey('url-source-cover-${item.identity.localId}')),
+      );
+      await pumpCoverUi(tester);
+      await tester.tap(find.text('从视频截取封面'));
+      await pumpCoverUi(tester);
+
+      expect(find.text('封面截取失败，无法从该视频读取画面。'), findsOneWidget);
+      expect(find.text('已更新封面。'), findsNothing);
+
+      covers
+        ..captureError = null
+        ..importError = const SourceFailure('封面导入失败，请检查文件读取权限和存储空间。');
+      await tester.tap(
+        find.byKey(ValueKey('url-source-cover-${item.identity.localId}')),
+      );
+      await pumpCoverUi(tester);
+      await tester.tap(find.text('选择自定义封面…'));
+      await pumpCoverUi(tester);
+      expect(find.text('封面导入失败，请检查文件读取权限和存储空间。'), findsOneWidget);
+      expect(covers.imports, [(item.identity, selectedPath)]);
+      expect(find.text('已更新封面。'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('health details show each failed URL with recovery actions', (
     tester,
   ) async {
@@ -332,4 +496,31 @@ class _NoopHealth extends UrlVideoHealthController {
 
   @override
   Future<void> refresh() async {}
+}
+
+class _CoverService extends UrlVideoCoverService {
+  _CoverService(SourceRepository sources) : super(sources: sources);
+
+  final captures = <MediaIdentity>[];
+  final imports = <(MediaIdentity, String)>[];
+  UrlCoverResult captureResult = UrlCoverResult.updated;
+  UrlCoverResult importResult = UrlCoverResult.updated;
+  Object? captureError;
+  Object? importError;
+
+  @override
+  Future<UrlCoverResult> capture(MediaIdentity identity) async {
+    captures.add(identity);
+    final error = captureError;
+    if (error != null) throw error;
+    return captureResult;
+  }
+
+  @override
+  Future<UrlCoverResult> importFile(MediaIdentity identity, String path) async {
+    imports.add((identity, path));
+    final error = importError;
+    if (error != null) throw error;
+    return importResult;
+  }
 }

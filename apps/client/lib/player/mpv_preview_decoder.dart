@@ -18,6 +18,7 @@ class MpvPreviewArguments {
     this.format,
     this.sampleRatio,
     this.protocols = 'file,http,tcp',
+    this.artworkImage = false,
   });
   final String library;
   final String location;
@@ -25,6 +26,7 @@ class MpvPreviewArguments {
   final String? format;
   final double? sampleRatio;
   final String protocols;
+  final bool artworkImage;
   final SendPort ready;
 }
 
@@ -52,6 +54,7 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
     return unavailable('decoder_create');
   }
   final deadline = DateTime.now().add(const Duration(seconds: 8));
+  final maxPixels = args.artworkImage ? 32 * 1024 * 1024 : 9 * 1024 * 1024;
   int option(String name, String value) {
     final key = name.toNativeUtf8();
     final text = value.toNativeUtf8();
@@ -164,15 +167,11 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
       final pts = property('time-pos');
       if (ratioApplied &&
           restarted &&
-          pts != null &&
-          (pts - sampleSeconds).abs() <= 1.5) {
+          (args.artworkImage ||
+              (pts != null && (pts - sampleSeconds).abs() <= 1.5))) {
         final w = property('video-out-params/w');
         final h = property('video-out-params/h');
-        if (w == null ||
-            h == null ||
-            w < 1 ||
-            h < 1 ||
-            w * h * 4 > 36 * 1024 * 1024) {
+        if (w == null || h == null || w < 1 || h < 1 || w * h > maxPixels) {
           return unavailable('frame_dimensions');
         }
         final result = calloc<mpv.mpv_node>();
@@ -198,12 +197,13 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
           }
           if (width < 1 ||
               height < 1 ||
-              width * height * 4 > 36 * 1024 * 1024 ||
+              width * height > maxPixels ||
               stride < width * 4 ||
               stride > width * 4 + 256 ||
               pixels == null ||
               pixels.ref.size < stride * height ||
-              pixels.ref.size > 36 * 1024 * 1024) {
+              pixels.ref.size >
+                  maxPixels * 4 + (args.artworkImage ? height * 256 : 0)) {
             return unavailable('frame_pixels');
           }
           final source = pixels.ref.data.cast<Uint8>().asTypedList(
@@ -213,10 +213,14 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
             1.0,
             math.min(900 / width, 1350 / height),
           );
-          final outWidth = args.sampleRatio == null
+          final outWidth = args.artworkImage
+              ? width
+              : args.sampleRatio == null
               ? 312
               : math.max(1, (width * coverScale).round());
-          final outHeight = args.sampleRatio == null
+          final outHeight = args.artworkImage
+              ? height
+              : args.sampleRatio == null
               ? 176
               : math.max(1, (height * coverScale).round());
           final rgba = Uint8List(outWidth * outHeight * 4);
@@ -260,7 +264,7 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
             }
             black = darkSamples / count > .88;
           }
-          return black
+          return black && !args.artworkImage
               ? unavailable('frame_dark')
               : (bytes: rgba, width: outWidth, height: outHeight);
         } finally {

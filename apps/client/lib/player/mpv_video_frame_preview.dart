@@ -23,7 +23,9 @@ Future<Uint8List?> generateMpvVideoPreview(
   VideoPreviewCancellation cancellation, {
   void Function(String code)? onIssue,
   double? coverRatio,
+  bool artworkImage = false,
 }) async {
+  if (artworkImage && (resource.remote || coverRatio != null)) return null;
   if (cancellation.isCancelled || sampleTime < resource.offset) return null;
   BoundedVideoPreviewProxy? proxy;
   final ready = ReceivePort();
@@ -70,7 +72,12 @@ Future<Uint8List?> generateMpvVideoPreview(
         format: format,
         ready: ready.sendPort,
         sampleRatio: coverRatio,
-        protocols: coverRatio == null ? 'file,http,tcp' : 'http,https,tcp,tls,rtsp,rtmp,rtp,udp,srt,mms,mmsh,mmst,ftp,crypto',
+        artworkImage: artworkImage,
+        protocols: artworkImage
+            ? 'file'
+            : coverRatio == null
+            ? 'file,http,tcp'
+            : 'http,https,tcp,tls,rtsp,rtmp,rtp,udp,srt,mms,mmsh,mmst,ftp,crypto',
       ),
     );
     if (rgba == null || cancellation.isCancelled) return null;

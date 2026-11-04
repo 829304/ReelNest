@@ -12,9 +12,12 @@ import '../../../storage/runtime_storage_paths.dart';
 /// Immutable, content-addressed artwork outside the user's media directories.
 /// Database values are portable references, never executable-specific paths.
 class TmdbArtworkStore {
-  TmdbArtworkStore({Future<Directory> Function()? library})
-    : library = library ?? (() => RuntimeStoragePaths.current.library());
+  TmdbArtworkStore({
+    Future<Directory> Function()? library,
+    this.maxBytes = 8 * 1024 * 1024,
+  }) : library = library ?? (() => RuntimeStoragePaths.current.library());
   final Future<Directory> Function() library;
+  final int maxBytes;
   static const prefix = 'metadata-artwork:';
   static bool isReference(String value) => value.startsWith(prefix);
   static final _name = RegExp(r'^[a-f0-9]{64}\.(?:jpg|png|webp)$');
@@ -52,7 +55,7 @@ class TmdbArtworkStore {
   }
 
   Future<String> save(Uint8List bytes) async {
-    if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
+    if (bytes.isEmpty || bytes.length > maxBytes) {
       throw const SourceFailure('元数据图片大小无效。');
     }
     final ext =

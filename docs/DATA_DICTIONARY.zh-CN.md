@@ -111,8 +111,22 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 | `video_disk_cache` | 持久清单 | 视频离线缓存清单 | `(source_id, local_id)` |
 | `video_cache_leases` | 持久协调 | 正在使用的缓存租约 | `owner` |
 | `video_cache_staging` | 持久协调 | 未提交下载的暂存目录 | `token` |
+| `url_video_artwork_operations` | 持久协调 | URL 视频 poster 自动/手动封面操作的所有权仲裁 | `(source_id, local_id)` |
 | `video_offline_subscriptions` | 持久 | 系列自动离线订阅 | `(source_id, series_id)`，另有唯一 `id` |
 | `scan_stage` | 临时 | 当前进程扫描/同步成功身份集合 | `(run_id, local_id)` |
+
+### `url_video_artwork_operations`
+
+仅协调持久 URL 视频 poster 的异步封面生成、导入与提交顺序，不保存图片字节或封面路径；封面引用仍写入关联媒体的 `media.poster_path`。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `source_id` | TEXT | 所属来源 ID |
+| `local_id` | TEXT | URL 视频媒体 ID |
+| `owner` | TEXT | 随机操作所有权标记；提交时核对当前操作所有权，拒绝已过期的异步结果 |
+| `manual` | INTEGER | `1` 表示用户手动截帧或导入，`0` 表示自动封面；用于确保较早的自动结果不能覆盖后续手动选择 |
+
+主键为 `(source_id, local_id)`；联合外键引用 `media(source_id, local_id)` 并使用 `ON DELETE CASCADE`。删除对应媒体时协调记录随之删除。该表属于当前初始 schema 定义；项目尚未发布，不为开发中间版本添加升级或兼容分支，`schemaVersion` 不变，不自动清理现有本机数据。
 
 ### 本地 TMDB 元数据（剧集手动匹配已实现）
 

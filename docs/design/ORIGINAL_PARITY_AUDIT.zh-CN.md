@@ -10,13 +10,14 @@
 
 命名约定：用户已明确新项目的自有服务端及来源入口为 **ReelNest Server**。原代码中的 MediaLIB Server 是其迁移出处，原路径、历史记录及兼容标识保留原名；产品文案采用新品牌。
 
+2026-11-02 URL poster：Windows 定向交付通过（14文件157/157，analyze/format/diff-check、Release 55.6秒及五秒 smoke通过）。完整测试仍有限制：默认全量最后1299/18/1，失败发生于 home UI 加载阶段；恢复组截图并发保存旧用例偶发且未定位根因，decoder deadline 最后改动后未重跑全量。macOS/Linux 原生、真实可见 UI、公网验收待，详见[专项计划](../URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)。
 ## 当前模块摘要
 
 | 模块 | 当前实现状态 | 主要一致性缺口 | 详细依据 |
 |---|---|---|---|
 | 桌面外壳与导航 | 首页、媒体源、仪表盘、设置及 Emby 来源树已接入；2026-11-01 桌面外壳/侧边栏 P0 已完成自动化与 Windows 交付验证 | 真实可见视觉、实体键鼠、高 DPI 实机及 macOS/Linux 原生验收待；音乐迷你控制、应用更新、保险库快捷锁定、赞赏和任务重试/取消等原版侧栏能力仍有缺口 | [项目结构](../PROJECT_STRUCTURE.zh-CN.md)、下方 2026-11-01 桌面外壳与侧边栏 P0 记录 |
 | 首页视频 | H1 基础闭环、H2 推荐/搜索/状态、视频健康评分及 H3 布局编排已接入；照片墙按用户决定移除 | 音乐/网址/详情补全依赖、手动集合模块及三端原生/原版对照待完成 | [首页计划](../HOME_IMPLEMENTATION_PLAN.zh-CN.md)、[健康评分](../HEALTH_SCORE.zh-CN.md)、[编排](../HOME_LAYOUT_EDITOR.zh-CN.md)、[运行状态](../HOME_RUNTIME_STATUS.zh-CN.md)、[搜索记录](../HOME_SEARCH.zh-CN.md) |
-| 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入；2026-11-01 来源管理 `SourceRow` P0 已完成 Windows 定向交付验证 | 真实可见 UI/实体键鼠、真实服务器、高 DPI 人工视觉及 macOS/Linux 原生验收仍待；来源策略执行服务专项验收、macOS 持久授权、移动盘/NAS 也仍待 | [本地来源](../LOCAL_SOURCES.zh-CN.md)、下方 2026-11-01 来源行 P0 记录 |
+| 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入；URL poster 于2026-11-02完成 Windows 定向交付（14文件157/157、analyze/format、Release/smoke通过） | decoder deadline 最后业务改动后未重跑全量；最后全量不全绿，专项恢复组的截图并发旧用例仍有未定位的偶发失败。真实可见UI、公网及 macOS/Linux 原生验收待；来源策略执行服务、macOS持久授权、移动盘/NAS也仍待 | [本地来源](../LOCAL_SOURCES.zh-CN.md)、[URL 视频来源计划](../URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)、下方 2026-11-01 来源行 P0 记录 |
 | 本地视频播放器 | 播放、续播、字幕/音轨、队列和基础设置已接入；章节/书签、循环及逐帧底层与首批 UI 已接入 | 在线字幕、时间轴预览、片头片尾策略、剩余原版控制/窗口能力、macOS/Linux 原生及完整视觉待完成 | [播放器盘点](../PLAYER_STATUS.zh-CN.md)、[高级播放首批](../PLAYER_PRECISION_BACKEND.zh-CN.md) |
 | Emby 视频 | 登录/选库、同步/浏览、详情、播放/状态、字幕、缓存/离线及批量操作已接入 | 真实 Emby 完整 V6、公共集合/分类依赖、三端原生和 UI 对照待完成 | [Emby 导航](../EMBY_NAVIGATION.zh-CN.md)、[平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |
 | Jellyfin | 原版入口和范围已确认 | 独立协议差异、连接/浏览/播放/状态及 UI 尚未迁移 | `EmbyService.swift` 及调用链 |

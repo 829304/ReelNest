@@ -1,5 +1,11 @@
 # 当前阶段与历史实施记录
 
+## 2026-11-02 URL poster 封面管理专项（Windows 定向交付通过；完整套件限制与跨平台验收待）
+
+- 范围仅为持久 URL 视频 `poster`：管理行手动截帧、自定义图片导入及自动/手动操作仲裁，不扩展 backdrop 或公共合集。
+- 最终14文件157/157通过（8秒，native DLL/HEIC）；`dart analyze lib test integration_test` clean，14 Dart format 0 changed，`git diff --check`通过。Windows Release 55.6秒成功；五秒 smoke 于2026-11-02 11:12:37 +08通过（窗口响应、正常关闭、ExitCode 0）。未修改 SDK 或增加依赖。
+- 完整测试不标绿：最后默认全量1299 passed / 18 skipped / 1 failed，唯一失败为 `home_ui_test.dart` 加载阶段 `flutter_tester` WebSocket upgrade 异常；专项恢复组41/1，截图并发保存旧用例偶发且未定位稳定根因。decoder deadline 最后业务改动后未重跑全量。
+- macOS/Linux 原生、真实可见 UI 和公网 URL 验收待完成。实现边界、格式证据和历史验证限制见[URL 视频来源计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)。
 ## 2026-11-02 前端 P0 收口：健康/任务中心与共享弹窗（自动化通过）
 
 - 健康中心 loading/error/empty 状态改为原版稳定高度状态面。任务中心增加页头取消扫描、危险态清除记录、运行中任务优先说明、总数 badge、固定进度槽位，以及适配窄窗口和200%文字缩放的响应式任务行；本轮不改变任务业务规则。
@@ -90,8 +96,8 @@
 - manifest 有记录但文件缺失或长度损坏时提示并在线回退，旧记录保留；`hasRecord` 只读 manifest。非 HTTP(S)/清单地址显示禁用原因，但已有缓存仍可删除。
 - 最终11文件定向组合175/175通过（23秒，exit 0，`apps/client/build/url-cache-final-tests.log`）；显式配置 `REELNEST_MPV_PATH`，原生 mpv 缓存解码用例执行且未跳过，覆盖实际 Matroska 下载、在线端点503时从 lease 路径解码及播放中清理保护。先前68/68与20/20为中间组，与最终组合有覆盖重叠，不累计。
 - `dart analyze lib test integration_test` 无问题（`apps/client/build/url-cache-final-analyze.log`），12个变更新增 Dart 文件格式检查0 changed；Windows Release 67.7秒成功（`apps/client/build/url-cache-release.log`），五秒 `windows-smoke` 于 `2026-10-31T19:31:42.0886533+08:00` 通过（HiddenWindowResponding=true、ClosedNormally=true、ExitCode=0），报告 `apps/client/build/url-cache-smoke.json` 已复制并核验。本轮未修改 Flutter SDK。
-- HLS/DASH 离线打包、转码、非 HTTP(S) 协议下载及手动/自定义封面不在本轮范围。
-- 本轮 HTTP(S) URL 单视频缓存实现与 Windows 定向交付验证通过；该专项未运行全量测试。媒体库 browse/scroll 历史失败已在本文件上方记录为修复并通过目标回归，不再列为待调查。macOS/Linux、真实公网和人工可见 UI 验收待，手动截帧/自定义封面仍未迁移。本轮完成不代表整个 URL 模块完成。
+- HLS/DASH 离线打包、转码、非 HTTP(S) 协议下载及手动/自定义封面不在2026-10-31 URL 缓存批次范围。
+- 截至该 URL 缓存批次，HTTP(S) 单视频缓存实现与 Windows 定向交付验证通过，但未运行全量测试。媒体库 browse/scroll 历史失败已在本文件上方记录为修复并通过目标回归。该批 macOS/Linux、真实公网和人工可见 UI 验收待；本轮封面范围声明仅为缓存批次历史边界，2026-11-02 已获批 URL poster 专项，现有手动截帧沿用，见本文件顶部计划。本轮完成不代表整个 URL 模块完成。
 - 验收边界见[URL 视频来源计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md)。
 
 当前摘要：截至 2026-10-27，Plex 基础视频来源已实现并完成 Windows 验证：Plex 专属后端24/24、共享后端255/255、同步/UI 63项通过；前端2/2、Windows Native单业务及最终Windows Release/smoke通过。本批未运行全量 Flutter 测试、不使用真实Token。真实 Plex、macOS/Linux 原生、人工视觉与辅助功能验收待。Jellyfin 基础视频来源闭环已实现并完成 Windows Release/smoke：共享协议 255/255、同步/界面 61/61、Emby 基线 37/37、Jellyfin UI 2/2、Windows Native 真实 mpv 业务链路通过；本批未跑全量 Flutter 测试。真实 Jellyfin、macOS/Linux 原生与人工视觉验收待。TMDB 本地电影定向复跑 39/39 通过；TMDB 本地剧集手动匹配最终后端定向 102/102、前端 12/12、Windows Profile 原生业务用例、Release 与五秒 smoke 均通过，本批未运行全量 Flutter 测试。剧集手动批量及定时自动匹配已完成各自 Windows 定向交付验证；自动匹配 179/179、analyze、Release 与五秒 smoke 通过。真实 TMDB 公服、macOS/Linux 原生、native Flutter drive、全量测试及人工精确视觉仍待。历史电影全量 1034 passed / 2 conditional skip / 1 原生用例及其 tearDown 未完成（exit 1）仍属电影批次，不改写、不与其他专项相加。缓存关闭取消专项独立验证通过；详见[Plex 计划](PLEX_PLAN.zh-CN.md)、[Jellyfin 计划](JELLYFIN_PLAN.zh-CN.md)、[TMDB 电影计划](TMDB_MOVIE_METADATA_PLAN.zh-CN.md)、[TMDB 剧集计划](TMDB_SERIES_METADATA_PLAN.zh-CN.md)及[缓存关闭取消记录](CACHE_SHUTDOWN_2026-10-26.zh-CN.md)。
@@ -234,11 +240,11 @@
 
 ## 2026-10-28 持久 URL 视频媒体源（封面修订后 Windows 定向交付验证通过）
 
-- 持久 URL 来源已接入唯一 `urlsource://local` 容器、单条/多行去重、增删改、空容器清理、当前来源浏览、详情、内置播放/HTTP(S) 外部播放、播放进度、添加后自动封面、复制链接与 HTTP(S) 健康探测。非 HTTP(S) 协议不做健康探测；持久来源和临时打开串流是不同流程。全局其他视频分类入口未迁移；URL 离线下载和手动/自定义封面入口也未迁移，作为原版已有能力及公共缓存/封面模块依赖保留在后续范围。
+- 持久 URL 来源已接入唯一 `urlsource://local` 容器、单条/多行去重、增删改、空容器清理、当前来源浏览、详情、内置播放/HTTP(S) 外部播放、播放进度、添加后自动封面、复制链接与 HTTP(S) 健康探测。非 HTTP(S) 协议不做健康探测；持久来源和临时打开串流是不同流程。全局其他视频分类入口未迁移；截至2026-10-28该批尚无 URL 离线下载及完整封面管理交付。现有手动截帧能力沿用，准确反馈/竞态保护与自定义封面导入按2026-11-02新授权专项待补。
 - 健康失效 URL 列表、管理/复制/删除/忽略与设置恢复已补齐；CRUD 不等待健康请求，手动刷新不锁定管理 sheet 且可关闭。原版 `ThumbnailGenerator` 只读核对后发现封面和普通预览解码策略不同，因此补齐源比例/采样语义，作为质量修正记录。
 - 封面保持源比例、最大900×1350且不放大小图；普通预览仍312×176。取样比例依次为 `[0.2,0.15,0.2,0.3]`；每次位置为时长×比例，至少取第1秒，ratio限0.01–0.95。黑帧采用800点/37×53采样、亮度低于16且黑点比例超过0.88。封面/预览共用worker，以mode隔离。修订后8文件定向52/52（7秒，`apps/client/build/url-cover-final-tests.log`）、最终 analyze no issues（`apps/client/build/url-cover-final-analyze.log`）；覆盖native3、URL/health UI、backend12、普通preview/proxy/session。native PNG尺寸160×90断言保持小图原比例、不强制312×176黑边；普通预览native仍312×176。
 - 189/189整合及修订后52/52有覆盖重叠，分批记录、不累计；修订前20/20交付组仅作中间证据。修订后 Windows Release 39.0秒成功（`apps/client/build/url-cover-release.log`）；五秒 hidden smoke 于 `2026-10-28T21:09:12.4990275+08:00` 通过（响应正常、正常关闭、ExitCode 0；`apps/client/build/url-cover-smoke.json`）。26个变更/新增 Dart 文件格式检查0变化，`git diff --check`通过。此前53.1秒Release及14:59 smoke属于封面修订前中间批次。
-- macOS/Linux原生、真实服务/公网 URL、逐像素 UI 与全量测试仍待；native网络用例仅loopback HTTP。外部播放器仅支持HTTP/HTTPS；其他协议只由内置播放器尝试。`homeVideo` 接入仅覆盖 URL 来源当前浏览，不代表全局公共分类入口完成。URL下载、手动/自定义封面、全局分类入口保留为原版待迁移范围。范围不含SMB/FTP挂载、音乐、照片。详见[持久 URL 视频来源计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md)。
+- 截至2026-10-28记录：macOS/Linux原生、真实服务/公网 URL、逐像素 UI 与全量测试仍待；native网络用例仅loopback HTTP。外部播放器仅支持HTTP/HTTPS；其他协议只由内置播放器尝试。`homeVideo` 接入仅覆盖 URL 来源当前浏览，不代表全局公共分类入口完成。当时 URL下载及完整封面管理未交付；2026-11-02 URL poster专项的当前代码与验收状态见本文件顶部和[计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md)。范围不含SMB/FTP挂载、音乐、照片。
 - 建议的后续候选为 HTTP(S) URL 离线缓存；这只是下一阶段建议，未实现也未纳入本批交付，需另行确定范围和验收条件。
 
 ## 2026-10-27 来源向导与来源设置 P0（Windows 验证通过）

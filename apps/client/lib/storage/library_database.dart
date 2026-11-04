@@ -168,6 +168,15 @@ class LibraryDatabase extends GeneratedDatabase {
         )
       ''');
       await customStatement('''
+        CREATE TABLE IF NOT EXISTS url_video_artwork_operations (
+          source_id TEXT NOT NULL, local_id TEXT NOT NULL,
+          owner TEXT NOT NULL, manual INTEGER NOT NULL,
+          PRIMARY KEY(source_id,local_id),
+          FOREIGN KEY(source_id,local_id) REFERENCES media(source_id,local_id)
+            ON DELETE CASCADE
+        )
+      ''');
+      await customStatement('''
         CREATE TABLE IF NOT EXISTS media_activity (
           source_id TEXT NOT NULL, local_id TEXT NOT NULL,
           updated_at INTEGER NOT NULL,

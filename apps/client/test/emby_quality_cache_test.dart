@@ -821,6 +821,7 @@ void main() {
     'detail artwork overtakes queued posters and promotes duplicate requests',
     () async {
       final blocked = Completer<void>(), release = Completer<void>();
+      final releaseOtherSlots = Completer<void>();
       final detailArrived = Completer<void>();
       final releaseDetail = Completer<void>();
       final order = <String>[];
@@ -829,7 +830,9 @@ void main() {
         order.add(id);
         if (order.length <= 4) {
           if (order.length == 4) blocked.complete();
-          await release.future;
+          // Keep three slots held so arrival order measures scheduler priority,
+          // rather than racing four independent loopback socket responses.
+          await (id == 'active0' ? release.future : releaseOtherSlots.future);
         }
         if (id == 'actor') {
           detailArrived.complete();
@@ -849,8 +852,8 @@ void main() {
           for (var i = 0; i < 8; i++) cache.artwork(source.id, 'poster$i'),
         ]);
         pending.add(cache.artwork(source.id, 'actor'));
-        // Allow the disk probes to enqueue, then promote the coalesced request.
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        // Wait for actual enqueue, not an assumed disk-probe wall-clock delay.
+        await waitFor(() => cache.queuedArtworkCount == 9);
         pending.add(
           cache.artwork(source.id, 'actor', priority: ArtworkPriority.detail),
         );
@@ -860,6 +863,7 @@ void main() {
         expect(order.where((id) => id == 'actor'), hasLength(1));
       } finally {
         if (!release.isCompleted) release.complete();
+        releaseOtherSlots.complete();
         releaseDetail.complete();
         await Future.wait([...running, ...pending]);
       }
