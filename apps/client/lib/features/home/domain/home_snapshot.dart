@@ -20,11 +20,13 @@ class HomeVideo {
     required this.entry,
     this.favorite = false,
     this.metadataRating,
+    this.genres = const [],
   });
   final MediaSource source;
   final VideoLibraryEntry entry;
   final bool favorite;
   final double? metadataRating;
+  final List<String> genres;
   IndexedMedia get item => entry.item;
   DateTime get recency =>
       entry.record.lastPlayedAt ?? item.updatedAt ?? entry.createdAt;

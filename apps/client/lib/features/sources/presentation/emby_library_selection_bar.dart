@@ -16,11 +16,16 @@ class EmbyLibrarySelectionBar extends StatelessWidget {
     required this.onRating,
     required this.onClearHistory,
     required this.onRemove,
+    this.removeLabel = '移出库',
+    this.collectionActions,
     super.key,
   });
   final int count;
   final bool allSelected, busy;
-  final VoidCallback onSelectAll, onWatchlist, onClearHistory, onRemove;
+  final VoidCallback onSelectAll, onWatchlist, onClearHistory;
+  final VoidCallback? onRemove;
+  final String removeLabel;
+  final Widget? collectionActions;
   final ValueChanged<bool> onWatched;
   final ValueChanged<double?> onRating;
   @override
@@ -96,7 +101,9 @@ class EmbyLibrarySelectionBar extends StatelessWidget {
                   ),
                 ),
                 button('清除记录', enabled ? onClearHistory : null),
-                button('移出库', enabled ? onRemove : null),
+                ?collectionActions,
+                if (onRemove != null)
+                  button(removeLabel, enabled ? onRemove : null),
               ],
             ),
           ),

@@ -19,6 +19,8 @@ import '../features/sources/presentation/source_library_page.dart';
 import '../features/sources/presentation/local_media_detail_page.dart';
 import '../features/sources/application/public_video_library_providers.dart';
 import '../features/sources/presentation/public_video_detail_page.dart';
+import '../features/collections/presentation/manual_video_collection_detail_page.dart';
+import '../features/collections/presentation/smart_video_collection_detail_page.dart';
 import '../shell/app_shell.dart';
 import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
@@ -179,6 +181,74 @@ GoRouter createRouter({
                       return PublicVideoDetailPage(
                         key: state.pageKey,
                         category: category,
+                        identity: (
+                          sourceId: state.pathParameters['sourceId']!,
+                          localId: localId,
+                        ),
+                      );
+                    } on FormatException {
+                      return const Center(child: Text('媒体地址无效。'));
+                    }
+                  },
+                ),
+              ],
+            ),
+            GoRoute(
+              path: '/collections/manual/:collectionId',
+              builder: (context, state) => SourceLibraryPage.manual(
+                key: state.pageKey,
+                collectionId: state.pathParameters['collectionId']!,
+              ),
+              routes: [
+                GoRoute(
+                  name: 'manual-collection-media-detail',
+                  path: 'media/:sourceId/:mediaKey',
+                  builder: (context, state) {
+                    try {
+                      final localId = utf8.decode(
+                        base64Url.decode(
+                          base64Url.normalize(
+                            state.pathParameters['mediaKey']!,
+                          ),
+                        ),
+                      );
+                      return ManualVideoCollectionDetailPage(
+                        key: state.pageKey,
+                        collectionId: state.pathParameters['collectionId']!,
+                        identity: (
+                          sourceId: state.pathParameters['sourceId']!,
+                          localId: localId,
+                        ),
+                      );
+                    } on FormatException {
+                      return const Center(child: Text('媒体地址无效。'));
+                    }
+                  },
+                ),
+              ],
+            ),
+            GoRoute(
+              path: '/collections/smart/:collectionId',
+              builder: (context, state) => SourceLibraryPage.smart(
+                key: state.pageKey,
+                collectionId: state.pathParameters['collectionId']!,
+              ),
+              routes: [
+                GoRoute(
+                  name: 'smart-collection-media-detail',
+                  path: 'media/:sourceId/:mediaKey',
+                  builder: (context, state) {
+                    try {
+                      final localId = utf8.decode(
+                        base64Url.decode(
+                          base64Url.normalize(
+                            state.pathParameters['mediaKey']!,
+                          ),
+                        ),
+                      );
+                      return SmartVideoCollectionDetailPage(
+                        key: state.pageKey,
+                        collectionId: state.pathParameters['collectionId']!,
                         identity: (
                           sourceId: state.pathParameters['sourceId']!,
                           localId: localId,

@@ -159,6 +159,40 @@ class LibraryDatabase extends GeneratedDatabase {
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA busy_timeout = 5000');
       await customStatement('''
+        CREATE TABLE IF NOT EXISTS video_smart_collections (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, media_scope TEXT NOT NULL,
+          state_filter TEXT NOT NULL, recency_days INTEGER NOT NULL,
+          rules_json TEXT NOT NULL, show_on_home INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        )
+      ''');
+      await customStatement('''
+        CREATE INDEX IF NOT EXISTS index_video_smart_collections_updated_at
+        ON video_smart_collections(updated_at)
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS video_manual_collections (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, show_on_home INTEGER NOT NULL,
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        )
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS video_manual_collection_items (
+          collection_id TEXT NOT NULL REFERENCES video_manual_collections(id) ON DELETE CASCADE,
+          source_id TEXT NOT NULL, local_id TEXT NOT NULL, position INTEGER NOT NULL,
+          PRIMARY KEY(collection_id,source_id,local_id),
+          FOREIGN KEY(source_id,local_id) REFERENCES media(source_id,local_id) ON DELETE CASCADE
+        )
+      ''');
+      await customStatement('''
+        CREATE INDEX IF NOT EXISTS manual_collection_items_media
+        ON video_manual_collection_items(source_id,local_id)
+      ''');
+      await customStatement('''
+        CREATE INDEX IF NOT EXISTS manual_collection_items_position
+        ON video_manual_collection_items(collection_id,position)
+      ''');
+      await customStatement('''
         CREATE TABLE IF NOT EXISTS url_video_entries (
           source_id TEXT NOT NULL, local_id TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
           created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,

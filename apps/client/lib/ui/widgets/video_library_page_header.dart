@@ -13,12 +13,14 @@ class VideoLibraryPageHeader extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.actions,
+    this.leading,
     super.key,
   });
 
   final String title;
   final String subtitle;
   final Widget actions;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -29,16 +31,16 @@ class VideoLibraryPageHeader extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final titleCluster = ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 68),
+          constraints: BoxConstraints(minHeight: leading == null ? 68 : 82),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              const SizedBox(
-                width: 62,
-                height: 68,
+              SizedBox(
+                width: leading == null ? 62 : 84,
+                height: leading == null ? 68 : 82,
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: VideoLibraryTitleIcon(),
+                  child: leading ?? const VideoLibraryTitleIcon(),
                 ),
               ),
               const SizedBox(width: 8),

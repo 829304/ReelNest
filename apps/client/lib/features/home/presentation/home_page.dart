@@ -14,6 +14,8 @@ import '../domain/home_snapshot.dart';
 import '../domain/home_layout.dart';
 import '../domain/home_recommendation.dart';
 import 'widgets/home_video_row.dart';
+import '../../collections/application/manual_video_collection_providers.dart';
+import '../../collections/application/smart_video_collection_providers.dart';
 import 'widgets/home_hero.dart';
 import 'widgets/home_page_background.dart';
 import 'widgets/home_header.dart';
@@ -120,6 +122,14 @@ class _HomePageState extends ConsumerState<HomePage> {
     final layoutController = ref.read(homeLayoutProvider.notifier);
     final eligible = sources.where(HomeRepository.accepts).toList();
     final recommendation = ref.watch(homeRecommendationProvider);
+    final manualCollections = ref.watch(manualVideoCollectionsProvider);
+    final manualPreviews = ref.watch(
+      manualVideoCollectionPreviewsProvider((publishedOnly: true, limit: 12)),
+    );
+    final smartCollections = ref.watch(smartVideoCollectionsProvider);
+    final smartPreviews = ref.watch(
+      smartVideoCollectionPreviewsProvider((publishedOnly: true, limit: 12)),
+    );
     final modules = {
       for (final c in HomeCollection.values)
         c: ref.watch(homeCollectionProvider(c)),
@@ -147,11 +157,41 @@ class _HomePageState extends ConsumerState<HomePage> {
       errors.addAll(m.errors);
       loading |= m.loading;
     }
+    loading |= manualCollections.isLoading || manualPreviews.isLoading;
+    if (manualCollections.hasError) {
+      errors['manual-collections'] =
+          '手动集合：${sourceErrorMessage(manualCollections.error!)}';
+    }
+    if (manualPreviews.hasError) {
+      errors['manual-collection-previews'] = '手动集合：首页预览读取失败。';
+    }
+    final publishedCollections = [
+      for (final collection in manualCollections.value ?? const [])
+        if (collection.showOnHome &&
+            (manualPreviews.value?[collection.id]?.isNotEmpty ?? false))
+          collection,
+    ];
+    loading |= smartCollections.isLoading || smartPreviews.isLoading;
+    if (smartCollections.hasError) {
+      errors['smart-collections'] =
+          '智能集合：${sourceErrorMessage(smartCollections.error!)}';
+    }
+    if (smartPreviews.hasError) {
+      errors['smart-collection-previews'] = '智能集合：首页预览读取失败。';
+    }
+    final publishedSmartCollections = [
+      for (final collection in smartCollections.value ?? const [])
+        if (collection.showOnHome &&
+            (smartPreviews.value?[collection.id]?.isNotEmpty ?? false))
+          collection,
+    ];
     final partial = eligible.any(
       (s) => s.kind.isRemoteVideoSource && s.lastScan == null,
     );
     final hasCards =
         modules.values.any((m) => m.items.isNotEmpty) ||
+        publishedCollections.isNotEmpty ||
+        publishedSmartCollections.isNotEmpty ||
         recommendation.value?.hero.isNotEmpty == true;
     final h = DateTime.now().hour;
     final greeting = h >= 5 && h < 12
@@ -254,6 +294,36 @@ class _HomePageState extends ConsumerState<HomePage> {
                         stats,
                         palette,
                         ready == 0 && eligible.isNotEmpty,
+                      ),
+                    ),
+                  ),
+              if (!layoutState.editing)
+                for (final collection in publishedCollections)
+                  SliverPadding(
+                    key: ValueKey('home-manual-collection-${collection.id}'),
+                    padding: const EdgeInsets.fromLTRB(36, 22, 36, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: HomeVideoRow.manual(
+                        collectionId: collection.id,
+                        title: collection.name,
+                        items: manualPreviews.value![collection.id]!
+                            .take(12)
+                            .toList(),
+                      ),
+                    ),
+                  ),
+              if (!layoutState.editing)
+                for (final collection in publishedSmartCollections)
+                  SliverPadding(
+                    key: ValueKey('home-smart-collection-${collection.id}'),
+                    padding: const EdgeInsets.fromLTRB(36, 22, 36, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: HomeVideoRow.smart(
+                        collectionId: collection.id,
+                        title: collection.name,
+                        items: smartPreviews.value![collection.id]!
+                            .take(12)
+                            .toList(),
                       ),
                     ),
                   ),

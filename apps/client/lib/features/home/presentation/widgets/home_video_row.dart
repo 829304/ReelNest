@@ -9,12 +9,33 @@ import '../../domain/home_snapshot.dart';
 import 'home_video_card.dart';
 
 class HomeVideoRow extends StatefulWidget {
-  const HomeVideoRow({
-    required this.collection,
+  const HomeVideoRow({required this.collection, required this.items, super.key})
+    : manualCollectionId = null,
+      smartCollectionId = null,
+      manualTitle = null;
+
+  const HomeVideoRow.manual({
+    required String collectionId,
+    required String title,
     required this.items,
     super.key,
-  });
-  final HomeCollection collection;
+  }) : collection = null,
+       manualCollectionId = collectionId,
+       smartCollectionId = null,
+       manualTitle = title;
+
+  const HomeVideoRow.smart({
+    required String collectionId,
+    required String title,
+    required this.items,
+    super.key,
+  }) : collection = null,
+       manualCollectionId = null,
+       smartCollectionId = collectionId,
+       manualTitle = title;
+
+  final HomeCollection? collection;
+  final String? manualCollectionId, smartCollectionId, manualTitle;
   final List<HomeVideo> items;
   @override
   State<HomeVideoRow> createState() => _HomeVideoRowState();
@@ -99,6 +120,7 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
         const Color(0xFF5B6CFF),
         const Color(0xFF2E90FA),
       ],
+      null => [const Color(0xFF38BDF8), const Color(0xFF7C4DFF)],
     };
     final step = progress ? 500.0 : 516.0;
     return Column(
@@ -116,18 +138,42 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
             ),
             const SizedBox(width: 9),
             Expanded(
-              child: Text(
-                widget.collection.title,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.manualTitle ?? widget.collection!.title,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  if (widget.manualCollectionId != null ||
+                      widget.smartCollectionId != null)
+                    Text(
+                      widget.smartCollectionId == null
+                          ? '手动整理的专题片单。'
+                          : '按规则自动更新。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: palette.secondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                ],
               ),
             ),
             TextButton(
-              key: ValueKey('home-more-${widget.collection.name}'),
-              onPressed: () =>
-                  context.push('/home/collection/${widget.collection.name}'),
+              key: ValueKey(
+                'home-more-${widget.smartCollectionId ?? widget.manualCollectionId ?? widget.collection!.name}',
+              ),
+              onPressed: () => context.push(
+                widget.smartCollectionId != null
+                    ? '/collections/smart/${widget.smartCollectionId}'
+                    : widget.manualCollectionId == null
+                    ? '/home/collection/${widget.collection!.name}'
+                    : '/collections/manual/${widget.manualCollectionId}',
+              ),
               style: TextButton.styleFrom(
                 foregroundColor: palette.secondary,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -167,7 +213,7 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
                     ),
                     child: ListView.separated(
                       key: PageStorageKey(
-                        'home-strip-${widget.collection.name}',
+                        'home-strip-${widget.smartCollectionId ?? widget.manualCollectionId ?? widget.collection!.name}',
                       ),
                       controller: _scroll,
                       scrollDirection: Axis.horizontal,

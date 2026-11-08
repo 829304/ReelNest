@@ -8,6 +8,8 @@ import '../../../domain/media_source.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../library/application/video_preferences_provider.dart';
+import '../../collections/presentation/manual_video_collection_menu.dart';
+import '../../collections/domain/manual_video_collection.dart';
 import '../../playback/application/playback_providers.dart';
 import '../application/source_providers.dart';
 import '../application/url_video_providers.dart';
@@ -22,11 +24,13 @@ class UrlVideoContextMenu extends ConsumerStatefulWidget {
   const UrlVideoContextMenu({
     required this.item,
     required this.child,
+    this.currentCollectionId,
     super.key,
   });
 
   final IndexedMedia item;
   final Widget child;
+  final String? currentCollectionId;
 
   @override
   ConsumerState<UrlVideoContextMenu> createState() =>
@@ -99,6 +103,13 @@ class _UrlVideoContextMenuState extends ConsumerState<UrlVideoContextMenu> {
     final preferences = ref.watch(videoPreferencesProvider(id)).value;
     final record = ref.watch(playbackRecordProvider(id)).value;
     final repository = ref.watch(videoPreferencesRepositoryProvider);
+    final source = ref
+        .watch(sourcesProvider)
+        .value
+        ?.where((value) => value.id == id.sourceId)
+        .firstOrNull;
+    final collectionEligible =
+        source != null && canAddToManualVideoCollection(source, widget.item);
     Widget action(String title, Future<void> Function() work) => MenuItemButton(
       onPressed: _busy ? null : () => unawaited(_run(work)),
       child: Text(title),
@@ -153,6 +164,26 @@ class _UrlVideoContextMenuState extends ConsumerState<UrlVideoContextMenu> {
           onPressed: _busy ? null : () => unawaited(_copy()),
           child: const Text('复制链接'),
         ),
+        if (collectionEligible) ...[
+          const Divider(),
+          if (widget.currentCollectionId case final collectionId?) ...[
+            ManualVideoCollectionOrderMenuItem(
+              collectionId: collectionId,
+              items: [id],
+              actionContext: context,
+            ),
+            ManualVideoCollectionRemoveMenuItem(
+              collectionId: collectionId,
+              items: [id],
+              actionContext: context,
+            ),
+          ],
+          ManualVideoCollectionAddMenuItem(
+            items: [id],
+            currentCollectionId: widget.currentCollectionId,
+            actionContext: context,
+          ),
+        ],
       ],
       builder: (context, controller, _) => ContextMenuShortcut(
         controller: controller,

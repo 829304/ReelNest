@@ -38,8 +38,13 @@ import '../../library/presentation/local_video_actions.dart';
 /// Playback delegates to the independent window; extras and native material
 /// remain separate ports.
 class LocalMediaDetailPage extends ConsumerStatefulWidget {
-  const LocalMediaDetailPage({required this.identity, super.key});
+  const LocalMediaDetailPage({
+    required this.identity,
+    this.manualCollectionId,
+    super.key,
+  });
   final MediaIdentity identity;
+  final String? manualCollectionId;
   @override
   ConsumerState<LocalMediaDetailPage> createState() =>
       _LocalMediaDetailPageState();
@@ -195,6 +200,7 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
                                     ?.value
                                     .fetchedAt
                                     .millisecondsSinceEpoch,
+                          manualCollectionId: widget.manualCollectionId,
                         ),
                       ),
                       if (extras != null)
@@ -753,12 +759,14 @@ class _DetailHero extends StatelessWidget {
     this.detail,
     this.tmdb,
     this.artworkRevision,
+    this.manualCollectionId,
   });
   final MediaSource source;
   final IndexedMedia item;
   final EmbyDetail? detail;
   final TmdbMetadata? tmdb;
   final int? artworkRevision;
+  final String? manualCollectionId;
   @override
   Widget build(BuildContext context) {
     final palette = SourceSheetPalette(
@@ -844,9 +852,17 @@ class _DetailHero extends StatelessWidget {
       ),
     );
     final artwork = source.kind == MediaSourceKind.url
-        ? UrlVideoContextMenu(item: item, child: artworkSurface)
+        ? UrlVideoContextMenu(
+            item: item,
+            currentCollectionId: manualCollectionId,
+            child: artworkSurface,
+          )
         : source.kind.isFileSource
-        ? LocalVideoContextMenu(item: item, child: artworkSurface)
+        ? LocalVideoContextMenu(
+            item: item,
+            currentCollectionId: manualCollectionId,
+            child: artworkSurface,
+          )
         : MarkerAnalysisContextMenu(
             identity: item.identity,
             child: artworkSurface,

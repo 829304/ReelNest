@@ -1,10 +1,14 @@
 # ReelNest 文档
 
-更新时间：2026-11-04。
+更新时间：2026-11-08。
 
 本目录保存 ReelNest 的项目约束、实施计划、模块说明、验证记录和历史试验资料。ReelNest 是 MediaLib 的 Flutter 重构版；第一阶段只开发和验收 Windows、macOS、Linux，功能、UI 与交互不自行增删改。
 
 ## 当前快照
+
+- 智能视频合集（2026-11-08）：后端/前端功能接入及 Windows Release/smoke 验证通过；analyze clean、全量1,365通过/18跳过。相关四文件33项通过（智能后端13、前端4、手动合集11、公共分类5）。真实媒体源点击/播放、人工像素/实体交互和 macOS/Linux 原生验收待。详见[智能合集专项](VIDEO_SMART_COLLECTIONS.zh-CN.md)、[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-05-智能视频合集-windows-定向交付验证通过)和[数据字典](DATA_DICTIONARY.zh-CN.md#智能视频合集)。
+
+- 手动视频合集（2026-11-04）：Windows 自动化、Release 与隔离副本 smoke 验证通过。全量1348 passed / 18 conditional skipped / 0 failed；24个 Dart 文件格式检查0 changed，analyze clean，diff-check通过。真实媒体播放、人工视觉/鼠标及 macOS/Linux 原生验收仍待。范围、边界与证据见[专项文档](MANUAL_VIDEO_COLLECTIONS.zh-CN.md)、[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-04-手动视频合集-windows-自动化与交付验证通过)；字段、复合主外键和索引见[数据字典](DATA_DICTIONARY.zh-CN.md#手动视频合集)。
 
 - 公共视频分类导航与浏览（2026-11-04）：功能已实现，Windows 定向交付验证通过。最终前端三文件17/17、analyze clean、12 Dart 文件格式检查0 changed，Windows Release44.7秒及隔离副本五秒 smoke通过。阶段全量1336/18/0在最后 UI 路由和 retry 调整前运行，最终修改后未重跑。人工 UI/鼠标、真实媒体播放和 macOS/Linux 原生验收待。详见[分类计划](PUBLIC_VIDEO_CATEGORIES.zh-CN.md)与[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过)。
 

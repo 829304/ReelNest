@@ -7,6 +7,7 @@ import '../../../api/emby/emby_detail.dart';
 import '../../../domain/media_source.dart';
 import '../../../domain/source_media_type.dart';
 import '../../../domain/remote_media_policy.dart';
+import '../../collections/data/manual_video_collection_repository.dart';
 import '../../playback/domain/playback_record.dart';
 import '../../playback/data/playback_repository.dart';
 import '../../sources/data/source_repository.dart';
@@ -79,6 +80,7 @@ class HomeRepository {
   static const _videoColumns =
       '''m.*, r.value AS remote_metadata, a.updated_at AS activity_updated_at,
       COALESCE(p.created_at,m.modified) AS created_at,
+      COALESCE(json_extract(r.value,'\$.genres'),json_extract(lm.value,'\$.genres'),json_extract(lt.value,'\$.genres'),json_extract(lm.value,'\$.candidate.genres'),json_extract(lt.value,'\$.candidate.genres'),'[]') AS metadata_genres,
       p.user_rating, COALESCE(p.watchlist,0) AS watchlist,
       COALESCE(json_extract(r.value,'\$.favorite'), f.value = 'true',0) AS favorite,
       COALESCE(json_extract(r.value,'\$.rating'),json_extract(lm.value,'\$.candidate.rating'),json_extract(lt.value,'\$.candidate.rating')) AS metadata_rating,
@@ -151,6 +153,49 @@ class HomeRepository {
         )
         .getSingleOrNull();
     if (row == null) throw const SourceFailure('此视频已移除或不属于当前分类。');
+  }
+
+  /// Reuse the standard card projection for ordered references, including
+  /// playable episodes, without loading each source's entire index.
+  Future<Map<String, List<HomeVideo>>> manualCollectionCards({
+    String? collectionId,
+    bool publishedOnly = false,
+    int? limit,
+  }) async {
+    if (limit != null && limit <= 0) return {};
+    final (sourceById, data) = await sources.database.transaction(() async {
+      final sourceById = {
+        for (final source in await sources.sources(includeCounts: false))
+          source.id: source,
+      };
+      final rows = await sources.database
+          .customSelect(
+            '''
+        WITH visible AS (
+          SELECT i.collection_id,i.source_id,i.local_id,i.position
+            ${limit == null ? '' : ',ROW_NUMBER() OVER (PARTITION BY i.collection_id ORDER BY i.position) AS rank'}
+          FROM video_manual_collections c
+          JOIN video_manual_collection_items i ON i.collection_id=c.id
+          JOIN media m USING(source_id,local_id)
+          JOIN sources src ON src.id=m.source_id
+          WHERE $manualCollectionMediaScope
+            ${collectionId == null ? '' : 'AND c.id=?'}
+            ${publishedOnly ? 'AND c.show_on_home=1' : ''}
+        )
+        SELECT i.collection_id,$_videoColumns FROM visible i
+        CROSS JOIN media m USING(source_id,local_id) $_videoJoins
+        ${limit == null ? '' : 'WHERE i.rank <= ?'}
+        ORDER BY i.collection_id,i.position
+      ''',
+            variables: [
+              if (collectionId != null) Variable(collectionId),
+              if (limit != null) Variable(limit),
+            ],
+          )
+          .get();
+      return (sourceById, rows.map((row) => row.data).toList());
+    });
+    return _decodeManualCollectionCards(sourceById, data);
   }
 
   List<Variable> _variables(MediaSource source) {
@@ -494,6 +539,25 @@ class HomeRepository {
     );
   }
 
+  Future<HomeVideo> smartCollectionCandidate(MediaIdentity id) async {
+    final source = await sources.source(id.sourceId, includeCounts: false);
+    if (!accepts(source)) throw const SourceFailure('此视频不在公开智能集合范围内。');
+    final row = await sources.database
+        .customSelect(
+          '''$_scope
+      SELECT * FROM scope WHERE local_id=? AND parent_id IS NULL AND type!='episode' LIMIT 1
+    ''',
+          variables: [..._variables(source), Variable(id.localId)],
+        )
+        .getSingleOrNull();
+    if (row == null) throw const SourceFailure('此视频已移除或不在公开智能集合范围内。');
+    final video = _recommendationVideo(row.data, source);
+    if (video.item.displayType == 'music') {
+      throw const SourceFailure('此视频不在公开智能集合范围内。');
+    }
+    return video;
+  }
+
   Future<void> ensurePublic(MediaIdentity id) async {
     final source = await sources.source(id.sourceId, includeCounts: false);
     final row = !accepts(source)
@@ -533,12 +597,33 @@ List<HomeVideo> _recommendationCandidates(
   return result;
 }
 
+Future<Map<String, List<HomeVideo>>> _decodeManualCollectionCards(
+  Map<String, MediaSource> sourceById,
+  List<Map<String, dynamic>> data,
+) async {
+  // This closure only captures decoded rows and source models. Creating it
+  // in the repository's query method could also capture its SQLite handle.
+  Map<String, List<HomeVideo>> decode() {
+    final result = <String, List<HomeVideo>>{};
+    for (final row in data) {
+      final source = sourceById[row['source_id']]!;
+      result
+          .putIfAbsent(row['collection_id'] as String, () => [])
+          .add(_recommendationVideo(row, source));
+    }
+    return result;
+  }
+
+  return data.length > 180 ? Isolate.run(decode) : decode();
+}
+
 HomeVideo _recommendationVideo(Map<String, dynamic> row, MediaSource source) {
   final entry = _videoLibraryEntry(row);
   return HomeVideo(
     source: source,
     favorite: entry.localFavorite,
     metadataRating: entry.providerRating,
+    genres: entry.genres,
     entry: entry,
   );
 }
@@ -565,6 +650,10 @@ VideoLibraryEntry _videoLibraryEntry(Map<String, dynamic> row) {
     userRating: (row['user_rating'] as num?)?.toDouble(),
     localFavorite: favorite,
     providerRating: metadataRating,
+    metadataGenres: List.unmodifiable(
+      (jsonDecode(row['metadata_genres'] as String? ?? '[]') as List)
+          .cast<String>(),
+    ),
     searchTerms: [
       item.title,
       item.originalTitle,

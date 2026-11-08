@@ -8,6 +8,7 @@ import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/app/router.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/playback/domain/playback_record.dart';
+import 'package:reelnest/features/collections/application/manual_video_collection_providers.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/public_video_library_providers.dart';
@@ -117,6 +118,10 @@ void main() {
               PublicVideoCategory.anime,
               PublicVideoCategory.other,
             ],
+          ),
+          manualVideoCollectionsProvider.overrideWith((ref) async => const []),
+          manualVideoCollectionPreviewsProvider.overrideWith(
+            (ref, query) async => const {},
           ),
         ],
         child: MaterialApp.router(routerConfig: router),

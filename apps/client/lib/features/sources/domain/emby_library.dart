@@ -60,11 +60,13 @@ class VideoLibrarySettings {
     this.search = '',
     this.genre = '',
     this.cachedOnly = false,
+    this.collectionOrder,
   });
   final VideoLibrarySort sort;
   final LibraryWatchFilter filter;
   final bool reverse;
   final bool cachedOnly;
+  final bool? collectionOrder;
   final String search, genre;
   VideoLibrarySettings copyWith({
     VideoLibrarySort? sort,
@@ -73,6 +75,7 @@ class VideoLibrarySettings {
     String? search,
     String? genre,
     bool? cachedOnly,
+    bool? collectionOrder,
   }) => VideoLibrarySettings(
     sort: sort ?? this.sort,
     reverse: reverse ?? this.reverse,
@@ -80,11 +83,13 @@ class VideoLibrarySettings {
     search: search ?? this.search,
     genre: genre ?? this.genre,
     cachedOnly: cachedOnly ?? this.cachedOnly,
+    collectionOrder: collectionOrder ?? this.collectionOrder,
   );
   Map<String, dynamic> toJson() => {
     'sort': sort.name,
     'reverse': reverse,
     'filter': filter.name,
+    if (collectionOrder != null) 'collectionOrder': collectionOrder,
   };
   factory VideoLibrarySettings.fromJson(Map<String, dynamic> value) =>
       VideoLibrarySettings(
@@ -99,6 +104,10 @@ class VideoLibrarySettings {
                 .firstOrNull ??
             LibraryWatchFilter.all,
         reverse: value['reverse'] == true,
+        collectionOrder: switch (value['collectionOrder']) {
+          final bool order => order,
+          _ => null,
+        },
       );
 }
 
@@ -114,6 +123,7 @@ class VideoLibraryEntry {
     this.episodePlayback = const [],
     this.localFavorite = false,
     this.providerRating,
+    this.metadataGenres = const [],
   });
   final IndexedMedia item;
   final PlaybackRecord record;
@@ -124,6 +134,8 @@ class VideoLibraryEntry {
   final double? reportedProgress;
   final bool localFavorite;
   final double? providerRating;
+  final List<String> metadataGenres;
+  List<String> get genres => item.remote?.genres ?? metadataGenres;
 
   bool get favorite => item.remote?.favorite ?? localFavorite;
   double? get score => item.remote?.rating ?? providerRating;
@@ -176,6 +188,7 @@ class VideoLibraryEntry {
         episodePlayback: List.unmodifiable(records),
         localFavorite: localFavorite,
         providerRating: providerRating,
+        metadataGenres: metadataGenres,
       );
 }
 
@@ -243,8 +256,9 @@ int _compareTitleParts(List<_TitlePart> left, List<_TitlePart> right) {
 List<VideoLibraryEntry> filterVideoLibrary(
   List<VideoLibraryEntry> scoped,
   VideoLibrarySettings settings,
-  double threshold,
-) {
+  double threshold, {
+  bool preserveOrder = false,
+}) {
   final result = scoped.where((e) {
     final matched = switch (settings.filter) {
       LibraryWatchFilter.all => true,
@@ -255,10 +269,12 @@ List<VideoLibraryEntry> filterVideoLibrary(
       LibraryWatchFilter.favorites => e.favorite,
     };
     return matched &&
-        (settings.genre.isEmpty ||
-            (e.item.remote?.genres.contains(settings.genre) ?? false)) &&
+        (settings.genre.isEmpty || e.genres.contains(settings.genre)) &&
         LibrarySearchMatcher.matches(settings.search, e.searchTerms);
   }).toList();
+  if (preserveOrder) {
+    return settings.reverse ? result.reversed.toList() : result;
+  }
   // Parse each participating title at most once per sort, including primary
   // numeric ties. This cache dies with the query: no persistent library copy
   // or cross-isolate cache whose size grows as users browse different sources.

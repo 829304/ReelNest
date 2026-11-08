@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：项目一致性与文档维护者
-- 最后更新：2026-11-04
+- 最后更新：2026-11-08
 - 原版基线：`64f8ee258d87389414d5e06740a89f59cd857612`
 - 权威范围：原版源码入口、模块迁移状态与一致性缺口
 
@@ -26,7 +26,7 @@
 | ReelNest Server | 品牌和可选来源边界已确认；旧 Mlink 试验隔离保留 | 正式服务端迁移、连接入口和完整原行为尚未迁移 | [Mlink 历史记录](../MLINK_CONNECTION.zh-CN.md) |
 | 音乐 | 已有远程音乐同步数据必须保留 | 本地/远程浏览、分组、队列、播放、歌词和 UI 作为独立模块待迁移 | `MusicLibraryView.swift`、`MusicPlayerView.swift` 等 |
 | 相册 | 2026-10-12 用户明确暂不实现，来源照片入口及首页照片墙已移除 | 移出当前计划与验收范围，恢复需用户重新确认；保留既有数据识别和隔离 | [项目范围](../PROJECT_SCOPE.zh-CN.md) |
-| 公共搜索与集合 | 首页已有跨来源视频搜索；公共分类导航与浏览于2026-11-04 开始开发；部分本机想看/评级已接入；照片搜索按用户决定排除 | 音乐/人物搜索、智能/手动集合和公共分类批次的实现/验收仍待完成 | `GlobalSearchView.swift`、集合相关 View、[公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md) |
+| 公共搜索与集合 | 首页已有跨来源视频搜索；公共分类 Windows 定向交付已通过；智能视频合集功能接入并完成 Windows Release/smoke，相关四文件33项、全量1,365通过/18跳过 | 真实媒体播放、人工 UI/实体交互、macOS/Linux 原生验收待；音乐/人物搜索及其他集合操作仍待 | `GlobalSearchView.swift`、集合相关 View、[公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[智能合集计划](../VIDEO_SMART_COLLECTIONS.zh-CN.md) |
 | 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复及部分任务/缓存入口已接入；2026-11-02 健康/任务中心 P0 状态与共享弹窗有73项跨平台自动化覆盖 | 网址来源检查、音乐、详情修复/重复合并、公共任务中心其余能力、通知及完整 UI 待完成；macOS/Linux 原生验收待 | [健康评分](../HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift`、下方 2026-11-02 P0 记录 |
 | 设置与引导 | 2026-11-01 设置页原版对齐 P0 已按原版顺序组织当前已实现模块，并完成 Windows 自动化/交付验证 | 音乐、缩略图、隐私、关于等未实现模块仍待迁移；引导、主题预设、语言及完整数据/存储/诊断能力仍有缺口；可见 UI、实体键鼠和 macOS/Linux 原生验收待 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift`、下方设置页 P0 记录 |
 | UI 一致性总验收 | 已迁移部分参数和组件，存在组件自动化 | 所有模块均未完成 Windows/macOS/Linux 的 V7 总验收 | [平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |
@@ -76,7 +76,7 @@ SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/�
 | 导航、侧栏、窗口 | `Sources/MediaLib/Views/ContentView.swift`、`NativeSidebarMaterialHost.swift` | `shell/` 仅有三项导航，需修正；本批只迁移桌面判定与最小内容尺寸，完整来源树、侧栏材质、状态中心未迁移 |
 | 首页 | `Views/HomeView.swift`、`HomeVividComponents.swift` | `features/home/` 为临时入口，需按原版重做；未逐项审核首页行为 |
 | 视频浏览/详情 | `Views/LibraryView.swift`、`PosterGridView.swift`、`DetailView.swift`、`EpisodeListView.swift` | `features/library/` 为 Mlink 试验，可复用部分数据解析；不代表独立客户端媒体库完成 |
-| 视频集合与操作 | `Views/VideoSmartCollectionSheet.swift`、`VideoManualCollectionSheet.swift`、`VideoItemContextMenuItems.swift`、`VideoCacheMenuItems.swift` | 未迁移；待逐项审核规则 |
+| 视频集合与操作 | 智能合集规则/动态结果及手动合集 CRUD 均已接入；智能合集 Windows Release/smoke 和全量自动化通过 | 真实媒体播放、原版像素/实体交互、macOS/Linux 原生验收待；其他菜单/封面仍需逐项对照 | [智能合集计划](../VIDEO_SMART_COLLECTIONS.zh-CN.md)、[手动合集计划](../MANUAL_VIDEO_COLLECTIONS.zh-CN.md) |
 | 音乐 | `Views/MusicLibraryView.swift`、`MusicPlayerView.swift`、`MusicSmartPlaylistSheet.swift`、`MusicTagScraperSheet.swift` | 未迁移；歌词、队列、智能歌单、标签依赖仍需细分 |
 | 相册 | `Views/AlbumLibraryView.swift`、`JustifiedPhotoGrid.swift`、`MediaImageViewer.swift`、`SystemPhotoLibraryView.swift` | 当前只有基础文件索引；原相册和系统照片库未迁移，跨平台差异待核对 |
 | 媒体源 | `Views/SourcesView.swift`、`App/AppState.swift` | `features/sources/` 基础功能可用，但当前表单、来源行和连接状态仍不一致；见下表 |

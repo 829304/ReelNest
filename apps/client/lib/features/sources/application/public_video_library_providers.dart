@@ -27,7 +27,7 @@ enum PublicVideoCategory {
 
 final publicVideoCategoriesProvider = FutureProvider<List<PublicVideoCategory>>(
   (ref) async {
-    _watchPublicIndex(ref);
+    watchPublicVideoIndex(ref);
     final types = await ref
         .watch(homeRepositoryProvider)
         .publicTopLevelVideoTypes();
@@ -93,13 +93,13 @@ final publicVideoLibraryResultsProvider = FutureProvider.autoDispose
 
 final publicVideoCategoryEntriesProvider = FutureProvider.autoDispose
     .family<List<VideoLibraryEntry>, PublicVideoCategory>((ref, category) {
-      _watchPublicIndex(ref, includePreferences: true);
+      watchPublicVideoIndex(ref, includePreferences: true);
       return ref
           .watch(homeRepositoryProvider)
           .publicCategoryEntries(category.mediaType);
     }, retry: (_, _) => null);
 
-void _watchPublicIndex(Ref ref, {bool includePreferences = false}) {
+void watchPublicVideoIndex(Ref ref, {bool includePreferences = false}) {
   final repository = ref.watch(sourceRepositoryProvider);
   final sources =
       ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[];

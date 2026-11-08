@@ -8,7 +8,9 @@ ReelNest 是 [MediaLib](https://github.com/829304/MediaLib) 的 Flutter 多平�
 
 ## 当前状态
 
-截至 2026-11-04（下列模块记录各自最后验证批次）：
+截至 2026-11-08（下列模块记录各自最后验证批次）：
+
+- 智能视频合集：规则动态更新和前端入口/结果/首页/详情/播放接入已完成。analyze通过，相关四文件33项通过，全量1,365通过/18跳过；Windows Release与隔离便携目录5秒 smoke 正常关闭。真实媒体源点击/播放、原版像素/实体交互、macOS/Linux 原生验收待。详见[智能合集专项](docs/VIDEO_SMART_COLLECTIONS.zh-CN.md)与[阶段记录](docs/NEXT_STAGE.zh-CN.md#2026-11-05-智能视频合集-windows-定向交付验证通过)。
 
 - 公共视频分类导航与浏览功能已实现，Windows 定向交付验证通过：最终前端三文件17/17、analyze clean、12 Dart 文件格式检查0 changed、Windows Release44.7秒及隔离副本五秒 smoke正常关闭。全量1336/18/0在最后 UI 路由与 retry 调整前运行，最终修改后未重跑；真实可见像素/鼠标、真实媒体播放及 macOS/Linux 原生仍待验收。详见[公共分类计划](docs/PUBLIC_VIDEO_CATEGORIES.zh-CN.md)和[阶段记录](docs/NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过)。
 

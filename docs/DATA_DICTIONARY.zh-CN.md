@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：数据与文档维护者
-- 最后更新：2026-10-27
+- 最后更新：2026-11-08
 - 适用范围：`apps/client` 当前本地数据库与敏感数据边界
 - 权威范围：数据身份、表用途、生命周期和隐私说明
 - 代码依据：`apps/client/lib/storage/library_database.dart`
@@ -113,7 +113,55 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 | `video_cache_staging` | 持久协调 | 未提交下载的暂存目录 | `token` |
 | `url_video_artwork_operations` | 持久协调 | URL 视频 poster 自动/手动封面操作的所有权仲裁 | `(source_id, local_id)` |
 | `video_offline_subscriptions` | 持久 | 系列自动离线订阅 | `(source_id, series_id)`，另有唯一 `id` |
+| `video_manual_collections` | 持久 | 手动视频合集名称、首页展示开关与创建/更新时间 | `id` |
+| `video_manual_collection_items` | 持久 | 手动视频合集成员及用户排序 | `(collection_id, source_id, local_id)` |
+| `video_smart_collections` | 持久 | 智能视频合集规则与首页展示设置；成员由当前媒体索引动态派生 | `id` |
 | `scan_stage` | 临时 | 当前进程扫描/同步成功身份集合 | `(run_id, local_id)` |
+
+### 手动视频合集
+
+手动合集已接入当前 `schemaVersion=1`、`library_database.dart` 的 `beforeOpen` 检查/创建结构；不代表发布后的 schema 迁移规则。本项目尚未发布，不为开发中间版本添加升级分支、历史 schema 或兼容测试。Windows 全量自动化、Release 与 smoke 已通过；真实媒体播放、人工视觉及 macOS/Linux 原生验收仍待，详见[手动合集专项](MANUAL_VIDEO_COLLECTIONS.zh-CN.md)。
+
+`video_manual_collections` 保存合集本身；首页展示默认值由应用模型设为 false。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `id` | TEXT PRIMARY KEY | 稳定合集 ID |
+| `name` | TEXT NOT NULL | 用户命名；应用层保存时去除首尾空白，空名称使用“新集合” |
+| `show_on_home` | INTEGER NOT NULL | 是否发布到首页，0 为关闭、1 为开启，默认关闭 |
+| `created_at` | INTEGER NOT NULL | 创建时间，Unix epoch 毫秒 |
+| `updated_at` | INTEGER NOT NULL | 最近修改时间，Unix epoch 毫秒 |
+
+`video_manual_collection_items` 只保存成员关系与位置，不复制媒体元数据、图片或用户文件。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `collection_id` | TEXT NOT NULL | 所属合集 |
+| `source_id` | TEXT NOT NULL | 媒体所属来源 ID |
+| `local_id` | TEXT NOT NULL | 来源内媒体 ID |
+| `position` | INTEGER NOT NULL | 合集内显示顺序 |
+
+主键为 `(collection_id, source_id, local_id)`，避免同一合集重复加入同一来源媒体，同时允许不同来源出现相同 `local_id`。`collection_id` 外键引用合集 `id`，`(source_id, local_id)` 复合外键引用 `media(source_id, local_id)`；两条外键均 `ON DELETE CASCADE`。删除媒体或来源只级联删除合集成员关系；删除合集只删除其成员关系，不删除媒体记录、磁盘文件或封面源文件。
+
+索引：`manual_collection_items_media(source_id, local_id)` 用于查找包含某媒体的合集；`manual_collection_items_position(collection_id, position)` 支持按合集顺序读取成员。实现与 UI 验收状态见[手动视频合集专项](MANUAL_VIDEO_COLLECTIONS.zh-CN.md)。
+
+### 智能视频合集
+
+`video_smart_collections` 是新增的当前初始结构，沿用 `schemaVersion=1` 的 `beforeOpen` 创建流程；保留用户已有合集记录，不增设开发中间版本迁移或兼容分支。该表仅保存规则和展示配置，不保存成员快照或成员明细表。候选范围、刷新要求及开发验收状态见[智能视频合集专项](VIDEO_SMART_COLLECTIONS.zh-CN.md)。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `id` | TEXT PRIMARY KEY | 稳定合集 ID |
+| `name` | TEXT NOT NULL | 用户可见名称 |
+| `media_scope` | TEXT NOT NULL | 公共顶层视频媒体范围 |
+| `state_filter` | TEXT NOT NULL | 观看/想看/喜欢等状态条件 |
+| `recency_days` | INTEGER NOT NULL | 加入时间窗口；0 表示不限 |
+| `rules_json` | TEXT NOT NULL | 年份、资料评分、个人评级、题材、来源及 all/any 规则 JSON |
+| `show_on_home` | INTEGER NOT NULL | 是否发布到首页；默认0（关闭） |
+| `created_at` | INTEGER NOT NULL | 创建时间，Unix epoch 毫秒 |
+| `updated_at` | INTEGER NOT NULL | 最近修改时间，Unix epoch 毫秒 |
+
+索引：`index_video_smart_collections_updated_at(updated_at)` 用于按最近修改时间读取合集。应用读取时先限定候选为公开顶层视频，再应用媒体范围和启用的规则条件；合集数据只包含规则，不保存匹配到的媒体行。Windows Release 与自动化验证已通过；真实媒体播放、人工 UI 和 macOS/Linux 原生验收仍待，详细边界见[智能视频合集专项](VIDEO_SMART_COLLECTIONS.zh-CN.md)。
 
 ### `url_video_artwork_operations`
 
