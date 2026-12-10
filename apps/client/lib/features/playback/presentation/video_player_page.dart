@@ -16,6 +16,7 @@ import 'player_behavior_settings.dart';
 import 'player_precision_controls.dart';
 import 'player_playback_info.dart';
 import 'player_shortcut_router.dart';
+import 'player_surface_gestures.dart';
 import 'player_timeline_scrubber.dart';
 import 'player_track_popovers.dart';
 import 'player_visuals.dart';
@@ -515,6 +516,40 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
       if (mounted) _showErrorNotice('无法切换全屏，请重试。');
     }
     _show();
+  }
+
+  Widget _pictureInput() {
+    final tappable = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      // Keep one-pointer window dragging separate from trackpad pan/zoom.
+      supportedDevices: _miniMode
+          ? const {
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.touch,
+              PointerDeviceKind.stylus,
+              PointerDeviceKind.invertedStylus,
+            }
+          : null,
+      onPanStart: _miniMode
+          ? (_) => unawaited(windowManager.startDragging())
+          : null,
+      onTap: _show,
+      onDoubleTap: _miniMode || session.options.gestures.doubleClickFullscreen
+          ? () => unawaited(_full())
+          : null,
+      onSecondaryTapDown: (details) =>
+          unawaited(_precisionMenu(details.globalPosition)),
+      child: const SizedBox.expand(),
+    );
+    return PlayerSurfaceGestures(
+      key: ValueKey(('player-picture-input', session.item?.identity)),
+      session: session,
+      active: !_closing && !_popoverActive && !session.loading,
+      onActivity: _show,
+      onVolume: _showVolumeHud,
+      onFullscreen: _full,
+      child: tappable,
+    );
   }
 
   Future<void> _minimize() => windowManager.minimize();
@@ -1276,26 +1311,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                     ),
                   ),
                   if (session.engine != null) session.engine!.surface(),
-                  if (_miniMode)
-                    DragToMoveArea(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTap: _show,
-                        onDoubleTap: () => unawaited(_toggleMiniMode()),
-                        onSecondaryTapDown: (details) =>
-                            unawaited(_precisionMenu(details.globalPosition)),
-                        child: const SizedBox.expand(),
-                      ),
-                    )
-                  else
-                    GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onTap: _show,
-                      onDoubleTap: () => unawaited(_full()),
-                      onSecondaryTapDown: (details) =>
-                          unawaited(_precisionMenu(details.globalPosition)),
-                      child: const SizedBox.expand(),
-                    ),
+                  _pictureInput(),
                   _edgeScrims(
                     visible:
                         !_miniMode &&

@@ -17,6 +17,7 @@ import '../domain/video_queue.dart';
 import '../domain/video_render_settings.dart';
 import '../domain/video_screenshot.dart';
 import '../domain/video_sharpen_mode.dart';
+import '../domain/video_denoise_mode.dart';
 import '../domain/video_subtitle_settings.dart';
 
 /// TrackPreferenceStore's language/off semantics. Source identity is part of
@@ -50,6 +51,7 @@ class PlayerPreferencesRepository {
         'videoFlipMode',
         'videoColorAdjustments',
         'videoSharpenMode',
+        'videoDenoiseMode',
         'videoPerformanceSettings',
         'videoRenderSettings',
         'videoScreenshotMode',
@@ -248,6 +250,17 @@ class PlayerPreferencesRepository {
 
   Future<void> rememberSharpenMode(VideoSharpenMode mode) =>
       _write('global.videoSharpenMode', mode.name);
+
+  Future<VideoDenoiseMode> get denoiseMode async {
+    final value = await _read('global.videoDenoiseMode');
+    return VideoDenoiseMode.values
+            .where((mode) => mode.name == value)
+            .firstOrNull ??
+        VideoDenoiseMode.off;
+  }
+
+  Future<void> rememberDenoiseMode(VideoDenoiseMode mode) =>
+      _write('global.videoDenoiseMode', mode.name);
 
   Future<VideoEqualizerSettings> get equalizerSettings => _readJsonSetting(
     'global.videoEqualizerSettings',

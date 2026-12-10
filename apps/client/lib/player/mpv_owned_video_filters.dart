@@ -33,6 +33,7 @@ class MpvOwnedVideoFilters {
     'reelnest-hflip': 'hflip',
     'reelnest-vflip': 'vflip',
     'reelnest-sharpen': 'unsharp',
+    'reelnest-denoise': 'lavfi',
     // CPU equivalent of the GPU color stage, after every video filter.
     'reelnest-color': 'lavfi',
   };

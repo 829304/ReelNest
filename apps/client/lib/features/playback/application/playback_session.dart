@@ -21,9 +21,11 @@ import '../domain/video_display_settings.dart';
 import '../../../player/video_color_adjustments_engine.dart';
 import '../domain/video_color_adjustments.dart';
 import '../domain/video_sharpen_mode.dart';
+import '../domain/video_denoise_mode.dart';
 import '../domain/video_equalizer_settings.dart';
 import '../../../player/video_equalizer_engine.dart';
 import '../../../player/video_sharpen_engine.dart';
+import '../../../player/video_denoise_engine.dart';
 import '../domain/video_performance_settings.dart';
 import '../../../player/video_performance_settings_engine.dart';
 import '../domain/video_render_settings.dart';
@@ -614,6 +616,7 @@ class PlaybackSession extends ChangeNotifier {
   VideoDisplaySettings displaySettings = const VideoDisplaySettings();
   VideoColorAdjustments colorAdjustments = VideoColorAdjustments.neutral;
   VideoSharpenMode sharpenMode = VideoSharpenMode.off;
+  VideoDenoiseMode denoiseMode = VideoDenoiseMode.off;
   VideoEqualizerSettings equalizerSettings = const VideoEqualizerSettings();
   VideoPerformanceSettings performanceSettings =
       const VideoPerformanceSettings();
@@ -970,6 +973,8 @@ class PlaybackSession extends ChangeNotifier {
       String? nextColorWarning;
       var nextSharpen = VideoSharpenMode.off;
       String? nextSharpenWarning;
+      var nextDenoise = VideoDenoiseMode.off;
+      String? nextDenoiseWarning;
       var nextEqualizer = const VideoEqualizerSettings();
       String? nextEqualizerWarning;
       var nextPerformance = const VideoPerformanceSettings();
@@ -1004,6 +1009,12 @@ class PlaybackSession extends ChangeNotifier {
         } catch (error, stack) {
           trace?.failure('sharpen_settings_read_failed', error, stack);
           nextSharpenWarning = '未能读取锐化设置，已使用默认值，视频仍可播放。';
+        }
+        try {
+          nextDenoise = await preferences.denoiseMode;
+        } catch (error, stack) {
+          trace?.failure('denoise_settings_read_failed', error, stack);
+          nextDenoiseWarning = '未能读取降噪设置，已使用默认值。';
         }
         try {
           nextEqualizer = await preferences.equalizerSettings;
@@ -1206,6 +1217,16 @@ class PlaybackSession extends ChangeNotifier {
         nextSharpenWarning = '锐化设置未能应用，视频仍可播放，请重新调整。';
       }
       try {
+        if (current is VideoDenoiseEngine) {
+          await (current as VideoDenoiseEngine).setDenoiseMode(nextDenoise);
+        } else if (nextDenoise != VideoDenoiseMode.off) {
+          nextDenoiseWarning = '此播放后端暂不支持已保存的降噪设置。';
+        }
+      } catch (error, stack) {
+        trace?.failure('denoise_settings_initialization_failed', error, stack);
+        nextDenoiseWarning = '降噪设置未能应用，视频仍可播放，请重新调整。';
+      }
+      try {
         if (current is VideoEqualizerEngine) {
           await (current as VideoEqualizerEngine).setEqualizerSettings(
             nextEqualizer,
@@ -1325,6 +1346,7 @@ class PlaybackSession extends ChangeNotifier {
         nextDisplayWarning,
         nextColorWarning,
         nextSharpenWarning,
+        nextDenoiseWarning,
         nextEqualizerWarning,
         nextPerformanceWarning,
         nextRenderWarning,
@@ -1333,6 +1355,7 @@ class PlaybackSession extends ChangeNotifier {
       _readDisplaySettings(current);
       _readColorAdjustments(current);
       _readSharpenMode(current);
+      _readDenoiseMode(current);
       _readEqualizerSettings(current);
       _readPerformanceSettings(current);
       _readRenderSettings(current);
@@ -1790,6 +1813,15 @@ class PlaybackSession extends ChangeNotifier {
     unawaited(_reportRemote(EmbyPlaybackPhase.progress, force: true));
   });
   Future<void> seek(Duration target) => _command(() => _seek(target));
+
+  Future<void> seekByGesture(Duration delta) {
+    final expected = engine;
+    return _command(() async {
+      if (expected == null || engine != expected) return;
+      await _seek(expected.clock.position + _streamOffset + delta);
+    });
+  }
+
   Future<void> _seek(Duration target) async {
     if (_closed ||
         loading ||
@@ -2050,6 +2082,18 @@ class PlaybackSession extends ChangeNotifier {
       }
     },
   );
+  Future<void> adjustGestureVolume(double delta) {
+    final expected = engine;
+    return _controls(() async {
+      if (engine != expected || error != null || !delta.isFinite) return;
+      final current = engine!.clock.volume;
+      final next = (current + delta).clamp(0.0, 100.0);
+      if (next == current) return;
+      await engine!.setVolume(next);
+      await preferences.rememberNumber('videoVolume', next);
+    });
+  }
+
   Future<void> skip(int direction) => seek(
     clock.position +
         Duration(
@@ -2148,6 +2192,8 @@ class PlaybackSession extends ChangeNotifier {
           ? '色彩设置未能完全恢复，视频仍可播放，请重新应用设置。'
           : exception is VideoSharpenRollbackFailure
           ? '锐化设置未能完全恢复，视频仍可播放，请重新应用设置。'
+          : exception is VideoDenoiseRollbackFailure
+          ? '降噪设置未能完全恢复，视频仍可播放，请重新应用设置。'
           : exception is VideoEqualizerRollbackFailure
           ? '均衡器设置未能完全恢复，视频仍可播放，请重新应用设置。'
           : exception is VideoPerformanceRollbackFailure
@@ -2343,6 +2389,12 @@ class PlaybackSession extends ChangeNotifier {
         : VideoSharpenMode.off;
   }
 
+  void _readDenoiseMode(VideoEngine current) {
+    denoiseMode = current is VideoDenoiseEngine
+        ? (current as VideoDenoiseEngine).denoiseMode
+        : VideoDenoiseMode.off;
+  }
+
   void _readPerformanceSettings(VideoEngine current) {
     performanceSettings = current is VideoPerformanceEngine
         ? (current as VideoPerformanceEngine).performanceSettings
@@ -2489,6 +2541,23 @@ class PlaybackSession extends ChangeNotifier {
       rollbackFailure: const VideoSharpenRollbackFailure(),
     );
   }, failureMessage: '锐化设置未能应用或保存，视频仍可播放，请重试。');
+
+  Future<void> setDenoiseMode(VideoDenoiseMode mode) => _controls(() async {
+    final current = engine!;
+    if (current is! VideoDenoiseEngine) {
+      throw UnsupportedError('Denoise is unavailable');
+    }
+    final denoise = current as VideoDenoiseEngine;
+    await _changeSetting(
+      denoise.denoiseMode,
+      mode,
+      denoise.setDenoiseMode,
+      preferences.rememberDenoiseMode,
+      refresh: () => _readDenoiseMode(current),
+      rollbackScope: 'denoise',
+      rollbackFailure: const VideoDenoiseRollbackFailure(),
+    );
+  }, failureMessage: '降噪设置未能应用或保存，视频仍可播放，请重试。');
 
   Future<void> updateColorAdjustments(
     VideoColorAdjustments Function(VideoColorAdjustments current) update,

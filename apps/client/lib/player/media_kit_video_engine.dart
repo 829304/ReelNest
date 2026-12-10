@@ -31,6 +31,7 @@ import 'video_color_adjustments_engine.dart';
 import 'software_video_colors.dart';
 import 'software_video_render_settings.dart';
 import 'video_sharpen_engine.dart';
+import 'video_denoise_engine.dart';
 import 'video_equalizer_engine.dart';
 import '../features/playback/domain/video_equalizer_settings.dart';
 import 'video_performance_settings_engine.dart';
@@ -39,6 +40,7 @@ import '../features/playback/domain/video_render_settings.dart';
 import '../features/playback/domain/video_performance_settings.dart';
 import 'mpv_owned_video_filters.dart';
 import '../features/playback/domain/video_sharpen_mode.dart';
+import '../features/playback/domain/video_denoise_mode.dart';
 import 'mpv_node_property.dart';
 import '../features/playback/domain/video_display_settings.dart';
 import '../features/playback/domain/video_color_adjustments.dart';
@@ -56,6 +58,7 @@ class MediaKitVideoEngine
         VideoDisplayEngine,
         VideoColorEngine,
         VideoSharpenEngine,
+        VideoDenoiseEngine,
         VideoEqualizerEngine,
         VideoPerformanceEngine,
         VideoRenderEngine,
@@ -546,6 +549,27 @@ class MediaKitVideoEngine
     }
     _checkAlive();
     sharpenMode = mode;
+  }
+
+  @override
+  VideoDenoiseMode denoiseMode = VideoDenoiseMode.off;
+  late final _denoiseCommands = MpvDenoiseCommands(_ownedFilters);
+
+  @override
+  Future<void> setDenoiseMode(VideoDenoiseMode mode) async {
+    _checkAlive();
+    try {
+      // atadenoise accepts both planar RGB and YUV, so it does not need to
+      // force the matrix conversion used by the sharpening filter.
+      await _denoiseCommands.apply(mode);
+    } on VideoDenoiseRollbackFailure {
+      try {
+        denoiseMode = await _denoiseCommands.current();
+      } catch (_) {}
+      rethrow;
+    }
+    _checkAlive();
+    denoiseMode = mode;
   }
 
   late final _colorCommands = MpvColorAdjustmentCommands(

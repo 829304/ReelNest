@@ -1,3 +1,4 @@
+import 'video_gesture_settings.dart';
 import 'video_scrubber_preview_mode.dart';
 
 class PlaybackOptions {
@@ -14,6 +15,7 @@ class PlaybackOptions {
     this.pitchCorrection = true,
     this.showRemainingTime = false,
     this.alwaysOnTop = false,
+    this.gestures = const VideoGestureSettings(),
     this.videoScrubberPreviewMode = VideoScrubberPreviewMode.performance,
   });
   final double defaultRate,
@@ -29,6 +31,7 @@ class PlaybackOptions {
       showRemainingTime,
       alwaysOnTop;
   final VideoScrubberPreviewMode videoScrubberPreviewMode;
+  final VideoGestureSettings gestures;
 
   PlaybackOptions copyWith({
     double? defaultRate,
@@ -44,6 +47,7 @@ class PlaybackOptions {
     bool? showRemainingTime,
     bool? alwaysOnTop,
     VideoScrubberPreviewMode? videoScrubberPreviewMode,
+    VideoGestureSettings? gestures,
   }) => PlaybackOptions(
     defaultRate: defaultRate ?? this.defaultRate,
     skipSeconds: skipSeconds ?? this.skipSeconds,
@@ -57,6 +61,7 @@ class PlaybackOptions {
     pitchCorrection: pitchCorrection ?? this.pitchCorrection,
     showRemainingTime: showRemainingTime ?? this.showRemainingTime,
     alwaysOnTop: alwaysOnTop ?? this.alwaysOnTop,
+    gestures: gestures ?? this.gestures,
     videoScrubberPreviewMode:
         videoScrubberPreviewMode ?? this.videoScrubberPreviewMode,
   );
@@ -72,6 +77,7 @@ class PlaybackOptions {
     'pitchCorrection': pitchCorrection,
     'showRemainingTime': showRemainingTime,
     'alwaysOnTop': alwaysOnTop,
+    'gestures': gestures.toJson(),
     'videoScrubberPreviewMode': videoScrubberPreviewMode.name,
   };
   factory PlaybackOptions.fromJson(Map<String, dynamic> data) {
@@ -96,6 +102,7 @@ class PlaybackOptions {
       pitchCorrection: flag('pitchCorrection', true),
       showRemainingTime: flag('showRemainingTime', false),
       alwaysOnTop: flag('alwaysOnTop', false),
+      gestures: VideoGestureSettings.fromJson(data['gestures']),
       videoScrubberPreviewMode: VideoScrubberPreviewMode.parse(
         data['videoScrubberPreviewMode'],
       ),

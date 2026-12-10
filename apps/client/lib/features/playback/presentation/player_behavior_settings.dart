@@ -3,12 +3,20 @@ import 'package:flutter/services.dart';
 
 import '../application/playback_session.dart';
 import 'player_basic_settings.dart';
+import 'player_gesture_settings.dart';
 import 'player_shortcut_settings.dart';
 import 'player_subtitle_sync_settings.dart';
 import 'player_video_display_settings.dart';
 import 'player_visuals.dart';
 
-enum PlayerAdvancedSettingsTab { playback, sync, video, subtitles, shortcuts }
+enum PlayerAdvancedSettingsTab {
+  playback,
+  sync,
+  video,
+  subtitles,
+  shortcuts,
+  gestures,
+}
 
 extension on PlayerAdvancedSettingsTab {
   String get title => switch (this) {
@@ -17,6 +25,7 @@ extension on PlayerAdvancedSettingsTab {
     PlayerAdvancedSettingsTab.video => '画面',
     PlayerAdvancedSettingsTab.subtitles => '字幕',
     PlayerAdvancedSettingsTab.shortcuts => '快捷键',
+    PlayerAdvancedSettingsTab.gestures => '触控板',
   };
 
   IconData get icon => switch (this) {
@@ -25,6 +34,7 @@ extension on PlayerAdvancedSettingsTab {
     PlayerAdvancedSettingsTab.video => Icons.aspect_ratio_rounded,
     PlayerAdvancedSettingsTab.subtitles => Icons.closed_caption_outlined,
     PlayerAdvancedSettingsTab.shortcuts => Icons.keyboard_rounded,
+    PlayerAdvancedSettingsTab.gestures => Icons.gesture_rounded,
   };
 }
 
@@ -141,49 +151,52 @@ class _PlayerBehaviorSettingsDialogState
                                       session: session,
                                       palette: palette,
                                     )
-                                  : Scrollbar(
-                                      child: SingleChildScrollView(
-                                        key: ValueKey(
-                                          'player-settings-content-${selected.name}',
-                                        ),
-                                        padding: EdgeInsets.fromLTRB(
-                                          compact ? 14 : 18,
-                                          16,
-                                          compact ? 14 : 18,
-                                          18,
-                                        ),
-                                        child: switch (selected) {
-                                          PlayerAdvancedSettingsTab.playback =>
-                                            PlayerBasicSettings(
-                                              session: session,
-                                              palette: palette,
-                                              showControlError: false,
-                                            ),
-                                          PlayerAdvancedSettingsTab.sync =>
-                                            PlayerSyncSettings(
-                                              session: session,
-                                              palette: palette,
-                                              showControlError: false,
-                                            ),
-                                          PlayerAdvancedSettingsTab.video =>
-                                            PlayerVideoDisplaySettings(
-                                              session: session,
-                                              palette: palette,
-                                              showControlError: false,
-                                            ),
-                                          PlayerAdvancedSettingsTab.subtitles =>
-                                            PlayerSubtitleStyleSettings(
-                                              session: session,
-                                              palette: palette,
-                                              fontFamilies: fontFamilies ??=
-                                                  session.subtitleFontFamilies,
-                                              onRetryFonts: retryFonts,
-                                              showControlError: false,
-                                            ),
-                                          PlayerAdvancedSettingsTab.shortcuts =>
-                                            const SizedBox.shrink(),
-                                        },
+                                  : SingleChildScrollView(
+                                      key: ValueKey(
+                                        'player-settings-content-${selected.name}',
                                       ),
+                                      padding: EdgeInsets.fromLTRB(
+                                        compact ? 14 : 18,
+                                        16,
+                                        compact ? 14 : 18,
+                                        18,
+                                      ),
+                                      child: switch (selected) {
+                                        PlayerAdvancedSettingsTab.playback =>
+                                          PlayerBasicSettings(
+                                            session: session,
+                                            palette: palette,
+                                            showControlError: false,
+                                          ),
+                                        PlayerAdvancedSettingsTab.sync =>
+                                          PlayerSyncSettings(
+                                            session: session,
+                                            palette: palette,
+                                            showControlError: false,
+                                          ),
+                                        PlayerAdvancedSettingsTab.video =>
+                                          PlayerVideoDisplaySettings(
+                                            session: session,
+                                            palette: palette,
+                                            showControlError: false,
+                                          ),
+                                        PlayerAdvancedSettingsTab.subtitles =>
+                                          PlayerSubtitleStyleSettings(
+                                            session: session,
+                                            palette: palette,
+                                            fontFamilies: fontFamilies ??=
+                                                session.subtitleFontFamilies,
+                                            onRetryFonts: retryFonts,
+                                            showControlError: false,
+                                          ),
+                                        PlayerAdvancedSettingsTab.shortcuts =>
+                                          const SizedBox.shrink(),
+                                        PlayerAdvancedSettingsTab.gestures =>
+                                          PlayerGestureSettings(
+                                            session: session,
+                                            palette: palette,
+                                          ),
+                                      },
                                     ),
                             ),
                           ],
@@ -256,7 +269,7 @@ class _PlayerBehaviorSettingsDialogState
 
   Widget _sidebar(double width) => SizedBox(
     width: width,
-    child: Padding(
+    child: SingleChildScrollView(
       padding: const EdgeInsets.all(12),
       child: Column(
         spacing: 7,
