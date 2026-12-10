@@ -10,6 +10,7 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/collections/application/manual_video_collection_providers.dart';
 import 'package:reelnest/features/collections/application/smart_video_collection_providers.dart';
 import 'package:reelnest/features/home/presentation/widgets/home_video_row.dart';
+import 'package:reelnest/features/library/data/video_preferences_repository.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
@@ -18,12 +19,14 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
+import 'package:reelnest/features/sources/presentation/emby_library_selection_bar.dart';
 import 'package:reelnest/features/sources/presentation/emby_video_context_menu.dart';
 import 'package:reelnest/features/sources/presentation/external_playback_actions.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
 import 'package:reelnest/storage/library_database.dart';
+import 'package:reelnest/ui/widgets/app_feedback.dart';
 import 'package:reelnest/ui/widgets/app_menu_control.dart';
 
 class _Launcher implements PlaybackLauncher {
@@ -35,6 +38,9 @@ class _Launcher implements PlaybackLauncher {
 
 class _RemoteWrites implements EmbyConnectionRepository {
   final marked = <MediaIdentity>[];
+  final clearRequests = <MediaIdentity>[];
+  final unavailable = <String>{};
+  final failedUploads = <String, int>{};
 
   @override
   Future<int> markPlayed(
@@ -42,8 +48,16 @@ class _RemoteWrites implements EmbyConnectionRepository {
     bool watched, {
     bool clearHistory = false,
   }) async {
-    marked.addAll(identities);
-    return 0;
+    final ids = identities.toList();
+    final sourceId = ids.first.sourceId;
+    if (ids.any((id) => id.sourceId != sourceId)) {
+      throw ArgumentError('One source per batch');
+    }
+    (clearHistory ? clearRequests : marked).addAll(ids);
+    if (unavailable.contains(sourceId)) {
+      throw const SourceFailure('此来源不可用。');
+    }
+    return failedUploads[sourceId] ?? 0;
   }
 
   @override
@@ -324,6 +338,104 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     },
   );
+
+  testWidgets('smart batch applies per source and reports partial failures', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await _source(sources, 'emby', MediaSourceKind.emby);
+    await _source(sources, 'jellyfin', MediaSourceKind.jellyfin);
+    final local = await _media(sources, 'local', 'local-movie');
+    final emby = await _media(sources, 'emby', 'emby-movie', remote: true);
+    final jellyfin = await _media(
+      sources,
+      'jellyfin',
+      'jellyfin-movie',
+      remote: true,
+    );
+    final playback = PlaybackRepository(sources.database);
+    final preferences = VideoPreferencesRepository(sources);
+    await playback.save(
+      local,
+      position: const Duration(minutes: 1),
+      duration: const Duration(minutes: 10),
+    );
+    final writes = _RemoteWrites();
+    final container = ProviderContainer(
+      overrides: [
+        sourceRepositoryProvider.overrideWithValue(sources),
+        embyConnectionProvider.overrideWithValue(writes),
+      ],
+    );
+    final collection = await container
+        .read(smartVideoCollectionRepositoryProvider)
+        .create(name: '跨来源批量');
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(
+            body: SourceLibraryPage.smart(collectionId: collection.id),
+          ),
+        ),
+      ),
+    );
+    await _settle(tester);
+    await tester.tap(find.byKey(const ValueKey('local-library-select')));
+    await tester.pump();
+
+    Finder action(String label) => find.descendant(
+      of: find.byType(EmbyLibrarySelectionBar),
+      matching: find.text(label),
+    );
+
+    await tester.tap(action('全选'));
+    await tester.pump();
+    expect(action('已选 3'), findsOneWidget);
+    await tester.tap(action('已看'));
+    await _settle(tester);
+    expect(writes.marked, unorderedEquals([emby, jellyfin]));
+    expect((await playback.read(local)).watched, isTrue);
+
+    await tester.tap(action('想看'));
+    await _settle(tester);
+    for (final id in [local, emby, jellyfin]) {
+      expect((await preferences.read(id)).watchlist, isTrue);
+    }
+
+    await tester.tap(action('评级'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('★★★★'));
+    await _settle(tester);
+    for (final id in [local, emby, jellyfin]) {
+      expect((await preferences.read(id)).rating, 4);
+    }
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    writes.unavailable.add(emby.sourceId);
+    writes.failedUploads[jellyfin.sourceId] = 1;
+    await tester.tap(action('清除记录'));
+    await _settle(tester);
+    expect(writes.clearRequests, unorderedEquals([emby, jellyfin]));
+    final record = await playback.read(local);
+    expect(record.watched, isFalse);
+    expect(record.position, Duration.zero);
+    final notice = tester.widget<AppInlineNotice>(
+      find.widgetWithText(
+        AppInlineNotice,
+        '2 个来源已处理，1 个来源操作失败。\n'
+        '已处理条目的本机状态已保存，1 个条目未能写回远程服务器。',
+      ),
+    );
+    expect(notice.kind, AppFeedbackKind.warning);
+    await _disposeUi(tester, container);
+  });
 
   testWidgets('real detail route launches playback and restores the grid', (
     tester,

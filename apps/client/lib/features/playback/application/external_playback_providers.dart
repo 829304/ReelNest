@@ -10,6 +10,7 @@ import '../../../platform/transient_file_access.dart';
 import '../../../player/playback_diagnostics.dart';
 import '../../sources/application/source_providers.dart';
 import '../../sources/application/emby_providers.dart';
+import '../../sources/application/ftp_providers.dart';
 import '../../sources/data/emby_cache_repository.dart';
 import '../data/external_player_settings_repository.dart';
 import '../domain/external_player_settings.dart';
@@ -105,6 +106,7 @@ final externalPlaybackServiceProvider = Provider<ExternalPlaybackLauncher>((
     sources: ref.watch(sourceRepositoryProvider),
     settings: ref.watch(externalPlayerSettingsRepositoryProvider),
     gateway: ref.watch(externalPlayerGatewayProvider),
+    openFtp: ref.watch(ftpSourceRepositoryProvider).openPlayback,
     acquireCache: (id) => cache().acquire(id),
     renewCache: (lease) => cache().renew(lease),
     releaseCache: (lease) => cache().release(lease),

@@ -17,11 +17,15 @@ import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/source_providers.dart';
+import '../../vault/application/vault_controller.dart';
+import '../application/ftp_providers.dart';
+import '../application/network_device_providers.dart';
 import 'add_source_dialog.dart';
 import 'emby_sheets.dart';
 import '../application/emby_providers.dart';
 import '../application/url_video_providers.dart';
 import 'media_server_brand_mark.dart';
+import 'network_device_sheet.dart';
 import 'source_page_sections.dart';
 import 'source_settings_sheet.dart';
 import 'source_alias_dialog.dart';
@@ -78,7 +82,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
       if (!mounted) return;
       final kind = await showDialog<MediaSourceKind>(
         context: context,
-        builder: (_) => const SourceKindSheet(),
+        builder: (_) => SourceKindSheet(
+          networkDeviceSupported: ref.read(networkDeviceSupportedProvider),
+        ),
       );
       if (kind == null || !mounted) return;
       if (kind == MediaSourceKind.url) {
@@ -90,6 +96,21 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
         if (mounted) {
           ref.invalidate(sourcesProvider);
           ref.invalidate(sourceReachabilityProvider);
+        }
+        return;
+      }
+      if (kind == MediaSourceKind.networkDevice) {
+        final added = await showDialog<MediaSource>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => const NetworkDeviceAddSheet(),
+        );
+        if (mounted) {
+          ref.invalidate(sourcesProvider);
+          ref.invalidate(sourceReachabilityProvider);
+          if (added != null) {
+            unawaited(ref.read(sourceScansProvider.notifier).scan(added.id));
+          }
         }
         return;
       }
@@ -112,12 +133,22 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
       }
       final draft = await showDialog<SourceDraft>(
         context: context,
-        builder: (_) =>
-            AddSourceDialog(access: ref.read(directoryAccessProvider)),
+        builder: (_) {
+          final vault = ref.read(vaultProvider).asData?.value;
+          return AddSourceDialog(
+            access: ref.read(directoryAccessProvider),
+            vaultName: vault?.name ?? '保险库',
+            vaultUnlocked: vault?.unlocked == true,
+          );
+        },
       );
       if (draft == null || !mounted) return;
       if (draft.backToSourceSelection) continue;
       await _perform(() async {
+        if (draft.mediaType == SourceMediaType.privateCollection &&
+            !ref.read(vaultProvider.notifier).unlocked) {
+          throw vaultLockedFailure;
+        }
         final scans = ref.read(sourceScansProvider.notifier);
         final result = await ref
             .read(sourceRepositoryProvider)
@@ -204,10 +235,22 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
     }
     final draft = await showDialog<SourceSettingsDraft>(
       context: context,
-      builder: (_) => SourceSettingsSheet(source: source),
+      builder: (_) {
+        final vault = ref.read(vaultProvider).asData?.value;
+        return SourceSettingsSheet(
+          source: source,
+          vaultName: vault?.name ?? '保险库',
+          vaultUnlocked: vault?.unlocked == true,
+        );
+      },
     );
     if (draft == null || !mounted) return;
     await _perform(() async {
+      if ((source.mediaType == SourceMediaType.privateCollection ||
+              draft.mediaType == SourceMediaType.privateCollection) &&
+          !ref.read(vaultProvider.notifier).unlocked) {
+        throw vaultLockedFailure;
+      }
       await ref
           .read(sourceScansProvider.notifier)
           .saveSettings(source.id, draft);
@@ -228,6 +271,18 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
     if (mounted) ref.invalidate(sourceReachabilityProvider);
   }
 
+  Future<void> _reconnectNetworkDevice(MediaSource source) =>
+      _perform(() async {
+        await ref.read(networkDeviceProvider).reconnect(source);
+        if (!mounted) return;
+        ref.invalidate(sourceReachabilityProvider);
+        showAppToast(
+          context,
+          '${source.name} 已重新挂载，可以继续扫描或播放。',
+          kind: AppFeedbackKind.success,
+        );
+      });
+
   Future<void> _remove(MediaSource source) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -247,6 +302,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
               .read(urlVideoRepositoryProvider)
               .remove(items.map((item) => item.identity).toSet());
           ref.invalidate(urlVideosProvider);
+        } else if (source.kind == MediaSourceKind.networkDevice) {
+          await ref.read(networkDeviceProvider).remove(source.id);
+        } else if (source.kind == MediaSourceKind.ftp) {
+          await ref.read(ftpSourceRepositoryProvider).remove(source.id);
         } else if (source.kind.isRemoteVideoSource) {
           await ref.read(embyConnectionProvider).remove(source.id);
         } else {
@@ -258,7 +317,18 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
 
   @override
   Widget build(BuildContext context) {
-    final sources = ref.watch(sourcesProvider);
+    final unlocked = ref.watch(vaultProvider).asData?.value.unlocked == true;
+    final sources = ref
+        .watch(sourcesProvider)
+        .whenData(
+          (items) => items
+              .where(
+                (source) =>
+                    unlocked ||
+                    source.mediaType != SourceMediaType.privateCollection,
+              )
+              .toList(),
+        );
     final scans = ref.watch(sourceScansProvider);
     final reachable = ref.watch(sourceReachabilityProvider);
     final access = ref.watch(directoryAccessProvider);
@@ -291,7 +361,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
                       isScanning ||
                       !(sources.asData?.value.any(
                             (s) =>
-                                (s.kind.isFileSource ||
+                                (s.kind.isDirectorySource ||
                                 s.kind.isRemoteVideoSource),
                           ) ??
                           false)
@@ -394,6 +464,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
   }) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final palette = SourceSheetPalette(dark);
+    final ftp = source.kind == MediaSourceKind.ftp;
     final statusColor = connected
         ? Color(dark ? 0xFF45D67F : 0xFF1F9D57)
         : Color(dark ? 0xFFFFB84D : 0xFFD98A00);
@@ -403,7 +474,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
         ? const Color(0xFF22CDA4)
         : source.kind.isRemoteVideoSource
         ? mediaServerBrandColor(source.kind)
-        : source.kind == MediaSourceKind.mountedNas ||
+        : ftp ||
+              source.kind == MediaSourceKind.mountedNas ||
               source.mediaType == SourceMediaType.homeVideo
         ? const Color(0xFF38BDF8)
         : source.mediaType == SourceMediaType.music
@@ -485,10 +557,15 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
                       ),
                     ),
                     kindBadge: _SourceBadge(
-                      label: source.kind.label,
+                      label:
+                          ftp && Uri.tryParse(source.location)?.scheme == 'ftps'
+                          ? 'FTPS'
+                          : source.kind.label,
                       color: accent,
                       icon: source.kind == MediaSourceKind.url
                           ? const Icon(Icons.link_rounded, size: 12)
+                          : ftp
+                          ? const Icon(Icons.lan_outlined, size: 12)
                           : SourceLineIcon(
                               source.kind.isRemoteVideoSource
                                   ? SourceGlyph.server
@@ -506,12 +583,16 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
                   source: source,
                   scan: scan,
                   showAlias: source.kind != MediaSourceKind.url,
-                  showRelocate: source.kind.isFileSource,
+                  showRelocate:
+                      source.kind.isFileSource &&
+                      source.kind != MediaSourceKind.networkDevice,
+                  showReconnect:
+                      source.kind == MediaSourceKind.networkDevice &&
+                      !connected &&
+                      ref.watch(networkDeviceSupportedProvider),
                   showReauthenticate: source.kind.isRemoteVideoSource,
                   onSettings:
-                      _busy ||
-                          (source.kind.isRemoteVideoSource && scan.busy) ||
-                          source.mediaType == SourceMediaType.privateCollection
+                      _busy || (source.kind.isRemoteVideoSource && scan.busy)
                       ? null
                       : () => _settings(source),
                   onScan: source.kind == MediaSourceKind.url
@@ -539,6 +620,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
                           !source.kind.isFileSource
                       ? null
                       : () => _relocate(source),
+                  onReconnect: _busy || scan.busy || connected
+                      ? null
+                      : () => _reconnectNetworkDevice(source),
                   onReauthenticate:
                       _busy || scan.busy || !source.kind.isRemoteVideoSource
                       ? null
@@ -714,11 +798,13 @@ class _SourceRowActions extends StatelessWidget {
     required this.scan,
     required this.showAlias,
     required this.showRelocate,
+    required this.showReconnect,
     required this.showReauthenticate,
     required this.onSettings,
     required this.onScan,
     required this.onAlias,
     required this.onRelocate,
+    required this.onReconnect,
     required this.onReauthenticate,
     required this.onRemove,
     super.key,
@@ -729,11 +815,13 @@ class _SourceRowActions extends StatelessWidget {
   final SourceScanState scan;
   final bool showAlias;
   final bool showRelocate;
+  final bool showReconnect;
   final bool showReauthenticate;
   final VoidCallback? onSettings;
   final VoidCallback? onScan;
   final VoidCallback? onAlias;
   final VoidCallback? onRelocate;
+  final VoidCallback? onReconnect;
   final VoidCallback? onReauthenticate;
   final VoidCallback? onRemove;
 
@@ -786,6 +874,13 @@ class _SourceRowActions extends StatelessWidget {
             leadingIcon: const Icon(Icons.drive_file_move_outline, size: 17),
             onPressed: onRelocate,
             child: const Text('重新定位'),
+          ),
+        if (showReconnect)
+          MenuItemButton(
+            key: ValueKey('source-reconnect-${source.id}'),
+            leadingIcon: const Icon(Icons.sync_rounded, size: 17),
+            onPressed: onReconnect,
+            child: const Text('重新挂载'),
           ),
         if (showReauthenticate)
           MenuItemButton(
@@ -1058,6 +1153,8 @@ class _SourceAvatar extends StatelessWidget {
             )
           : source.kind == MediaSourceKind.url
           ? const Icon(Icons.link_rounded, size: 27, color: Colors.white)
+          : source.kind == MediaSourceKind.ftp
+          ? const Icon(Icons.lan_outlined, size: 25, color: Colors.white)
           : const SourceLineIcon(
               SourceGlyph.drive,
               size: 25,
@@ -1459,7 +1556,7 @@ class _SourcesEmptyStateState extends State<_SourcesEmptyState> {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: Text(
-            '接入本地文件夹、移动硬盘、网络挂载、URL 视频、ReelNest Server、Emby、Jellyfin 或 Plex 媒体库后，ReelNest 会整理索引。',
+            '接入本地文件夹、移动硬盘、网络挂载、URL 视频、Emby、Jellyfin 或 Plex 媒体库后，ReelNest 会整理索引。',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 12,

@@ -28,6 +28,8 @@ class _TransactionLifetime {
 class LibraryDatabase extends GeneratedDatabase {
   LibraryDatabase(super.executor);
 
+  static const currentSchemaVersion = 1;
+
   final _transactionZone = Object();
   final _transactions = <Future<void>>{};
   Future<void>? _closing;
@@ -90,7 +92,7 @@ class LibraryDatabase extends GeneratedDatabase {
   }
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => currentSchemaVersion;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allTables => const [];
@@ -224,6 +226,43 @@ class LibraryDatabase extends GeneratedDatabase {
           key TEXT PRIMARY KEY, value TEXT NOT NULL
         )
       ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS metadata_corrections (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL, local_id TEXT NOT NULL,
+          origin TEXT NOT NULL, created_at INTEGER NOT NULL,
+          fields TEXT NOT NULL, changes TEXT NOT NULL,
+          undone_at INTEGER,
+          FOREIGN KEY(source_id,local_id) REFERENCES media(source_id,local_id)
+            ON DELETE CASCADE
+        )
+      ''');
+      await customStatement('''
+        CREATE INDEX IF NOT EXISTS metadata_correction_media
+          ON metadata_corrections(source_id,local_id,id DESC)
+          WHERE undone_at IS NULL
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS trakt_conflicts (
+          session_id TEXT NOT NULL, source_id TEXT NOT NULL, local_id TEXT NOT NULL,
+          field TEXT NOT NULL, reference TEXT NOT NULL,
+          local_value INTEGER NOT NULL, remote_value INTEGER NOT NULL,
+          revision TEXT NOT NULL, ignored INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(session_id,source_id,local_id,field),
+          FOREIGN KEY(source_id,local_id) REFERENCES media(source_id,local_id)
+            ON DELETE CASCADE
+        )
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS trakt_outbox (
+          session_id TEXT NOT NULL, source_id TEXT NOT NULL, local_id TEXT NOT NULL,
+          field TEXT NOT NULL, reference TEXT NOT NULL, value INTEGER NOT NULL,
+          revision TEXT NOT NULL, created_at INTEGER NOT NULL,
+          PRIMARY KEY(session_id,source_id,local_id,field),
+          FOREIGN KEY(source_id,local_id) REFERENCES media(source_id,local_id)
+            ON DELETE CASCADE
+        )
+      ''');
       // Current local-movie matching module, independent of server metadata.
       await customStatement('''
         CREATE TABLE IF NOT EXISTS local_movie_metadata (
@@ -265,6 +304,48 @@ class LibraryDatabase extends GeneratedDatabase {
           watched INTEGER NOT NULL DEFAULT 0, last_played_at INTEGER NOT NULL,
           PRIMARY KEY(source_id, local_id),
           FOREIGN KEY(source_id, local_id) REFERENCES media(source_id, local_id)
+            ON DELETE CASCADE
+        )
+      ''');
+      await customStatement('''
+        CREATE INDEX IF NOT EXISTS media_music_lookup ON media(source_id, local_id)
+        WHERE type='music' AND is_series=0 AND missing=0
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS music_track_extras (
+          source_id TEXT NOT NULL, local_id TEXT NOT NULL,
+          added_at INTEGER, favorite INTEGER NOT NULL DEFAULT 0,
+          cleared_remote_at INTEGER, metadata TEXT,
+          PRIMARY KEY(source_id, local_id),
+          FOREIGN KEY(source_id, local_id) REFERENCES media(source_id, local_id)
+            ON DELETE CASCADE
+        )
+      ''');
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS music_first_indexed
+        AFTER INSERT ON media WHEN NEW.type='music'
+        BEGIN
+          INSERT OR IGNORE INTO music_track_extras(source_id,local_id,added_at)
+          VALUES (NEW.source_id,NEW.local_id,unixepoch()*1000);
+        END
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS music_track_tags (
+          source_id TEXT NOT NULL, local_id TEXT NOT NULL,
+          modified INTEGER NOT NULL, bytes INTEGER NOT NULL,
+          title TEXT, artist TEXT, album TEXT, genre TEXT, track_number INTEGER,
+          year INTEGER, duration_ms INTEGER, artwork_ref TEXT,
+          PRIMARY KEY(source_id,local_id),
+          FOREIGN KEY(source_id,local_id) REFERENCES media(source_id,local_id)
+            ON DELETE CASCADE
+        )
+      ''');
+      await customStatement('''
+        CREATE TABLE IF NOT EXISTS music_play_history (
+          source_id TEXT NOT NULL, local_id TEXT NOT NULL,
+          last_played_at INTEGER NOT NULL, play_count INTEGER NOT NULL,
+          PRIMARY KEY(source_id,local_id),
+          FOREIGN KEY(source_id,local_id) REFERENCES media(source_id,local_id)
             ON DELETE CASCADE
         )
       ''');

@@ -115,12 +115,7 @@ final embyCacheProvider = Provider<EmbyCacheRepository>((ref) {
             VideoCacheTaskState.failed => '有错误',
             VideoCacheTaskState.cancelled => '已取消',
           },
-          active: const {
-            VideoCacheTaskState.queued,
-            VideoCacheTaskState.downloading,
-            VideoCacheTaskState.paused,
-            VideoCacheTaskState.saving,
-          }.contains(task.state),
+          active: task.active,
           startedAt: DateTime.now(),
           isCache: true,
           hidesDetail: const {

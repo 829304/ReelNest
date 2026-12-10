@@ -4,14 +4,18 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../domain/media.dart';
 import '../../../../ui/theme/source_sheet_palette.dart';
+import '../../../music/application/music_providers.dart';
 import '../../../sources/application/source_providers.dart';
 import '../../../sources/data/artwork_image_pipeline.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
 import '../../application/home_actions.dart';
+import '../../application/home_music_providers.dart';
 import '../../application/home_search_providers.dart';
 import '../../domain/home_search.dart';
+import '../../domain/home_music.dart';
 import '../../domain/home_snapshot.dart';
 import '../../data/home_repository.dart';
+import 'home_music_module.dart';
 
 /// GlobalSearchView embeds in the homepage scroll view. Each result is a lazy
 /// 40x60 poster row, not another independently scrolling list/grid.
@@ -34,11 +38,31 @@ class HomeSearchResults extends ConsumerWidget {
     );
     final result = ref.watch(homeSearchProvider(key));
     final state = result.value ?? HomeSearchState(loading: result.isLoading);
-    final loading = result.isLoading || state.loading;
-    final failed = state.errors.isNotEmpty || result.hasError;
+    final musicScope = homeMusicScope(sources);
+    final musicKey = (query: query, scope: musicScope);
+    final musicIndex = musicScope.isNotEmpty
+        ? ref.watch(homeMusicIndexProvider(musicScope))
+        : const HomeMusicIndex();
+    final musicResult = musicScope.isNotEmpty
+        ? ref.watch(homeMusicSearchProvider(musicKey))
+        : null;
+    final songs = musicResult?.value ?? const [];
+    final count = state.count + songs.length;
+    final loading =
+        result.isLoading ||
+        state.loading ||
+        musicIndex.loading ||
+        musicResult?.isLoading == true;
+    final errors = [
+      ...state.errors.values,
+      ...musicIndex.errors.values,
+      if (result.hasError) '搜索暂时失败，请重试。',
+      if (musicResult?.hasError == true) '音乐搜索暂时失败，请重试。',
+    ];
+    final failed = errors.isNotEmpty;
     final title = loading
         ? '正在搜索“$query”'
-        : state.count == 0
+        : count == 0
         ? failed
               ? '搜索未完成“$query”'
               : '未找到“$query”'
@@ -89,7 +113,7 @@ class HomeSearchResults extends ConsumerWidget {
       SliverToBoxAdapter(
         child: panel(
           title,
-          '${state.count == 0 ? '可尝试标题、演员、角色、题材、简介、制作方、年份或剧集名称。' : '已穿透匹配作品资料、演职人员和子集标题，并按媒体类型分组。'}${!loading && state.count > 0 ? ' ${state.count} 个结果' : ''}',
+          '${count == 0 ? '可尝试片名、演员、剧集名称，或歌曲名、艺人和专辑。' : '影视与音乐结果按媒体类型分组。'}${!loading && count > 0 ? ' $count 个结果' : ''}',
         ),
       ),
       if (state.partial)
@@ -102,25 +126,27 @@ class HomeSearchResults extends ConsumerWidget {
             ),
           ),
         ),
-      if (state.errors.isNotEmpty || result.hasError)
+      if (failed)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 12),
             child: _SearchNotice(
               icon: Icons.error_outline_rounded,
-              message: [
-                ...state.errors.values,
-                if (result.hasError) '搜索暂时失败，请重试。',
-              ].join('\n'),
+              message: errors.join('\n'),
               actionLabel: '重试',
               onAction: () {
                 ref.invalidate(homeSearchSourceProvider);
                 ref.invalidate(homeSearchProvider(key));
+                if (musicScope.isNotEmpty) {
+                  ref.invalidate(musicLibraryProvider);
+                  ref.invalidate(homeRemoteMusicProvider);
+                  ref.invalidate(homeMusicSearchProvider(musicKey));
+                }
               },
             ),
           ),
         ),
-      if (state.count == 0)
+      if (count == 0)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 16),
@@ -134,13 +160,60 @@ class HomeSearchResults extends ConsumerWidget {
                   ? '按电影、剧集等分类匹配，命中后会立即显示。'
                   : failed
                   ? '部分来源搜索失败，重试后再确认结果。'
-                  : '支持标题与拼音、演员和角色、题材、简介、电视网、制作公司、年份及具体剧集名称。',
+                  : '支持拼音及首字母搜索，也可以试试曲名、艺人或专辑。',
               radius: 22,
             ),
           ),
         ),
     ];
+    void addMusic() {
+      if (songs.isEmpty) return;
+      slivers.addAll([
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 16, bottom: 12),
+            child: Row(
+              children: [
+                Icon(Icons.music_note_outlined, size: 20, color: p.accent),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '音乐',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '点击条目立即播放',
+                        style: TextStyle(fontSize: 12, color: p.secondary),
+                      ),
+                    ],
+                  ),
+                ),
+                Text('${songs.length} 项', style: TextStyle(color: p.secondary)),
+              ],
+            ),
+          ),
+        ),
+        SliverList.builder(
+          itemCount: songs.length,
+          itemBuilder: (_, index) => Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: HomeMusicSearchRow(
+              key: ValueKey(songs[index].identity),
+              track: songs[index],
+            ),
+          ),
+        ),
+      ]);
+    }
+
     for (final group in state.groups.entries) {
+      if (group.key == HomeSearchGroup.other) addMusic();
       slivers.addAll([
         SliverToBoxAdapter(
           child: Padding(
@@ -198,7 +271,8 @@ class HomeSearchResults extends ConsumerWidget {
         ),
       ]);
     }
-    if (loading && state.count > 0) {
+    if (!state.groups.containsKey(HomeSearchGroup.other)) addMusic();
+    if (loading && count > 0) {
       slivers.add(
         SliverToBoxAdapter(
           child: Padding(

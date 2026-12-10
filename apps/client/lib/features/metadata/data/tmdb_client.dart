@@ -71,6 +71,117 @@ class TmdbClient {
     );
   }
 
+  Future<TmdbPersonDetail> person(
+    int id, {
+    required String credential,
+    required String language,
+    required ScanCancellation cancellation,
+  }) => _decode(
+    () => _person(
+      id,
+      credential: credential,
+      language: language,
+      cancellation: cancellation,
+    ),
+  );
+
+  Future<TmdbPersonDetail> _person(
+    int id, {
+    required String credential,
+    required String language,
+    required ScanCancellation cancellation,
+  }) async {
+    if (id <= 0) throw const SourceFailure('TMDB 人物标识无效。');
+    final json = await _json(
+      'person/$id',
+      {
+        'language': language,
+        'append_to_response': 'combined_credits,external_ids',
+      },
+      credential,
+      cancellation,
+      retryTransient: true,
+    );
+    if (json['id'] != id) throw const SourceFailure('TMDB 返回了不一致的人物资料。');
+    final credits = json['combined_credits'] as Map? ?? const {};
+    final filmography = <TmdbPersonCredit>[];
+    final seen = <String>{};
+
+    void addCredit(Map raw, {required bool cast}) {
+      if (raw['adult'] == true) return;
+      final mediaType = _text(raw['media_type']);
+      final kind = switch (mediaType) {
+        'movie' => TmdbMediaKind.movie,
+        'tv' => TmdbMediaKind.tv,
+        _ => null,
+      };
+      final tmdbId = raw['id'];
+      final title = _text(
+        kind == TmdbMediaKind.tv ? raw['name'] : raw['title'],
+      );
+      if (kind == null || tmdbId is! int || tmdbId <= 0 || title == null) {
+        return;
+      }
+      final role = _text(cast ? raw['character'] : raw['job']);
+      final key = '${kind.name}|$tmdbId|${role ?? ''}';
+      if (!seen.add(key)) return;
+      final date = _text(
+        kind == TmdbMediaKind.tv ? raw['first_air_date'] : raw['release_date'],
+      );
+      final parsedYear = date != null && date.length >= 4
+          ? int.tryParse(date.substring(0, 4))
+          : null;
+      filmography.add(
+        TmdbPersonCredit(
+          tmdbId: tmdbId,
+          kind: kind,
+          title: title,
+          year: parsedYear,
+          role: role,
+          posterUrl: _image(raw['poster_path'], 'w342'),
+          popularity: (raw['popularity'] as num?)?.toDouble(),
+          rating: (raw['vote_average'] as num?)?.toDouble(),
+        ),
+      );
+    }
+
+    for (final raw in credits['cast'] as List? ?? const []) {
+      if (raw is Map) addCredit(raw, cast: true);
+    }
+    for (final raw in credits['crew'] as List? ?? const []) {
+      if (raw is Map) addCredit(raw, cast: false);
+    }
+    filmography.sort((a, b) {
+      final year = (b.year ?? -1).compareTo(a.year ?? -1);
+      if (year != 0) return year;
+      final popularity = (b.popularity ?? 0).compareTo(a.popularity ?? 0);
+      return popularity != 0 ? popularity : a.title.compareTo(b.title);
+    });
+    final knownFor = [...filmography]
+      ..sort((a, b) {
+        final popularity = (b.popularity ?? 0).compareTo(a.popularity ?? 0);
+        if (popularity != 0) return popularity;
+        final rating = (b.rating ?? 0).compareTo(a.rating ?? 0);
+        return rating != 0 ? rating : (b.year ?? -1).compareTo(a.year ?? -1);
+      });
+    final external = json['external_ids'] as Map?;
+    final imdb = _text(external?['imdb_id']);
+    return TmdbPersonDetail(
+      id: id,
+      name: _text(json['name']) ?? '未命名人物',
+      knownForDepartment: _text(json['known_for_department']),
+      biography: _text(json['biography']),
+      birthday: _text(json['birthday']),
+      placeOfBirth: _text(json['place_of_birth']),
+      profileUrl: _image(json['profile_path'], 'w500'),
+      imdbId: imdb != null && RegExp(r'^nm[0-9]+$').hasMatch(imdb)
+          ? imdb
+          : null,
+      knownFor: List.unmodifiable(knownFor.take(20)),
+      filmography: List.unmodifiable(filmography),
+    );
+  }
+
   Future<TmdbMetadata> movie(
     int id, {
     required String credential,
@@ -122,8 +233,13 @@ class TmdbClient {
       {
         'language': language,
         'append_to_response': tv
-            ? 'aggregate_credits,external_ids,content_ratings'
-            : 'credits,external_ids,release_dates',
+            ? 'aggregate_credits,external_ids,content_ratings,images,recommendations,similar'
+            : 'credits,external_ids,release_dates,images,recommendations,similar',
+        'include_image_language': {
+          language.split('-').first,
+          'en',
+          'null',
+        }.join(','),
       },
       credential,
       cancellation,
@@ -208,6 +324,9 @@ class TmdbClient {
         .firstOrNull;
     return TmdbMetadata(
       candidate: candidate,
+      detailArtwork: _detailArtwork(json['images']),
+      recommendations: _relatedTitles(json, candidate, language),
+      detailChecked: true,
       runtimeMinutes: runtime != null && runtime > 0 ? runtime : null,
       genres: candidate.genres,
       cast: List.unmodifiable(cast),
@@ -240,6 +359,57 @@ class TmdbClient {
           if (_text((raw as Map)['name']) case final String name) name,
       ]),
     );
+  }
+
+  List<TmdbDetailArtwork> _detailArtwork(Object? value) {
+    if (value is! Map) return const [];
+    final results = <TmdbDetailArtwork>[];
+    final seen = <String>{};
+    for (final (key, limit) in [('backdrops', 14), ('posters', 8)]) {
+      final rows = value[key];
+      if (rows is! List) continue;
+      for (final row in rows.take(limit).whereType<Map>()) {
+        final thumb = _image(row['file_path'], 'w500');
+        final full = _image(row['file_path'], 'original');
+        if (thumb == null || full == null || !seen.add(full)) continue;
+        results.add(
+          TmdbDetailArtwork(
+            thumbUrl: thumb,
+            fullUrl: full,
+            isPoster: key == 'posters',
+          ),
+        );
+      }
+    }
+    return List.unmodifiable(results);
+  }
+
+  List<TmdbCandidate> _relatedTitles(
+    Map<String, dynamic> json,
+    TmdbCandidate item,
+    String language,
+  ) {
+    final result = <TmdbCandidate>[];
+    final seen = {item.id};
+    final titleKey = item.kind == TmdbMediaKind.tv ? 'name' : 'title';
+    for (final section in ['recommendations', 'similar']) {
+      final block = json[section];
+      final rows = block is Map ? block['results'] : null;
+      if (rows is! List) continue;
+      for (final row in rows.take(16).whereType<Map<String, dynamic>>()) {
+        final id = row['id'];
+        if (id is! int ||
+            id <= 0 ||
+            _text(row[titleKey]) == null ||
+            (row['media_type'] != null &&
+                row['media_type'] != item.kind.name) ||
+            !seen.add(id)) {
+          continue;
+        }
+        result.add(_candidate(row, language, kind: item.kind));
+      }
+    }
+    return List.unmodifiable(result);
   }
 
   Future<Uint8List> artwork(String location, ScanCancellation cancellation) {

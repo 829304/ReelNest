@@ -29,6 +29,7 @@ import 'mpv_playback_stats_reader.dart';
 import 'video_display_settings_engine.dart';
 import 'video_color_adjustments_engine.dart';
 import 'software_video_colors.dart';
+import 'software_video_render_settings.dart';
 import 'video_sharpen_engine.dart';
 import 'video_equalizer_engine.dart';
 import '../features/playback/domain/video_equalizer_settings.dart';
@@ -372,6 +373,8 @@ class MediaKitVideoEngine
     command: _native.command,
     read: _native.getProperty,
   );
+  late final _softwareRender = MpvSoftwareRenderSettings(_ownedFilters);
+
   @override
   Future<void> setRenderSettings(VideoRenderSettings value) async {
     _checkAlive();
@@ -383,7 +386,10 @@ class MediaKitVideoEngine
       'user-data/reelnest/render-api',
     );
     if (renderer == 'sw') {
-      throw const VideoRenderUnavailable();
+      await _setSoftwareRenderSettings(value);
+      _checkAlive();
+      renderSettings = value;
+      return;
     }
     if (renderer != 'opengl') {
       throw StateError('Video renderer is not initialized');
@@ -398,6 +404,30 @@ class MediaKitVideoEngine
     }
     _checkAlive();
     renderSettings = value;
+  }
+
+  Future<void> _setSoftwareRenderSettings(VideoRenderSettings value) async {
+    final params = readMpvNodeProperty(_native, 'video-params');
+    final before = await _ownedFilters.snapshot();
+    try {
+      final hasHdr = await _softwareRender.apply(value, params);
+      final hadHdr = before.any(
+        (filter) => filter.label == MpvSoftwareRenderSettings.toneLabel,
+      );
+      if (hadHdr != hasHdr && !colorAdjustments.isNeutral) {
+        await _softwareColors.apply(colorAdjustments);
+      }
+    } catch (error, stack) {
+      try {
+        await _ownedFilters.restore(before);
+      } catch (_) {
+        throw const VideoRenderRollbackFailure();
+      }
+      if (error is VideoColorRollbackFailure) {
+        throw const VideoRenderRollbackFailure();
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
   }
 
   @override
@@ -979,7 +1009,19 @@ class MediaKitVideoEngine
     await _trackRefresh.close();
     await _captures;
     await _viewportUpdates;
-    await _player.dispose();
+    try {
+      await _player.dispose();
+    } finally {
+      try {
+        await _softwareRender.dispose();
+      } catch (error, stack) {
+        diagnosticTrace?.failure(
+          'software_render_cleanup_failed',
+          error,
+          stack,
+        );
+      }
+    }
     await _changes.close();
     await _trackChanges.close();
     await _chapterChanges.close();

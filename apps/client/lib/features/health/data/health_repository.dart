@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:isolate';
 
 import '../../../domain/library_health.dart';
+import '../../../domain/media_source.dart';
+import '../../metadata/domain/tmdb_models.dart';
 import '../../../storage/library_database.dart';
 
 /// Original ignoredHealthIssueIDs semantics, with source-scoped media identity.
@@ -26,6 +30,24 @@ class HealthRepository {
     };
   }
 
+  Future<List<({MediaIdentity id, String value})>> detailMetadataRows() async {
+    final rows = await database.customSelect('''
+      SELECT source_id, local_id, value FROM local_movie_metadata
+      UNION ALL
+      SELECT source_id, local_id, value FROM local_series_metadata
+      ''').get();
+    return [
+      for (final row in rows)
+        (
+          id: (
+            sourceId: row.read<String>('source_id'),
+            localId: row.read<String>('local_id'),
+          ),
+          value: row.read<String>('value'),
+        ),
+    ];
+  }
+
   Future<void> ignore(HealthIssueKey key) async {
     await database.customStatement(
       'INSERT OR IGNORE INTO ignored_health_issues VALUES (?, ?, ?)',
@@ -40,4 +62,27 @@ class HealthRepository {
   }
 
   Future<void> close() => _changes.close();
+}
+
+Future<Map<MediaIdentity, List<String>>> readDetailGaps(
+  List<({MediaIdentity id, String value})> rows,
+) async {
+  Map<MediaIdentity, List<String>> decode() {
+    final result = <MediaIdentity, List<String>>{};
+    for (final row in rows) {
+      try {
+        final metadata = TmdbMetadata.fromJson(
+          jsonDecode(row.value) as Map<String, dynamic>,
+        );
+        result[row.id] = metadata.detailGaps;
+      } on FormatException {
+        // The detail page reports the unreadable entry. Keep the gaps visible.
+      } on TypeError {
+        // Same handling for invalid field types in a stored record.
+      }
+    }
+    return result;
+  }
+
+  return rows.length > 180 ? Isolate.run(decode) : decode();
 }

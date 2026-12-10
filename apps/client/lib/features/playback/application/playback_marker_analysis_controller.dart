@@ -245,10 +245,26 @@ class PlaybackMarkerAnalysisController {
   }
 
   Future<void> clearFinished() async {
+    await _removeFinished((_) => true);
+  }
+
+  Future<int> trimFinished(Set<String> obsoleteIds) async {
+    final removed = await _removeFinished(obsoleteIds.contains);
+    if (removed > 0 && historyError != null) throw SourceFailure(historyError!);
+    return removed;
+  }
+
+  Future<int> _removeFinished(bool Function(String id) matches) async {
     await ready;
     _checkOpen();
-    _publish(tasks.value.where((t) => t.active).toList());
+    final current = tasks.value;
+    final kept = current
+        .where((task) => task.active || !matches(task.id))
+        .toList();
+    if (kept.length == current.length) return 0;
+    _publish(kept);
     await _persist();
+    return current.length - kept.length;
   }
 
   Future<bool> _isPrivate(MediaIdentity root) async {

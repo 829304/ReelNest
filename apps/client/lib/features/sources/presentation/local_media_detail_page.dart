@@ -12,14 +12,18 @@ import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/pointer_inspect_tilt.dart';
 import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
+import '../../metadata/application/metadata_history_providers.dart';
 import '../../metadata/application/tmdb_providers.dart';
 import '../../metadata/domain/tmdb_models.dart';
+import '../../metadata/presentation/metadata_history_sheet.dart';
 import '../../metadata/presentation/tmdb_movie_detail_extras.dart';
 import '../../metadata/presentation/tmdb_movie_search_dialog.dart';
 import '../../playback/application/playback_providers.dart';
+import '../../playback/presentation/quick_preview_dialog.dart';
 import '../../playback/presentation/video_player_page.dart'
     show formatVideoTime;
 import '../application/source_providers.dart';
+import '../../vault/presentation/vault_page.dart';
 import '../data/artwork_image_pipeline.dart';
 import 'local_media_artwork.dart';
 import 'emby_media_actions.dart';
@@ -53,6 +57,7 @@ class LocalMediaDetailPage extends ConsumerStatefulWidget {
 class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
   final _expanded = <String>{};
   String? _selectedEpisode;
+  MediaIdentity? _selectedEpisodeIdentity;
   int _detailRefresh = 0;
 
   Widget _inset(Widget child, {double top = 8, double bottom = 8}) =>
@@ -67,6 +72,7 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
     if (oldWidget.identity != widget.identity) {
       _expanded.clear();
       _selectedEpisode = null;
+      _selectedEpisodeIdentity = null;
       _detailRefresh = 0;
     }
   }
@@ -79,8 +85,33 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
     }
   }
 
+  Future<void> _previewCurrent() async {
+    try {
+      final current = _selectedEpisodeIdentity == null
+          ? ref.read(sourceMediaDetailProvider(widget.identity)).asData?.value
+          : await ref
+                .read(sourceRepositoryProvider)
+                .media(_selectedEpisodeIdentity!);
+      if (current != null && mounted) {
+        await openQuickPreview(context, ref, current);
+      }
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          sourceErrorMessage(error),
+          kind: AppFeedbackKind.error,
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final private = ref.watch(vaultMediaClassProvider(widget.identity));
+    if (private.value == true && !vaultRouteVisible(context, ref)) {
+      return const VaultReturnPanel();
+    }
     final detail = ref.watch(sourceMediaDetailProvider(widget.identity));
     final sources = ref.watch(sourcesProvider);
     final source = sources.value
@@ -90,7 +121,11 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
       Theme.of(context).brightness == Brightness.dark,
     );
     return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): _back,
+        const SingleActivator(LogicalKeyboardKey.space): () =>
+            _previewCurrent(),
+      },
       child: Focus(
         autofocus: true,
         child: ColoredBox(
@@ -170,20 +205,48 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
                           )
                         : null;
                     final isLocalMovie =
-                        source.kind.isFileSource &&
+                        source.kind.isDirectorySource &&
                         item.type == 'movie' &&
                         !item.isSeries &&
                         item.parentId == null;
                     final isLocalSeries =
-                        source.kind.isFileSource &&
+                        source.kind.isDirectorySource &&
                         item.isSeries &&
                         item.parentId == null;
+                    final tmdbKind = isLocalMovie
+                        ? TmdbMediaKind.movie
+                        : isLocalSeries &&
+                              const {'tvShow', 'anime'}.contains(item.type)
+                        ? TmdbMediaKind.tv
+                        : null;
                     final localTmdb = isLocalMovie
                         ? ref.watch(tmdbMovieMetadataProvider(item.identity))
                         : isLocalSeries
                         ? ref.watch(tmdbSeriesMetadataProvider(item.identity))
                         : null;
                     final tmdbValue = localTmdb?.value;
+                    final detailSupplementKey =
+                        tmdbKind != null &&
+                            source.options.includeInMetadataFetch &&
+                            tmdbValue != null
+                        ? (
+                            identity: item.identity,
+                            kind: tmdbKind,
+                            tmdbId: tmdbValue.candidate.id,
+                          )
+                        : null;
+                    final detailSupplement = detailSupplementKey == null
+                        ? null
+                        : ref.watch(
+                            tmdbDetailSupplementProvider(detailSupplementKey),
+                          );
+                    final currentDetailGaps =
+                        tmdbValue?.detailGaps ?? const <String>[];
+                    final reportedDetailGaps =
+                        detailSupplement?.asData?.value ?? const <String>[];
+                    final visibleDetailGaps = reportedDetailGaps
+                        .where(currentDetailGaps.contains)
+                        .toList(growable: false);
                     return [
                       _inset(
                         _DetailHero(
@@ -250,6 +313,49 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
                                 );
                               }
                             },
+                          ),
+                        ),
+                      if (detailSupplement != null &&
+                          detailSupplement.isLoading &&
+                          currentDetailGaps.isNotEmpty &&
+                          tmdbValue?.detailChecked != true)
+                        _inset(
+                          _DetailInlineNotice(
+                            key: const ValueKey(
+                              'tmdb-detail-supplement-loading',
+                            ),
+                            palette: palette,
+                            icon: Icons.auto_awesome_motion_outlined,
+                            title: '正在补齐人物、艺术照和相关作品…',
+                            loading: true,
+                          ),
+                        ),
+                      if (detailSupplement?.hasError == true &&
+                          currentDetailGaps.isNotEmpty)
+                        _inset(
+                          _DetailInlineNotice(
+                            key: const ValueKey('tmdb-detail-supplement-error'),
+                            palette: palette,
+                            icon: Icons.cloud_off_rounded,
+                            title: '影视详情资料补充失败，已缓存的详情仍可使用。',
+                            actionLabel: '重试',
+                            onAction: () => ref.invalidate(
+                              tmdbDetailSupplementProvider(
+                                detailSupplementKey!,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (visibleDetailGaps.isNotEmpty)
+                        _inset(
+                          _DetailInlineNotice(
+                            key: const ValueKey(
+                              'tmdb-detail-supplement-missing',
+                            ),
+                            palette: palette,
+                            icon: Icons.info_outline_rounded,
+                            title:
+                                'TMDB 暂无相应资料：${visibleDetailGaps.join('、')}。已缓存的其他详情仍可使用。',
                           ),
                         ),
                       if (tmdbValue case final tmdb?)
@@ -391,7 +497,10 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
                     season: season.number,
                     index: index,
                     selectedId: _selectedEpisode,
-                    onSelect: (id) => setState(() => _selectedEpisode = id),
+                    onSelect: (episode) => setState(() {
+                      _selectedEpisode = episode.identity.localId;
+                      _selectedEpisodeIdentity = episode.identity;
+                    }),
                   ),
                 ),
               ),
@@ -566,6 +675,7 @@ class _DetailInlineNotice extends StatelessWidget {
     this.loading = false,
     this.actionLabel,
     this.onAction,
+    super.key,
   });
 
   final SourceSheetPalette palette;
@@ -752,7 +862,7 @@ class _DetailSkeletonBlock extends StatelessWidget {
   }
 }
 
-class _DetailHero extends StatelessWidget {
+class _DetailHero extends ConsumerWidget {
   const _DetailHero({
     required this.source,
     required this.item,
@@ -768,7 +878,14 @@ class _DetailHero extends StatelessWidget {
   final int? artworkRevision;
   final String? manualCollectionId;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasVideoActions = item.type != 'music' && item.type != 'photo';
+    final latest = hasVideoActions
+        ? ref.watch(latestMetadataCorrectionProvider(item.identity))
+        : null;
+    final correction = latest?.isLoading == false
+        ? latest?.asData?.value
+        : null;
     final palette = SourceSheetPalette(
       Theme.of(context).brightness == Brightness.dark,
     );
@@ -857,7 +974,7 @@ class _DetailHero extends StatelessWidget {
             currentCollectionId: manualCollectionId,
             child: artworkSurface,
           )
-        : source.kind.isFileSource
+        : source.kind.isDirectorySource
         ? LocalVideoContextMenu(
             item: item,
             currentCollectionId: manualCollectionId,
@@ -985,7 +1102,7 @@ class _DetailHero extends StatelessWidget {
             ],
           ),
         ],
-        if (item.type != 'music' && item.type != 'photo') ...[
+        if (hasVideoActions) ...[
           const SizedBox(height: 18),
           _DetailActionBar(
             key: const ValueKey('media-detail-actions'),
@@ -994,25 +1111,37 @@ class _DetailHero extends StatelessWidget {
               _PlaybackButton(
                 item: item,
                 enabled:
-                    source.kind.isFileSource ||
+                    source.kind.isDirectorySource ||
                     source.kind.isRemoteVideoSource ||
                     source.kind == MediaSourceKind.url,
               ),
-              if (source.kind.isFileSource ||
+              QuickPreviewButton(
+                item: item,
+                enabled:
+                    source.kind.isDirectorySource ||
+                    source.kind.isRemoteVideoSource ||
+                    source.kind == MediaSourceKind.url,
+              ),
+              if (source.kind.isDirectorySource ||
                   source.kind.isRemoteVideoSource ||
                   source.kind == MediaSourceKind.url)
                 ExternalPlaybackButton(item: item),
-              if (source.kind.isFileSource &&
+              if (source.kind.isDirectorySource &&
                   item.type == 'movie' &&
                   !item.isSeries &&
                   item.parentId == null)
                 TmdbMovieMatchButton(identity: item.identity, title: item.title)
-              else if (source.kind.isFileSource &&
+              else if (source.kind.isDirectorySource &&
                   item.isSeries &&
                   item.parentId == null)
                 TmdbSeriesMatchButton(
                   identity: item.identity,
                   title: item.title,
+                ),
+              if (correction != null && correction.canUndo)
+                UndoMetadataCorrectionButton(
+                  key: ValueKey(correction.id),
+                  batch: correction,
                 ),
               if (source.kind.isRemoteVideoSource && !item.isSeries)
                 EmbyMediaActions(item: item),
@@ -1323,7 +1452,7 @@ class _EpisodeAtIndex extends ConsumerWidget {
   final int? season;
   final int index;
   final String? selectedId;
-  final ValueChanged<String> onSelect;
+  final ValueChanged<IndexedMedia> onSelect;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final key = (series: series, season: season, offset: (index ~/ 60) * 60);
@@ -1352,7 +1481,7 @@ class _EpisodeAtIndex extends ConsumerWidget {
             source: source,
             item: item,
             selected: selectedId == item.identity.localId,
-            onSelect: () => onSelect(item.identity.localId),
+            onSelect: () => onSelect(item),
           );
         },
       ),
@@ -1377,7 +1506,7 @@ class _EpisodeRow extends ConsumerWidget {
       Theme.of(context).brightness == Brightness.dark,
     );
     Future<void> play() async {
-      if (!source.kind.isFileSource && !source.kind.isRemoteVideoSource) {
+      if (!source.kind.isDirectorySource && !source.kind.isRemoteVideoSource) {
         return;
       }
       try {
@@ -1397,7 +1526,8 @@ class _EpisodeRow extends ConsumerWidget {
     final progress = record?.progress ?? 0;
     final inProgress = !watched && progress > .015;
     final row = GestureDetector(
-      onDoubleTap: source.kind.isFileSource || source.kind.isRemoteVideoSource
+      onDoubleTap:
+          source.kind.isDirectorySource || source.kind.isRemoteVideoSource
           ? () {
               onSelect();
               play();
@@ -1619,7 +1749,7 @@ class _EpisodeRow extends ConsumerWidget {
     );
     return source.kind.isRemoteVideoSource
         ? EmbyVideoContextMenu(item: item, child: row)
-        : source.kind.isFileSource
+        : source.kind.isDirectorySource
         ? LocalVideoContextMenu(item: item, child: row)
         : row;
   }

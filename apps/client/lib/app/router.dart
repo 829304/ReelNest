@@ -9,11 +9,15 @@ import '../features/home/presentation/home_collection_page.dart';
 import '../features/home/domain/home_snapshot.dart';
 import '../features/home/presentation/home_detail_page.dart';
 import '../features/health/presentation/library_health_page.dart';
+import '../features/music/domain/music_library.dart';
+import '../features/music/presentation/music_library_page.dart';
+import '../features/music/presentation/music_playlists_page.dart';
 import '../features/library/presentation/library_page.dart';
 import '../features/library/presentation/browse_page.dart';
 import '../features/library/presentation/media_detail_page.dart';
 import '../features/servers/presentation/servers_page.dart';
 import '../features/settings/presentation/settings_page.dart';
+import '../features/vault/presentation/vault_page.dart';
 import '../features/sources/presentation/sources_page.dart';
 import '../features/sources/presentation/source_library_page.dart';
 import '../features/sources/presentation/local_media_detail_page.dart';
@@ -97,6 +101,10 @@ GoRouter createRouter({
               builder: (context, state) => const SourcesPage(),
               routes: [
                 GoRoute(
+                  path: 'vault',
+                  builder: (context, state) => const VaultPage(),
+                ),
+                GoRoute(
                   path: ':sourceId',
                   builder: (context, state) => SourceLibraryPage(
                     key: state.pageKey,
@@ -113,6 +121,17 @@ GoRouter createRouter({
                         EmbyVideoSection.videos,
                   ),
                   routes: [
+                    GoRoute(
+                      path: 'music',
+                      builder: (context, state) => EmbyMusicLibraryPage(
+                        key: state.pageKey,
+                        sourceId: state.pathParameters['sourceId']!,
+                        initialSection:
+                            state.uri.queryParameters['section'] == 'recent'
+                            ? MusicLibrarySection.recent
+                            : MusicLibrarySection.songs,
+                      ),
+                    ),
                     GoRoute(
                       name: 'local-media-detail',
                       path: 'media/:mediaKey',
@@ -295,6 +314,38 @@ GoRouter createRouter({
                   ),
                 ],
               ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/music',
+              builder: (context, state) =>
+                  const MusicLibraryPage(section: MusicLibrarySection.songs),
+              routes: [
+                GoRoute(
+                  path: 'playlists',
+                  builder: (context, state) => const MusicPlaylistsPage(),
+                ),
+                GoRoute(
+                  path: ':section',
+                  builder: (context, state) {
+                    final section = MusicLibrarySection.values
+                        .where(
+                          (value) =>
+                              value.name == state.pathParameters['section'],
+                        )
+                        .firstOrNull;
+                    return section == null
+                        ? const Center(child: Text('音乐分类无效。'))
+                        : MusicLibraryPage(
+                            key: state.pageKey,
+                            section: section,
+                          );
+                  },
+                ),
+              ],
+            ),
           ],
         ),
         StatefulShellBranch(

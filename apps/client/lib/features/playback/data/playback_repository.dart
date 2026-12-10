@@ -1,8 +1,12 @@
 import 'dart:convert';
+
 import 'package:drift/drift.dart';
+
 import '../../../domain/media_source.dart';
 import '../../../storage/library_database.dart';
 import '../../../storage/preference_store.dart';
+import '../../trakt/data/trakt_library.dart';
+import '../../trakt/domain/trakt_models.dart';
 import '../domain/playback_record.dart';
 
 class PlaybackRepository {
@@ -83,11 +87,19 @@ class PlaybackRepository {
 
   /// Original markWatched keeps the resume position when marking watched,
   /// and clears position/date when marking unwatched. No fake playback date.
-  Future<void> markWatched(Iterable<MediaIdentity> identities, bool watched) =>
-      database.transaction(() async {
-        for (final id in identities.toSet()) {
-          await database.customStatement(
-            '''
+  Future<void> markWatched(
+    Iterable<MediaIdentity> identities,
+    bool watched, {
+    bool publishTrakt = true,
+  }) => database.transaction(() async {
+    final ids = identities.toSet();
+    if (publishTrakt && ids.isNotEmpty) {
+      await TraktLibrary(database)
+          .enqueue(ids, TraktField.watched, watched, clearMovieWatchlist: true);
+    }
+    for (final id in ids) {
+      await database.customStatement(
+        '''
         INSERT INTO playback_states(source_id, local_id, position_ms, duration_ms, watched, last_played_at)
         SELECT source_id, local_id, 0, 0, ?, 0 FROM media
         WHERE source_id = ? AND local_id = ?
@@ -95,17 +107,17 @@ class PlaybackRepository {
           position_ms = CASE WHEN ? THEN playback_states.position_ms ELSE 0 END,
           last_played_at = CASE WHEN ? THEN playback_states.last_played_at ELSE 0 END
       ''',
-            [
-              watched ? 1 : 0,
-              id.sourceId,
-              id.localId,
-              watched ? 1 : 0,
-              watched ? 1 : 0,
-            ],
-          );
-          await _markLocalTrace(id);
-        }
-      });
+        [
+          watched ? 1 : 0,
+          id.sourceId,
+          id.localId,
+          watched ? 1 : 0,
+          watched ? 1 : 0,
+        ],
+      );
+      await _markLocalTrace(id);
+    }
+  });
 
   String _epochKey(MediaIdentity id) =>
       'playback.history.epoch.${jsonEncode([id.sourceId, id.localId])}';
@@ -115,15 +127,17 @@ class PlaybackRepository {
 
   /// A delayed checkpoint from an already open player cannot restore a trace
   /// cleared by a different window. Keep this marker in the existing prefs store.
-  Future<void> clearHistory(Iterable<MediaIdentity> identities) =>
-      database.transaction(() async {
-        final ids = identities.toSet();
-        for (final id in ids) {
-          final epoch = (int.tryParse(await historyEpoch(id)) ?? 0) + 1;
-          await database.writePreference(_epochKey(id), '$epoch');
-        }
-        await markWatched(ids, false);
-      });
+  Future<void> clearHistory(
+    Iterable<MediaIdentity> identities, {
+    bool publishTrakt = true,
+  }) => database.transaction(() async {
+    final ids = identities.toSet();
+    for (final id in ids) {
+      final epoch = (int.tryParse(await historyEpoch(id)) ?? 0) + 1;
+      await database.writePreference(_epochKey(id), '$epoch');
+    }
+    await markWatched(ids, false, publishTrakt: publishTrakt);
+  });
   Future<void> save(
     MediaIdentity identity, {
     required Duration position,

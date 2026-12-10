@@ -65,6 +65,10 @@ void main() {
         (await paths.credentials()).path,
         p.join(sandbox.path, 'userdata', 'credentials'),
       );
+      expect(
+        (await paths.databaseBackups()).path,
+        p.join(sandbox.path, 'userdata', 'library', 'backups'),
+      );
       expect(await sandbox.list().length, 4);
     },
   );
@@ -153,8 +157,8 @@ void main() {
       final paths = RuntimeStoragePaths(root: program, portable: true);
       await paths.prepare();
       final libraryPath = p.join(program.path, 'userdata', 'library');
-      await Directory(libraryPath)
-          .delete(); // The owned preflight directory is empty.
+      await (await paths.databaseBackups()).delete();
+      await Directory(libraryPath).delete();
       final alias = await _directoryAlias(libraryPath, outside.path);
       final db = database(paths);
       try {
@@ -168,6 +172,46 @@ void main() {
       }
     },
   );
+
+  test('managed cache rechecks a junction installed after startup', () async {
+    final program = await Directory(p.join(sandbox.path, 'program')).create();
+    final outside = await Directory(p.join(sandbox.path, 'outside')).create();
+    final paths = RuntimeStoragePaths(root: program, portable: true);
+    await paths.prepare();
+    final cache = await paths.cache();
+    await cache.delete();
+    final alias = await _directoryAlias(cache.path, outside.path);
+    try {
+      await expectLater(
+        paths.managedCache(),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await outside.list().isEmpty, isTrue);
+    } finally {
+      await alias.delete();
+    }
+  });
+
+  test('backup directory cannot resolve outside the program', () async {
+    final program = await Directory(p.join(sandbox.path, 'program')).create();
+    final outside = await Directory(p.join(sandbox.path, 'outside')).create();
+    final paths = RuntimeStoragePaths(root: program, portable: true);
+    final library = await paths.library();
+    final alias = await _directoryAlias(
+      p.join(library.path, 'backups'),
+      outside.path,
+    );
+    try {
+      await expectLater(
+        paths.databaseBackups(),
+        throwsA(isA<FileSystemException>()),
+      );
+      await expectLater(paths.prepare(), throwsA(isA<FileSystemException>()));
+      expect(await outside.list().toList(), isEmpty);
+    } finally {
+      await alias.delete();
+    }
+  });
 
   test(
     'external userdata junction is rejected before creating library children',

@@ -48,6 +48,13 @@ import 'tmdb_models.dart';
     numberOfSeasons: previous?.numberOfSeasons ?? detail.numberOfSeasons,
     numberOfEpisodes: previous?.numberOfEpisodes ?? detail.numberOfEpisodes,
     seasons: previous?.seasons ?? const [],
+    detailArtwork: same && previous!.detailArtwork.isNotEmpty
+        ? previous.detailArtwork
+        : detail.detailArtwork,
+    recommendations: same && previous!.recommendations.isNotEmpty
+        ? previous.recommendations
+        : detail.recommendations,
+    detailChecked: detail.detailChecked || (same && previous!.detailChecked),
   );
   return (
     metadata: merged,

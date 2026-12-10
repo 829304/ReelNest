@@ -81,7 +81,9 @@ class ObservedTasks extends Notifier<List<RuntimeTask>> {
           isCache: task.isCache,
           hidesDetail: task.hidesDetail,
           startedAt: previous[task.id]?.startedAt ?? task.startedAt,
-          finishedAt: task.active ? null : previous[task.id]?.finishedAt ?? now,
+          finishedAt: task.active
+              ? null
+              : task.finishedAt ?? previous[task.id]?.finishedAt ?? now,
         ),
     ];
   }

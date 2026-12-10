@@ -25,6 +25,7 @@ enum SourceGlyph {
   server,
   playRectangle,
   downloadCircle,
+  lockOpen,
 }
 
 class SourceLineIcon extends StatelessWidget {
@@ -63,6 +64,18 @@ class _LinePainter extends CustomPainter {
     canvas.scale(size.width / 24);
     final path = Path();
     switch (glyph) {
+      case SourceGlyph.lockOpen:
+        path.addRRect(
+          RRect.fromRectAndRadius(
+            const Rect.fromLTRB(5, 10, 19, 21),
+            const Radius.circular(2.5),
+          ),
+        );
+        path.moveTo(9, 10);
+        path.lineTo(9, 7);
+        path.cubicTo(9, 2, 17, 2, 17, 7);
+        path.moveTo(12, 14);
+        path.lineTo(12, 17);
       case SourceGlyph.dashboard:
         path.addRRect(
           RRect.fromRectAndRadius(

@@ -14,7 +14,12 @@ class VideoEqualizerRollbackFailure implements Exception {
 /// Own just this labelled audio filter. Keep foreign af entries (including
 /// their order/options) and mpv's rate/pitch pipeline intact; never set all af.
 class MpvEqualizerCommands {
-  MpvEqualizerCommands({required this.command, required this.read});
+  MpvEqualizerCommands({
+    required this.command,
+    required this.read,
+    this.filterLabel = label,
+  });
+  final String filterLabel;
   final Future<void> Function(List<String>) command;
   final Future<String> Function(String) read;
   static const label = 'reelnest-equalizer';
@@ -27,7 +32,7 @@ class MpvEqualizerCommands {
     final other = <Object>[];
     for (final entry in entries) {
       if (entry is! Map) throw const FormatException('Invalid audio filter');
-      if (entry['label'] != label) {
+      if (entry['label'] != filterLabel) {
         other.add(entry);
         continue;
       }
@@ -50,11 +55,11 @@ class MpvEqualizerCommands {
     if (before.graph != graph) {
       await command(
         graph == null
-            ? ['af', 'remove', '@$label']
+            ? ['af', 'remove', '@$filterLabel']
             : [
                 'af',
                 'add',
-                '@$label:lavfi=graph=%${utf8.encode(graph).length}%$graph',
+                '@$filterLabel:lavfi=graph=%${utf8.encode(graph).length}%$graph',
               ],
       );
     }
@@ -64,10 +69,13 @@ class MpvEqualizerCommands {
     }
   }
 
-  Future<void> apply(VideoEqualizerSettings value) async {
+  Future<void> apply(VideoEqualizerSettings value) =>
+      applyGraph(value.filterGraph);
+
+  Future<void> applyGraph(String? graph) async {
     final before = await _state();
     try {
-      await _set(value.filterGraph);
+      await _set(graph);
     } catch (error, stack) {
       try {
         await _set(before.graph);

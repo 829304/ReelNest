@@ -12,7 +12,15 @@ import '../../sources/application/url_video_providers.dart';
 import '../data/health_repository.dart';
 import '../domain/local_health_evaluator.dart';
 import '../domain/video_health_evaluator.dart';
+import 'duplicate_index_cleanup.dart';
 import 'missing_index_cleanup.dart';
+
+final duplicateIndexCleanupProvider = Provider<DuplicateIndexCleanup>(
+  (ref) => DuplicateIndexCleanup(
+    ref.watch(sourceRepositoryProvider),
+    VideoHealthEvaluator(ref.watch(localHealthEvaluatorProvider)),
+  ),
+);
 
 final missingIndexCleanupProvider = Provider<MissingIndexCleanup>(
   (ref) => MissingIndexCleanup(ref.watch(sourceRepositoryProvider)),
@@ -40,6 +48,7 @@ final rawLibraryHealthProvider = FutureProvider<LibraryHealthSnapshot>((
   final repository = ref.watch(sourceRepositoryProvider);
   final evaluator = ref.watch(localHealthEvaluatorProvider);
   final urlHealth = ref.watch(urlVideoHealthProvider);
+  final health = ref.watch(healthRepositoryProvider);
   final cancellation = ScanCancellation();
   // Library reloads (including save/delete/relocate/scan completion) retire old
   // results. A disposed generation cannot publish even if NAS I/O finishes late.
@@ -51,11 +60,17 @@ final rawLibraryHealthProvider = FutureProvider<LibraryHealthSnapshot>((
     cancellation.cancel();
     unawaited(changes.cancel());
   });
-  final inventory = await repository.inventory();
+  final (inventory, detailRows) = await repository.database.transaction(
+    () async =>
+        (await repository.inventory(), await health.detailMetadataRows()),
+  );
+  cancellation.check();
+  final detailGaps = await readDetailGaps(detailRows);
   cancellation.check();
   return VideoHealthEvaluator(evaluator).evaluate(
     inventory,
     cancellation: cancellation,
+    storedDetailGaps: detailGaps,
     unhealthyURLs: {
       for (final entry in urlHealth.entries)
         if (entry.value.isUnhealthy) entry.key: entry.value.label,

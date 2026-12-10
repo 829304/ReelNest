@@ -8,9 +8,15 @@ import '../../../domain/source_scan.dart';
 import '../../../domain/source_settings_draft.dart';
 import '../../../platform/directory_access.dart';
 import '../../../sources/filesystem/file_source_adapter.dart';
+import '../../../sources/ftp/ftp_source_adapter.dart';
+import '../data/ftp_source_repository.dart';
+import 'ftp_providers.dart';
 import '../../../storage/library_database.dart';
 import '../data/source_repository.dart';
+import '../data/local_video_cover_generator.dart';
+import '../../vault/application/vault_controller.dart';
 import 'emby_providers.dart';
+import 'network_device_providers.dart';
 
 final directoryAccessProvider = Provider<DirectoryAccess>(
   (ref) => DesktopDirectoryAccess(),
@@ -18,12 +24,19 @@ final directoryAccessProvider = Provider<DirectoryAccess>(
 
 final sourceRepositoryProvider = Provider<SourceRepository>((ref) {
   final files = FileSourceAdapter();
+  final database = LibraryDatabase.open();
   final repository = SourceRepository(
-    database: LibraryDatabase.open(),
+    database: database,
+    localCovers: LocalVideoCoverGenerator(database),
     adapters: {
       MediaSourceKind.localFolder: files,
       MediaSourceKind.removableDrive: files,
       MediaSourceKind.mountedNas: files,
+      MediaSourceKind.networkDevice: files,
+      MediaSourceKind.ftp: FtpSourceAdapter(
+        ref.watch(ftpClientProvider),
+        loadFtpCredentials,
+      ),
     },
   );
   ref.onDispose(() => unawaited(repository.close()));
@@ -69,20 +82,60 @@ final sourceReachabilityProvider = FutureProvider<Map<String, bool>>((
   return Map.fromEntries(results);
 });
 
-typedef SourcePageKey = ({String sourceId, int offset});
-final sourceMediaProvider = FutureProvider.autoDispose
-    .family<IndexedMediaPage, SourcePageKey>((ref, key) {
-      ref.watch(sourceChangesProvider);
-      return ref
-          .watch(sourceRepositoryProvider)
-          .browse(key.sourceId, offset: key.offset, topLevelOnly: true);
+final vaultPlaybackAccessProvider =
+    Provider<Future<bool> Function(MediaIdentity)>((ref) {
+      final repository = ref.watch(sourceRepositoryProvider);
+      return (identity) async {
+        final private = await repository.isVaultMedia(identity);
+        if (private && ref.read(vaultProvider).asData?.value.unlocked != true) {
+          throw vaultLockedFailure;
+        }
+        return private;
+      };
     });
 
-final sourceMediaDetailProvider = FutureProvider.autoDispose
-    .family<IndexedMedia, MediaIdentity>((ref, identity) {
+final vaultMediaClassProvider = FutureProvider.autoDispose
+    .family<bool, MediaIdentity>((ref, identity) {
       ref.watch(sourceChangesProvider);
-      return ref.watch(sourceRepositoryProvider).media(identity);
+      return ref.watch(sourceRepositoryProvider).isVaultMedia(identity);
     });
+
+Duration? _retryUnlessVaultLocked(int count, Object error) =>
+    identical(error, vaultLockedFailure)
+    ? null
+    : ProviderContainer.defaultRetry(count, error);
+
+typedef SourcePageKey = ({String sourceId, int offset});
+final sourceMediaProvider = FutureProvider.autoDispose
+    .family<IndexedMediaPage, SourcePageKey>((ref, key) async {
+      ref.watch(sourceChangesProvider);
+      final unlocked = ref.watch(vaultProvider).asData?.value.unlocked == true;
+      final repository = ref.watch(sourceRepositoryProvider);
+      if (!unlocked &&
+          await repository.isVaultMedia((
+            sourceId: key.sourceId,
+            localId: '',
+          ))) {
+        throw vaultLockedFailure;
+      }
+      return repository.browse(
+        key.sourceId,
+        offset: key.offset,
+        topLevelOnly: true,
+      );
+    }, retry: _retryUnlessVaultLocked);
+
+final sourceMediaDetailProvider = FutureProvider.autoDispose
+    .family<IndexedMedia, MediaIdentity>((ref, identity) async {
+      ref.watch(sourceChangesProvider);
+      final unlocked = ref.watch(vaultProvider).asData?.value.unlocked == true;
+      final repository = ref.watch(sourceRepositoryProvider);
+      final private = await ref.watch(vaultMediaClassProvider(identity).future);
+      if (!unlocked && private) {
+        throw vaultLockedFailure;
+      }
+      return repository.media(identity);
+    }, retry: _retryUnlessVaultLocked);
 
 final sourceSeasonsProvider = FutureProvider.autoDispose
     .family<List<IndexedSeason>, MediaIdentity>((ref, identity) {
@@ -163,9 +216,25 @@ class SourceScans extends Notifier<Map<String, SourceScanState>> {
     _publishRuntimeTasks();
   }
 
-  void clearFinished() {
-    state = Map.fromEntries(state.entries.where((e) => e.value.busy));
+  void clearFinished() => _removeFinished((_) => true);
+
+  int trimFinished(Set<String> obsoleteIds) =>
+      _removeFinished(obsoleteIds.contains);
+
+  int _removeFinished(bool Function(String) matches) {
+    final obsolete = [
+      for (final entry in state.entries)
+        if (!entry.value.busy && matches(_runtimeIDs[entry.key]!)) entry.key,
+    ];
+    if (obsolete.isEmpty) return 0;
+    final kept = {...state};
+    for (final id in obsolete) {
+      _runtimeIDs.remove(id);
+      kept.remove(id);
+    }
+    state = kept;
     _publishRuntimeTasks();
+    return obsolete.length;
   }
 
   void _publishRuntimeTasks() {
@@ -413,7 +482,17 @@ class SourceScans extends Notifier<Map<String, SourceScanState>> {
             .read(embySyncProvider)
             .synchronize(id, onProgress: update);
       } else {
-        final reachable = await _repository.isReachable(source);
+        var reachable = true;
+        if (source.kind == MediaSourceKind.networkDevice) {
+          try {
+            await ref.read(networkDeviceProvider).reconnect(source);
+          } catch (_) {
+            if (request.cancelled || _disposed) throw const ScanCancelled();
+            rethrow;
+          }
+        } else {
+          reachable = await _repository.isReachable(source);
+        }
         if (request.cancelled || _disposed) throw const ScanCancelled();
         if (!reachable) throw const SourceFailure('所选媒体源不可访问，请确认磁盘或 NAS 已挂载。');
         summary = await _repository.scan(

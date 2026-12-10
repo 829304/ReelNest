@@ -4,6 +4,8 @@ import 'package:drift/drift.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../domain/source_options.dart';
+import '../../metadata/data/metadata_history_repository.dart';
+import '../../metadata/domain/metadata_history.dart';
 import '../domain/url_video.dart';
 import 'source_repository.dart';
 
@@ -179,6 +181,11 @@ class UrlVideoRepository {
           [identity.sourceId, identity.localId],
         );
       } else {
+        final history = MetadataHistoryRepository(sources);
+        final before = await history.snapshot(
+          identity,
+          MetadataHistoryTarget.url,
+        );
         await sources.database.customStatement(
           'UPDATE media SET title=? WHERE source_id=? AND local_id=?',
           [name, identity.sourceId, identity.localId],
@@ -187,6 +194,9 @@ class UrlVideoRepository {
           'UPDATE url_video_entries SET updated_at=? WHERE source_id=? AND local_id=?',
           [now, identity.sourceId, identity.localId],
         );
+        await history.record(identity, MetadataCorrectionOrigin.manual, [
+          before,
+        ]);
       }
       await sources.database.customStatement(
         'INSERT INTO media_activity VALUES(?,?,?) ON CONFLICT(source_id,local_id) DO UPDATE SET updated_at=excluded.updated_at',

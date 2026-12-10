@@ -6,8 +6,9 @@ import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
-import '../../../domain/media_source.dart';
 import '../../sources/application/emby_providers.dart';
+import '../../metadata/application/tmdb_providers.dart';
+import '../../metadata/data/tmdb_artwork_store.dart';
 import '../domain/home_artwork_palette.dart';
 import '../domain/home_snapshot.dart';
 
@@ -31,7 +32,16 @@ final homeArtworkPaletteProvider = FutureProvider.autoDispose
                   revision: source.lastScan?.millisecondsSinceEpoch ?? 0,
                 )).future,
               )
-            : await _localBytes(source, relative);
+            : await _localBytes(
+                TmdbArtworkStore.isReference(relative)
+                    ? await ref.watch(tmdbArtworkFileProvider(relative).future)
+                    : File(
+                        p.joinAll([
+                          source.location,
+                          ...p.posix.split(relative),
+                        ]),
+                      ),
+              );
         if (!ref.mounted || bytes == null) return HomeArtworkPalette.fallback;
         final palette = await ref.read(embyArtworkDecodeProvider).run(() async {
           final codec = await ui.instantiateImageCodec(
@@ -70,8 +80,7 @@ final homeArtworkPaletteProvider = FutureProvider.autoDispose
       }
     });
 
-Future<Uint8List?> _localBytes(MediaSource source, String relative) async {
-  final file = File(p.joinAll([source.location, ...p.posix.split(relative)]));
+Future<Uint8List?> _localBytes(File file) async {
   if (await file.length() > 8 * 1024 * 1024) return null;
   return file.readAsBytes();
 }

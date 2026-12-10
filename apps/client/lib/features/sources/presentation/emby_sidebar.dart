@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../domain/media_source.dart';
+import '../../music/application/emby_music_providers.dart';
 import '../../../shell/sidebar_components.dart';
 import '../../../ui/theme/app_palette.dart';
 import '../../../ui/widgets/app_feedback.dart';
@@ -119,6 +120,7 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
   Widget _group(MediaSource source) {
     final catalog = ref.watch(embyBrowseCatalogProvider(source.id));
     final sections = ref.watch(embySidebarSectionsProvider(source.id));
+    final music = ref.watch(embyMusicAvailableProvider(source.id));
     final expanded = !_collapsed.contains(source.id);
     final rows =
         <({String label, IconData icon, EmbyVideoDestination destination})>[];
@@ -170,6 +172,11 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
         uri.pathSegments.length >= 2 &&
         uri.pathSegments[0] == 'sources' &&
         uri.pathSegments[1] == source.id;
+    final musicSelected =
+        sourceSelected &&
+        uri.pathSegments.length == 3 &&
+        uri.pathSegments[2] == 'music';
+    final hasMusic = music.value == true;
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Column(
@@ -177,7 +184,9 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
           AppSidebarGroupHeader(
             label: source.name,
             expanded: expanded,
-            count: catalog.hasValue && sections.hasValue ? rows.length : 0,
+            count: catalog.hasValue && sections.hasValue
+                ? rows.length + (hasMusic ? 1 : 0)
+                : 0,
             leading: AppSidebarIconChip(
               active: sourceSelected,
               icon: Padding(
@@ -192,7 +201,7 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
             onContextMenu: (position) => _showSourceMenu(source, position),
           ),
           if (expanded) ...[
-            if (sections.hasError || catalog.hasError)
+            if (sections.hasError || catalog.hasError || music.hasError)
               AppSidebarRow(
                 key: ValueKey('emby-sidebar-retry-${source.id}'),
                 label: '库目录读取失败，重试',
@@ -201,7 +210,24 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
                 onTap: () {
                   ref.invalidate(embyBrowseCatalogProvider(source.id));
                   ref.invalidate(embySidebarSectionsProvider(source.id));
+                  ref.invalidate(embyMusicAvailableProvider(source.id));
                 },
+              ),
+            if (hasMusic)
+              AppSidebarRow(
+                key: ValueKey('emby-sidebar-${source.id}-music'),
+                label: '音乐',
+                indented: true,
+                selected: musicSelected,
+                leading: Icon(
+                  Icons.music_note_outlined,
+                  size: 18,
+                  color: context.appPalette.secondary,
+                ),
+                onTap: () => context.go(
+                  Uri(pathSegments: ['', 'sources', source.id, 'music'])
+                      .toString(),
+                ),
               ),
             for (final row in rows)
               _row(

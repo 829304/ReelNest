@@ -85,6 +85,55 @@ abstract final class AppTheme {
     final controlShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
     );
+    Color standardBackground(Set<WidgetState> states, {bool outlined = false}) {
+      if (states.contains(WidgetState.disabled)) {
+        return (outlined ? palette.surface : palette.control).withValues(
+          alpha: DesignTokens.disabledControlOpacity,
+        );
+      }
+      if (states.contains(WidgetState.pressed)) {
+        return Color.lerp(
+          outlined ? palette.surface : palette.control,
+          palette.title,
+          isLight ? .08 : .12,
+        )!;
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return Color.lerp(
+          outlined ? palette.surface : palette.control,
+          palette.iconGlyph,
+          isLight ? .035 : .07,
+        )!;
+      }
+      return outlined ? palette.surface : palette.control;
+    }
+
+    Color standardForeground(Set<WidgetState> states) =>
+        states.contains(WidgetState.disabled)
+        ? palette.secondary.withValues(
+            alpha: DesignTokens.disabledControlOpacity,
+          )
+        : palette.secondary;
+
+    BorderSide standardSide(Set<WidgetState> states, {bool prominent = false}) {
+      if (states.contains(WidgetState.focused)) {
+        return BorderSide(color: palette.iconGlyph, width: 1.35);
+      }
+      if (prominent) {
+        return BorderSide(
+          color: Colors.white.withValues(
+            alpha:
+                states.contains(WidgetState.hovered) ||
+                    states.contains(WidgetState.pressed)
+                ? .30
+                : .18,
+          ),
+        );
+      }
+      return BorderSide(color: palette.border);
+    }
+
+    final standardTextStyle = WidgetStatePropertyAll(baseText.labelLarge);
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
@@ -115,35 +164,195 @@ abstract final class AppTheme {
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, DesignTokens.prominentButtonHeight),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-          textStyle: baseText.labelLarge,
-          shape: controlShape,
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(
+            Size(0, DesignTokens.prominentButtonHeight),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 18),
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: standardTextStyle,
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => Colors.white.withValues(
+              alpha: states.contains(WidgetState.disabled)
+                  ? DesignTokens.disabledControlOpacity
+                  : 1,
+            ),
+          ),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            final base = palette.prominentStart;
+            if (states.contains(WidgetState.disabled)) {
+              return base.withValues(
+                alpha: DesignTokens.disabledControlOpacity,
+              );
+            }
+            if (states.contains(WidgetState.pressed)) {
+              return Color.lerp(base, Colors.black, .07);
+            }
+            if (states.contains(WidgetState.hovered)) {
+              return Color.lerp(base, palette.prominentEnd, .24);
+            }
+            return base;
+          }),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          side: WidgetStateProperty.resolveWith(
+            (states) => standardSide(states, prominent: true),
+          ),
+          shape: WidgetStatePropertyAll(controlShape),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, DesignTokens.defaultButtonHeight),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-          foregroundColor: palette.body,
-          side: BorderSide(color: palette.border),
-          textStyle: baseText.labelLarge,
-          shape: controlShape,
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(
+            Size(0, DesignTokens.defaultButtonHeight),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 16),
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: WidgetStateProperty.resolveWith(standardForeground),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => standardBackground(states, outlined: true),
+          ),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          side: WidgetStateProperty.resolveWith(standardSide),
+          textStyle: standardTextStyle,
+          shape: WidgetStatePropertyAll(controlShape),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, DesignTokens.defaultButtonHeight),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          foregroundColor: palette.iconGlyph,
-          textStyle: baseText.labelLarge,
-          shape: controlShape,
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(
+            Size(0, DesignTokens.defaultButtonHeight),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 12),
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: WidgetStateProperty.resolveWith(standardForeground),
+          backgroundColor: WidgetStateProperty.resolveWith(standardBackground),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          side: WidgetStateProperty.resolveWith(standardSide),
+          textStyle: standardTextStyle,
+          shape: WidgetStatePropertyAll(controlShape),
         ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          fixedSize: const WidgetStatePropertyAll(
+            Size.square(DesignTokens.plainIconButtonSize),
+          ),
+          minimumSize: const WidgetStatePropertyAll(
+            Size.square(DesignTokens.minimumControlHeight),
+          ),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: WidgetStateProperty.resolveWith(standardForeground),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return Colors.transparent;
+            }
+            if (states.contains(WidgetState.pressed)) {
+              return palette.control.withValues(alpha: isLight ? .92 : .78);
+            }
+            if (states.contains(WidgetState.hovered)) {
+              return palette.hoverFill.withValues(alpha: isLight ? .82 : .92);
+            }
+            return Colors.transparent;
+          }),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.focused)
+                ? BorderSide(color: palette.iconGlyph, width: 1.25)
+                : BorderSide.none,
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(
+            Size(0, DesignTokens.defaultButtonHeight),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 13),
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return palette.secondary.withValues(
+                alpha: DesignTokens.disabledControlOpacity,
+              );
+            }
+            return states.contains(WidgetState.selected)
+                ? palette.iconGlyph
+                : palette.secondary;
+          }),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return palette.control.withValues(
+                alpha: DesignTokens.disabledControlOpacity,
+              );
+            }
+            if (states.contains(WidgetState.selected)) {
+              return palette.iconChip;
+            }
+            if (states.contains(WidgetState.pressed) ||
+                states.contains(WidgetState.hovered)) {
+              return palette.hoverFill;
+            }
+            return palette.surface;
+          }),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          side: WidgetStateProperty.resolveWith(
+            (states) => BorderSide(
+              color: states.contains(WidgetState.focused)
+                  ? palette.iconGlyph
+                  : palette.border,
+              width: states.contains(WidgetState.focused) ? 1.25 : 1,
+            ),
+          ),
+          textStyle: standardTextStyle,
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: palette.control,
+        selectedColor: palette.iconChip,
+        disabledColor: palette.control.withValues(
+          alpha: DesignTokens.disabledControlOpacity,
+        ),
+        checkmarkColor: palette.iconGlyph,
+        labelStyle: baseText.bodySmall,
+        secondaryLabelStyle: baseText.bodySmall?.copyWith(
+          color: palette.iconGlyph,
+          fontWeight: FontWeight.w600,
+        ),
+        side: BorderSide(color: palette.border),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      ),
+      listTileTheme: ListTileThemeData(
+        tileColor: palette.surface,
+        selectedTileColor: palette.iconChip,
+        textColor: palette.body,
+        selectedColor: palette.iconGlyph,
+        iconColor: palette.secondary,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+        minLeadingWidth: 24,
+        horizontalTitleGap: 10,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: palette.searchFill,
+        labelStyle: baseText.bodyMedium?.copyWith(color: palette.secondary),
+        floatingLabelStyle: baseText.bodySmall?.copyWith(
+          color: palette.iconGlyph,
+          fontWeight: FontWeight.w600,
+        ),
         hintStyle: baseText.bodyMedium?.copyWith(
           color: palette.searchPlaceholder,
         ),
@@ -163,6 +372,125 @@ abstract final class AppTheme {
           borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
           borderSide: BorderSide(color: palette.iconGlyph, width: 1.2),
         ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
+          borderSide: BorderSide(
+            color: palette.border.withValues(
+              alpha: DesignTokens.disabledControlOpacity,
+            ),
+          ),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
+          borderSide: BorderSide(color: colors.error.withValues(alpha: .72)),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
+          borderSide: BorderSide(color: colors.error, width: 1.2),
+        ),
+        prefixIconColor: palette.secondary,
+        suffixIconColor: palette.secondary,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: palette.iconGlyph,
+        selectionColor: palette.iconGlyph.withValues(
+          alpha: isLight ? .20 : .28,
+        ),
+        selectionHandleColor: palette.iconGlyph,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+        side: WidgetStateBorderSide.resolveWith(
+          (states) => BorderSide(
+            color: states.contains(WidgetState.focused)
+                ? palette.iconGlyph
+                : palette.secondary.withValues(alpha: .64),
+            width: states.contains(WidgetState.focused) ? 1.4 : 1,
+          ),
+        ),
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return palette.control.withValues(
+              alpha: DesignTokens.disabledControlOpacity,
+            );
+          }
+          if (states.contains(WidgetState.selected)) return palette.iconGlyph;
+          if (states.contains(WidgetState.hovered)) return palette.hoverFill;
+          return Colors.transparent;
+        }),
+        checkColor: const WidgetStatePropertyAll(Colors.white),
+        overlayColor: WidgetStatePropertyAll(
+          palette.iconGlyph.withValues(alpha: .08),
+        ),
+      ),
+      radioTheme: RadioThemeData(
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return palette.subtle.withValues(
+              alpha: DesignTokens.disabledControlOpacity,
+            );
+          }
+          return states.contains(WidgetState.selected)
+              ? palette.iconGlyph
+              : palette.secondary;
+        }),
+        overlayColor: WidgetStatePropertyAll(
+          palette.iconGlyph.withValues(alpha: .08),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return palette.surface.withValues(
+              alpha: DesignTokens.disabledControlOpacity,
+            );
+          }
+          return states.contains(WidgetState.selected)
+              ? Colors.white
+              : palette.secondary;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return palette.control.withValues(
+              alpha: DesignTokens.disabledControlOpacity,
+            );
+          }
+          return states.contains(WidgetState.selected)
+              ? palette.iconGlyph
+              : palette.control;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.focused)
+              ? palette.iconGlyph
+              : palette.border,
+        ),
+        overlayColor: WidgetStatePropertyAll(
+          palette.iconGlyph.withValues(alpha: .08),
+        ),
+      ),
+      sliderTheme: SliderThemeData(
+        activeTrackColor: palette.iconGlyph,
+        inactiveTrackColor: palette.control,
+        disabledActiveTrackColor: palette.iconGlyph.withValues(
+          alpha: DesignTokens.disabledControlOpacity,
+        ),
+        disabledInactiveTrackColor: palette.control.withValues(
+          alpha: DesignTokens.disabledControlOpacity,
+        ),
+        thumbColor: palette.iconGlyph,
+        overlayColor: palette.iconGlyph.withValues(alpha: .10),
+        trackHeight: 3,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: palette.iconGlyph,
+        linearTrackColor: palette.control,
+        circularTrackColor: palette.control,
+        linearMinHeight: 4,
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: palette.surface,

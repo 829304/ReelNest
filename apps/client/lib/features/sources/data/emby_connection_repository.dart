@@ -348,6 +348,20 @@ class EmbyConnectionRepository {
     cancellation: cancellation,
   );
 
+  Future<EmbyItemPage> musicPage(
+    String id, {
+    required String? parentId,
+    required int start,
+    required ScanCancellation cancellation,
+  }) => _foreground(id, (api, session) {
+    return api.musicPage(
+      session,
+      parentId: parentId,
+      start: start,
+      cancellation: cancellation,
+    );
+  }, cancellation: cancellation);
+
   Future<EmbySession> session(String id) => _serial(id, () async {
     await _requireSource(id);
     return _authenticated(id, (api, value) async {

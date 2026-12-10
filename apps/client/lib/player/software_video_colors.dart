@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../features/playback/domain/video_color_adjustments.dart';
 import 'video_color_adjustments_engine.dart';
 import 'mpv_owned_video_filters.dart';
+import 'software_video_render_settings.dart';
 
 /// Equivalent to mpv's csputils color matrix and user gamma, expressed as an
 /// LGPL libavfilter graph before libmpv composites subtitles/OSD. Float RGB
@@ -93,7 +94,12 @@ class MpvSoftwareColorCommands {
     final previousFilters = await _filters.snapshot();
     String? graph;
     if (!value.isNeutral) {
-      var matrix = await read('video-params/colormatrix');
+      var matrix =
+          previousFilters.any(
+            (filter) => filter.label == MpvSoftwareRenderSettings.toneLabel,
+          )
+          ? 'bt.709'
+          : await read('video-params/colormatrix');
       // unsharp accepts planar YUV. For RGB input its auto-conversion loses
       // the matrix tag; mpv's GPU path guesses BT.601/709 from dimensions.
       // Reproduce that conversion before applying the CPU color matrix.

@@ -30,6 +30,7 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
+import 'package:reelnest/features/sources/presentation/emby_sidebar.dart';
 import 'package:reelnest/features/sources/presentation/sources_page.dart';
 import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
@@ -875,7 +876,13 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('北京故事'), findsWidgets);
           expect(find.text('浏览、筛选和管理当前内容 · 2 项'), findsOneWidget);
-          expect(find.text('音乐'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byType(EmbySidebar),
+              matching: find.text('音乐'),
+            ),
+            findsNothing,
+          );
           final mouse = await tester.createGesture(
             kind: PointerDeviceKind.mouse,
           );
@@ -998,7 +1005,10 @@ void main() {
           expect(find.text('浏览、筛选和管理当前内容 · 1 项'), findsOneWidget);
           await tester.tap(find.text('全部').last);
           await tester.pumpAndSettle();
-          await tester.tap(find.text('电视剧').first);
+          final showsNavigation = find.text('电视剧').first;
+          await tester.ensureVisible(showsNavigation);
+          await tester.pumpAndSettle();
+          await tester.tap(showsNavigation);
           await tester.pumpAndSettle();
           expect(
             router

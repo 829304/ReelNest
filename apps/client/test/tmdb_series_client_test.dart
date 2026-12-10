@@ -73,7 +73,7 @@ void main() {
     expect(value.status, 'Ended');
     expect(
       fixture.requests.single.queryParameters['append_to_response'],
-      'aggregate_credits,external_ids,content_ratings',
+      'aggregate_credits,external_ids,content_ratings,images,recommendations,similar',
     );
     final restored = TmdbMetadata.fromJson(value.toJson());
     expect(restored.candidate.kind, TmdbMediaKind.tv);

@@ -12,19 +12,74 @@ class VideoHealthEvaluator {
   static String duplicateKey(IndexedMedia item) =>
       '${item.type}-${item.title.toLowerCase().replaceAll(_nonAlphanumeric, '')}-${item.year ?? 'unknown'}';
 
+  static const _excludedSourceTypes = {
+    SourceMediaType.music,
+    SourceMediaType.photo,
+    SourceMediaType.privateCollection,
+  };
+  static const _excludedItemTypes = {
+    'private',
+    'privateCollection',
+    'music',
+    'photo',
+  };
+
+  List<IndexedMedia> matchingDuplicates(
+    LibraryInventory inventory,
+    IndexedMedia item,
+  ) {
+    final key = duplicateKey(item);
+    final byId = {for (final source in inventory.sources) source.id: source};
+    final excludedRoots = _duplicateExcludedRoots(inventory.sources);
+    return [
+      for (final candidate in inventory.items)
+        if (duplicateKey(candidate) == key &&
+            _isDuplicateCandidate(
+              candidate,
+              byId[candidate.identity.sourceId],
+              excludedRoots,
+            ))
+          candidate,
+    ];
+  }
+
+  List<MediaSource> _duplicateExcludedRoots(List<MediaSource> sources) =>
+      sources
+          .where(
+            (source) =>
+                source.kind.isFileSource &&
+                (!source.options.includeInHealthCheck ||
+                    _excludedSourceTypes.contains(source.mediaType)),
+          )
+          .toList();
+
+  bool _isDuplicateCandidate(
+    IndexedMedia item,
+    MediaSource? source,
+    List<MediaSource> excludedRoots,
+  ) {
+    if (source == null ||
+        !source.kind.isFileSource ||
+        !source.options.includeInHealthCheck ||
+        _excludedSourceTypes.contains(source.mediaType) ||
+        item.parentId != null ||
+        item.type == 'episode' ||
+        _excludedItemTypes.contains(item.type)) {
+      return false;
+    }
+    final path = local.itemPath(item, source);
+    return local.inside(path, source.location) &&
+        !excludedRoots.any((root) => local.inside(path, root.location));
+  }
+
   Future<LibraryHealthSnapshot> evaluate(
     LibraryInventory inventory, {
     required ScanCancellation cancellation,
     Map<MediaIdentity, String> unhealthyURLs = const {},
+    Map<MediaIdentity, List<String>> storedDetailGaps = const {},
   }) async {
     final sources = inventory.sources
-        .where(
-          (s) => !{
-            SourceMediaType.music,
-            SourceMediaType.photo,
-            SourceMediaType.privateCollection,
-          }.contains(s.mediaType),
-        )
+        .where((s) => !_excludedSourceTypes.contains(s.mediaType))
         .toList();
     final byId = {for (final s in sources) s.id: s};
     final children = <MediaIdentity, List<IndexedMedia>>{};
@@ -33,12 +88,7 @@ class VideoHealthEvaluator {
     for (final item in inventory.items) {
       cancellation.check();
       if (++processed % 128 == 0) await Future<void>.delayed(Duration.zero);
-      if ({
-        'private',
-        'privateCollection',
-        'music',
-        'photo',
-      }.contains(item.type)) {
+      if (_excludedItemTypes.contains(item.type)) {
         blocked.add(item.identity);
       }
       if (item.parentId != null) {
@@ -70,11 +120,7 @@ class VideoHealthEvaluator {
             inventory.sources.any(
               (s) =>
                   s.kind.isFileSource &&
-                  {
-                    SourceMediaType.privateCollection,
-                    SourceMediaType.photo,
-                    SourceMediaType.music,
-                  }.contains(s.mediaType) &&
+                  _excludedSourceTypes.contains(s.mediaType) &&
                   local.inside(path, s.location),
             )) {
           continue;
@@ -101,6 +147,7 @@ class VideoHealthEvaluator {
     final core = <MediaIdentity, List<String>>{...base.metadataGaps};
     final detail = <MediaIdentity, List<String>>{};
     final groups = <String, List<IndexedMedia>>{};
+    final excludedRoots = _duplicateExcludedRoots(inventory.sources);
     final remoteMissing = <MediaIdentity>{};
     var n = 0;
     for (final item in items) {
@@ -126,35 +173,18 @@ class VideoHealthEvaluator {
           if (item.overview?.trim().isNotEmpty != true) '简介',
         ];
         if (fields.isNotEmpty) core[item.identity] = fields;
-        // Remote playback URLs are prepared on demand from this external ID.
-        // Missing MediaSources in a browsing response is not a broken path.
+        if (!source.kind.isDirectorySource) continue;
+      } else {
+        if (!_isDuplicateCandidate(item, source, excludedRoots)) continue;
+        (groups[duplicateKey(item)] ??= []).add(item);
+      }
+      if (!(item.type == 'movie' && !item.isSeries ||
+          item.isSeries && const {'tvShow', 'anime'}.contains(item.type))) {
         continue;
       }
-      final path = local.itemPath(item, source);
-      if (!local.inside(path, source.location) ||
-          sources.any(
-            (s) =>
-                s.kind.isFileSource &&
-                !s.options.includeInHealthCheck &&
-                local.inside(path, s.location),
-          ) ||
-          inventory.sources.any(
-            (s) =>
-                s.kind.isFileSource &&
-                {
-                  SourceMediaType.privateCollection,
-                  SourceMediaType.photo,
-                }.contains(s.mediaType) &&
-                local.inside(path, s.location),
-          )) {
-        continue;
-      }
-      (groups[duplicateKey(item)] ??= []).add(item);
-      if (item.type == 'homeVideo') continue;
-      // Current local index stores only core/NFO fields and artwork references.
-      // No external ID, credits or related-title records have been migrated;
-      // these are real missing data, never implicitly successful checks.
-      detail[item.identity] = ['外部 ID', '人物', '艺术照', '推荐'];
+      final gaps =
+          storedDetailGaps[item.identity] ?? const ['外部 ID', '人物', '艺术照', '推荐'];
+      if (gaps.isNotEmpty) detail[item.identity] = gaps;
     }
     cancellation.check();
     final duplicates = groups.values.where((group) => group.length > 1).toList()

@@ -5,6 +5,7 @@ import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
+import '../../music/application/music_providers.dart';
 import '../../sources/application/source_providers.dart';
 import '../data/playback_repository.dart';
 import '../domain/playback_record.dart';
@@ -13,6 +14,7 @@ import '../domain/external_player_settings.dart';
 import '../data/external_player_settings_repository.dart';
 import 'external_playback_service.dart';
 import 'external_playback_providers.dart';
+import 'transient_playback_resolver.dart';
 
 final playbackRepositoryProvider = Provider<PlaybackRepository>(
   (ref) => PlaybackRepository(ref.watch(sourceRepositoryProvider).database),
@@ -31,11 +33,35 @@ abstract interface class PlaybackTargetLauncher implements PlaybackLauncher {
   Future<void> openTransient(TransientPlaybackTarget target);
 }
 
+final desktopPlaybackLauncherProvider = Provider<DesktopPlaybackLauncher>(
+  (ref) => DesktopPlaybackLauncher(
+    beforeOpen: () async {
+      if (ref.exists(musicPlaybackProvider) &&
+          ref.read(musicPlaybackProvider).current != null) {
+        await ref.read(musicPlaybackProvider.notifier).stop();
+      }
+    },
+  ),
+);
 final playbackLauncherProvider = Provider<PlaybackLauncher>(
   (ref) => PreferredPlaybackLauncher(
-    builtIn: DesktopPlaybackLauncher(),
+    builtIn: ref.watch(desktopPlaybackLauncherProvider),
     settings: ref.watch(externalPlayerSettingsRepositoryProvider),
     external: ref.watch(externalPlaybackServiceProvider),
+    authorizeVault: ref.watch(vaultPlaybackAccessProvider),
+    requiresBuiltIn: (identity) async {
+      final sources = ref.read(sourceRepositoryProvider);
+      final source = await sources.source(
+        identity.sourceId,
+        includeCounts: false,
+      );
+      // Series-level Play still selects a resume episode in the built-in
+      // player. An individual FTP episode can use the preferred player.
+      return source.kind == MediaSourceKind.ftp &&
+          (await sources.media(identity)).isSeries;
+    },
+    classifyFile: (path) =>
+        vaultFileIdentity(ref.read(sourceRepositoryProvider), path),
   ),
 );
 
@@ -44,13 +70,22 @@ class PreferredPlaybackLauncher implements PlaybackTargetLauncher {
     required this.builtIn,
     required this.settings,
     required this.external,
+    this.authorizeVault,
+    this.requiresBuiltIn,
+    this.classifyFile,
   });
   final PlaybackTargetLauncher builtIn;
   final ExternalPlayerSettingsRepository settings;
   final ExternalPlaybackLauncher external;
+  final Future<bool> Function(MediaIdentity)? authorizeVault;
+  final Future<bool> Function(MediaIdentity)? requiresBuiltIn;
+  final Future<MediaIdentity?> Function(String)? classifyFile;
   @override
   Future<void> open(MediaIdentity identity) async {
-    if ((await settings.load()).mode == ExternalPlayerMode.external) {
+    final private = await authorizeVault?.call(identity) ?? false;
+    if (!private &&
+        (await settings.load()).mode == ExternalPlayerMode.external &&
+        !(await requiresBuiltIn?.call(identity) ?? false)) {
       await external.openLibrary(identity);
     } else {
       await builtIn.open(identity);
@@ -59,7 +94,12 @@ class PreferredPlaybackLauncher implements PlaybackTargetLauncher {
 
   @override
   Future<void> openTransient(TransientPlaybackTarget target) async {
-    if ((await settings.load()).mode == ExternalPlayerMode.external) {
+    final private = target.local
+        ? await classifyFile?.call(target.location)
+        : null;
+    if (private != null) await authorizeVault?.call(private);
+    if (private == null &&
+        (await settings.load()).mode == ExternalPlayerMode.external) {
       await external.openTransient(target);
     } else {
       await builtIn.openTransient(target);
@@ -87,22 +127,54 @@ Future<void> notifyPlayerMarkerChanges(Set<String> sourceIds) async {
   }
 }
 
+Future<void> notifyPlayerVaultLock() async {
+  try {
+    for (final window in await WindowController.getAll()) {
+      try {
+        if (window.arguments.isEmpty ||
+            (jsonDecode(window.arguments) as Map)['type'] != 'player') {
+          continue;
+        }
+        await window
+            .invokeMethod('vaultLocked')
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {
+        // A concurrently closing window can unregister its window handler.
+      }
+    }
+  } catch (_) {
+    // Window enumeration may be unavailable while the app shuts down.
+  }
+}
+
 /// Main and player windows have separate engines. Keep one video window and
 /// send only media identity; paths and access checks are resolved afresh there.
 class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
+  DesktopPlaybackLauncher({this.beforeOpen});
+
+  final Future<void> Function()? beforeOpen;
   Future<void> _operations = Future.value();
-  @override
-  Future<void> open(MediaIdentity identity) {
-    final next = _operations.then((_) => _open(identity));
-    _operations = next.catchError((Object _) {});
-    return next;
+  bool _suspended = false;
+
+  Future<void> suspend() {
+    _suspended = true;
+    return _operations;
   }
 
+  void resume() => _suspended = false;
+
   @override
-  Future<void> openTransient(TransientPlaybackTarget target) {
-    final next = _operations.then(
-      (_) => _open(target.identity, transient: target),
-    );
+  Future<void> open(MediaIdentity identity) => _enqueue(() => _open(identity));
+
+  @override
+  Future<void> openTransient(TransientPlaybackTarget target) =>
+      _enqueue(() => _open(target.identity, transient: target));
+
+  Future<void> _enqueue(Future<void> Function() open) {
+    if (_suspended) {
+      return Future.error(const SourceFailure('正在恢复数据库，请稍后再播放。'));
+    }
+    final next = _operations.then((_) => open());
     _operations = next.catchError((Object _) {});
     return next;
   }
@@ -111,6 +183,7 @@ class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
     MediaIdentity identity, {
     TransientPlaybackTarget? transient,
   }) async {
+    await beforeOpen?.call();
     final current = await WindowController.fromCurrentEngine();
     final payload = {
       'type': 'player',

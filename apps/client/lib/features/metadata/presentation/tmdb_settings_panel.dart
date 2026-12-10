@@ -7,6 +7,7 @@ import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/settings_surfaces.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
+import '../../music/presentation/music_batch_tags_dialog.dart';
 import '../application/tmdb_batch_providers.dart';
 import '../application/tmdb_providers.dart';
 import '../domain/tmdb_match_tolerance.dart';
@@ -170,166 +171,174 @@ class _TmdbSettingsPanelState extends ConsumerState<TmdbSettingsPanel> {
   Widget build(BuildContext context) {
     final settings = ref.watch(tmdbSettingsProvider);
     final batch = ref.watch(tmdbBatchProvider);
+    final video = settings.when<Widget>(
+      loading: () => const SizedBox(
+        height: 96,
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      ),
+      error: (_, _) => AppSettingsNotice(
+        message: 'TMDB 设置读取失败，请重试。',
+        error: true,
+        actionLabel: '重新读取',
+        onAction: () => ref.invalidate(tmdbSettingsProvider),
+      ),
+      data: (value) {
+        if (!_languageFocus.hasFocus &&
+            !_savingLanguage &&
+            _language.text != value.language) {
+          _language.value = TextEditingValue(
+            text: value.language,
+            selection: TextSelection.collapsed(offset: value.language.length),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const AppSettingsSubsectionHeader(
+              title: '影片信息',
+              icon: Icons.movie_outlined,
+            ),
+            const SizedBox(height: 10),
+            const AppSettingsDescription(
+              text: '本地电影信息由 TMDB 提供；填写 API Key 或 Read Access Token 后即可手动搜索并匹配。凭据只保存在安全凭据存储中。',
+            ),
+            const SizedBox(height: 14),
+            AppSettingsRow(
+              title: 'TMDB API',
+              subtitle: value.hasCredential
+                  ? '已配置；输入新凭据可替换现有配置'
+                  : '支持 API Key 或 Read Access Token',
+              icon: Icons.key_rounded,
+              trailing: _CredentialEditor(
+                controller: _credential,
+                configured: value.hasCredential,
+                obscure: !_showCredential,
+                busy: _savingCredential,
+                onToggleVisibility: () =>
+                    setState(() => _showCredential = !_showCredential),
+                onSave: () => _saveCredential(clear: false),
+                onClear: value.hasCredential
+                    ? () => _saveCredential(clear: true)
+                    : null,
+              ),
+            ),
+            const AppSettingsDivider(),
+            AppSettingsRow(
+              title: 'TMDB 语言',
+              subtitle: '例如 zh-CN、en-US 或 ja-JP',
+              icon: Icons.language_rounded,
+              trailing: _LanguageEditor(
+                controller: _language,
+                focusNode: _languageFocus,
+                busy: _savingLanguage,
+                onSave: _saveLanguage,
+              ),
+            ),
+            const AppSettingsDivider(),
+            AppSettingsRow(
+              title: '影视匹配宽容度',
+              subtitle: _savingTolerance ? '正在保存…' : null,
+              icon: Icons.center_focus_strong_rounded,
+              trailing: AppMenuControl<TmdbMatchTolerance>(
+                key: const ValueKey('tmdb-match-tolerance'),
+                value: value.matchTolerance,
+                label: value.matchTolerance.displayName,
+                values: TmdbMatchTolerance.values,
+                itemLabel: (tolerance) => tolerance.displayName,
+                enabled: !_savingTolerance,
+                busy: _savingTolerance,
+                tooltip: '影视匹配宽容度',
+                onSelected: _saveTolerance,
+              ),
+            ),
+            const SizedBox(height: 12),
+            AppSettingsDescription(
+              text:
+                  '决定自动匹配需要多大把握：${value.matchTolerance.summary}。'
+                  '越宽松越容易自动配上信息，但偶尔可能认错；拿不准就保持默认。',
+            ),
+            const AppSettingsDivider(),
+            AppSettingsRow(
+              title: '剧集一键匹配',
+              subtitle: '补全尚未匹配的本地电视剧和动漫',
+              icon: Icons.auto_fix_high_rounded,
+              trailing: batch.running
+                  ? SourceSheetButton(
+                      key: const ValueKey('cancel-tmdb-batch'),
+                      label: '取消',
+                      outlined: true,
+                      height: 34,
+                      horizontalPadding: 14,
+                      onPressed: () =>
+                          ref.read(tmdbBatchProvider.notifier).cancel(),
+                    )
+                  : SourceSheetButton(
+                      key: const ValueKey('start-tmdb-batch'),
+                      label: '立即匹配',
+                      prominent: true,
+                      height: 34,
+                      horizontalPadding: 14,
+                      onPressed: value.hasCredential ? _startBatchMatch : null,
+                    ),
+            ),
+            const AppSettingsDivider(),
+            AppSettingsRow(
+              title: '自动拉取周期',
+              subtitle: _savingAutomaticInterval ? '正在保存…' : '独立于媒体库文件自动扫描',
+              icon: Icons.update_rounded,
+              trailing: AppMenuControl<AutomaticScanInterval>(
+                key: const ValueKey('tmdb-automatic-match-interval'),
+                value: value.automaticMatchInterval,
+                label: value.automaticMatchInterval.displayName,
+                values: AutomaticScanInterval.values,
+                itemLabel: (interval) => interval.displayName,
+                enabled: !_savingAutomaticInterval,
+                busy: _savingAutomaticInterval,
+                tooltip: '自动拉取周期',
+                onSelected: _saveAutomaticInterval,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const AppSettingsDescription(
+              text: '立即匹配会补全尚未匹配的本地电视剧和动漫；自动拉取只处理之后新增且未匹配的内容，周期与媒体库文件自动扫描独立。置信度偏低的结果会跳过，仍可在「片库健康 → 补充」中手动复核。',
+            ),
+            if (batch.running ||
+                batch.processed > 0 ||
+                batch.cancelled ||
+                batch.message != null) ...[
+              const SizedBox(height: 12),
+              _BatchMatchStatus(state: batch),
+            ],
+            const SizedBox(height: 8),
+            AppSettingsFeedbackSlot(
+              key: const ValueKey('tmdb-settings-feedback'),
+              message: _error ?? _notice,
+              busyLabel:
+                  _savingCredential ||
+                      _savingLanguage ||
+                      _savingTolerance ||
+                      _savingAutomaticInterval
+                  ? '正在保存…'
+                  : null,
+              error: _error != null,
+            ),
+          ],
+        );
+      },
+    );
     return AppSettingsSection(
       title: '元数据与匹配',
-      subtitle: '管理本地电影、电视剧与动漫的 TMDB 信息来源。',
+      subtitle: '管理影视的 TMDB 信息来源与本地音乐标签。',
       icon: Icons.auto_awesome_motion_outlined,
-      child: settings.when(
-        loading: () => const SizedBox(
-          height: 96,
-          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        ),
-        error: (_, _) => AppSettingsNotice(
-          message: 'TMDB 设置读取失败，请重试。',
-          error: true,
-          actionLabel: '重新读取',
-          onAction: () => ref.invalidate(tmdbSettingsProvider),
-        ),
-        data: (value) {
-          if (!_languageFocus.hasFocus &&
-              !_savingLanguage &&
-              _language.text != value.language) {
-            _language.value = TextEditingValue(
-              text: value.language,
-              selection: TextSelection.collapsed(offset: value.language.length),
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const AppSettingsSubsectionHeader(
-                title: '影片信息',
-                icon: Icons.movie_outlined,
-              ),
-              const SizedBox(height: 10),
-              const AppSettingsDescription(
-                text: '本地电影信息由 TMDB 提供；填写 API Key 或 Read Access Token 后即可手动搜索并匹配。凭据只保存在安全凭据存储中。',
-              ),
-              const SizedBox(height: 14),
-              AppSettingsRow(
-                title: 'TMDB API',
-                subtitle: value.hasCredential
-                    ? '已配置；输入新凭据可替换现有配置'
-                    : '支持 API Key 或 Read Access Token',
-                icon: Icons.key_rounded,
-                trailing: _CredentialEditor(
-                  controller: _credential,
-                  configured: value.hasCredential,
-                  obscure: !_showCredential,
-                  busy: _savingCredential,
-                  onToggleVisibility: () =>
-                      setState(() => _showCredential = !_showCredential),
-                  onSave: () => _saveCredential(clear: false),
-                  onClear: value.hasCredential
-                      ? () => _saveCredential(clear: true)
-                      : null,
-                ),
-              ),
-              const AppSettingsDivider(),
-              AppSettingsRow(
-                title: 'TMDB 语言',
-                subtitle: '例如 zh-CN、en-US 或 ja-JP',
-                icon: Icons.language_rounded,
-                trailing: _LanguageEditor(
-                  controller: _language,
-                  focusNode: _languageFocus,
-                  busy: _savingLanguage,
-                  onSave: _saveLanguage,
-                ),
-              ),
-              const AppSettingsDivider(),
-              AppSettingsRow(
-                title: '影视匹配宽容度',
-                subtitle: _savingTolerance ? '正在保存…' : null,
-                icon: Icons.center_focus_strong_rounded,
-                trailing: AppMenuControl<TmdbMatchTolerance>(
-                  key: const ValueKey('tmdb-match-tolerance'),
-                  value: value.matchTolerance,
-                  label: value.matchTolerance.displayName,
-                  values: TmdbMatchTolerance.values,
-                  itemLabel: (tolerance) => tolerance.displayName,
-                  enabled: !_savingTolerance,
-                  busy: _savingTolerance,
-                  tooltip: '影视匹配宽容度',
-                  onSelected: _saveTolerance,
-                ),
-              ),
-              const SizedBox(height: 12),
-              AppSettingsDescription(
-                text:
-                    '决定自动匹配需要多大把握：${value.matchTolerance.summary}。'
-                    '越宽松越容易自动配上信息，但偶尔可能认错；拿不准就保持默认。',
-              ),
-              const AppSettingsDivider(),
-              AppSettingsRow(
-                title: '剧集一键匹配',
-                subtitle: '补全尚未匹配的本地电视剧和动漫',
-                icon: Icons.auto_fix_high_rounded,
-                trailing: batch.running
-                    ? SourceSheetButton(
-                        key: const ValueKey('cancel-tmdb-batch'),
-                        label: '取消',
-                        outlined: true,
-                        height: 34,
-                        horizontalPadding: 14,
-                        onPressed: () =>
-                            ref.read(tmdbBatchProvider.notifier).cancel(),
-                      )
-                    : SourceSheetButton(
-                        key: const ValueKey('start-tmdb-batch'),
-                        label: '立即匹配',
-                        prominent: true,
-                        height: 34,
-                        horizontalPadding: 14,
-                        onPressed: value.hasCredential
-                            ? _startBatchMatch
-                            : null,
-                      ),
-              ),
-              const AppSettingsDivider(),
-              AppSettingsRow(
-                title: '自动拉取周期',
-                subtitle: _savingAutomaticInterval ? '正在保存…' : '独立于媒体库文件自动扫描',
-                icon: Icons.update_rounded,
-                trailing: AppMenuControl<AutomaticScanInterval>(
-                  key: const ValueKey('tmdb-automatic-match-interval'),
-                  value: value.automaticMatchInterval,
-                  label: value.automaticMatchInterval.displayName,
-                  values: AutomaticScanInterval.values,
-                  itemLabel: (interval) => interval.displayName,
-                  enabled: !_savingAutomaticInterval,
-                  busy: _savingAutomaticInterval,
-                  tooltip: '自动拉取周期',
-                  onSelected: _saveAutomaticInterval,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const AppSettingsDescription(
-                text: '立即匹配会补全尚未匹配的本地电视剧和动漫；自动拉取只处理之后新增且未匹配的内容，周期与媒体库文件自动扫描独立。置信度偏低的结果会跳过，仍可在「片库健康 → 补充」中手动复核。',
-              ),
-              if (batch.running ||
-                  batch.processed > 0 ||
-                  batch.cancelled ||
-                  batch.message != null) ...[
-                const SizedBox(height: 12),
-                _BatchMatchStatus(state: batch),
-              ],
-              const SizedBox(height: 8),
-              AppSettingsFeedbackSlot(
-                key: const ValueKey('tmdb-settings-feedback'),
-                message: _error ?? _notice,
-                busyLabel:
-                    _savingCredential ||
-                        _savingLanguage ||
-                        _savingTolerance ||
-                        _savingAutomaticInterval
-                    ? '正在保存…'
-                    : null,
-                error: _error != null,
-              ),
-            ],
-          );
-        },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          video,
+          const SizedBox(height: 16),
+          const Divider(height: 1),
+          const SizedBox(height: 16),
+          const MusicBatchTagsSettings(),
+        ],
       ),
     );
   }

@@ -8,6 +8,7 @@ Future<File> createTrackVideoFixture(
   String path, {
   bool withChapters = false,
   bool smoothColors = false,
+  int blackOpeningSeconds = 0,
 }) async {
   List<int> number(int value) {
     final bytes = <int>[];
@@ -108,7 +109,11 @@ Future<File> createTrackVideoFixture(
     final body = BytesBuilder(copy: false)..add(uint(0xE7, second * 1000));
     for (var frame = 0; frame < 4; frame++) {
       final pixels = Uint8List(frameSize);
-      for (var at = 0; at < pixels.length; at += 3) {
+      for (
+        var at = 0;
+        second >= blackOpeningSeconds && at < pixels.length;
+        at += 3
+      ) {
         final x = (at ~/ 3) % width, y = (at ~/ 3) ~/ width;
         pixels[at] = smoothColors ? 40 + x * 100 ~/ width : (second * 10) % 256;
         pixels[at + 1] = smoothColors ? 70 + y * 80 ~/ height : (at ~/ 3) % 256;

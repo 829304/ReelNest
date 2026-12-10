@@ -25,6 +25,11 @@ class RuntimeStoragePaths {
   Future<Directory> cache() async => portable
       ? Directory(p.join(root.path, 'cache'))
       : getApplicationCacheDirectory();
+  Future<Directory> managedCache() async {
+    if (portable) return _portableDirectory(['cache']);
+    return (await cache()).create(recursive: true);
+  }
+
   Future<Directory> logs() async => portable
       ? Directory(p.join(root.path, 'log'))
       : Directory(p.join((await support()).path, 'logs'));
@@ -48,6 +53,12 @@ class RuntimeStoragePaths {
     if (portable) return _portableDirectory(['userdata', 'library']);
     final directory = Directory(p.join((await support()).path, 'library'));
     return directory.create(recursive: true);
+  }
+
+  Future<Directory> databaseBackups() async {
+    if (portable) return _portableDirectory(['userdata', 'library', 'backups']);
+    return Directory(p.join((await support()).path, 'DatabaseBackups'))
+        .create(recursive: true);
   }
 
   /// Resolve the real SQLite location and its sidecars before handing it to
@@ -117,6 +128,7 @@ class RuntimeStoragePaths {
       await logs(),
       await temporary(),
       await library(),
+      await databaseBackups(),
     ]) {
       await directory.create(recursive: true);
       if (!p.isWithin(base, await directory.resolveSymbolicLinks())) {

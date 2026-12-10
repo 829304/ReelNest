@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -94,11 +95,70 @@ final tmdbSeriesMetadataProvider = FutureProvider.autoDispose
       ref.watch(sourceChangesProvider);
       return ref.watch(tmdbSeriesServiceProvider).metadata(identity);
     }, retry: (_, _) => null);
+final tmdbDetailSupplementProvider = FutureProvider.autoDispose
+    .family<
+      List<String>,
+      ({MediaIdentity identity, TmdbMediaKind kind, int tmdbId})
+    >((ref, key) {
+      final token = ScanCancellation();
+      ref.onDispose(token.cancel);
+      final service = ref.watch(
+        key.kind == TmdbMediaKind.tv
+            ? tmdbSeriesServiceProvider
+            : tmdbMovieServiceProvider,
+      );
+      return service.supplementDetails(
+        key.identity,
+        expectedTmdbId: key.tmdbId,
+        skipChecked: true,
+        cancellation: token,
+      );
+    }, retry: (_, _) => null);
+
 final tmdbEpisodeMetadataProvider = FutureProvider.autoDispose
     .family<TmdbEpisodeMetadata?, MediaIdentity>((ref, identity) {
       ref.watch(sourceChangesProvider);
       return ref.watch(tmdbSeriesServiceProvider).episodeMetadata(identity);
     }, retry: (_, _) => null);
+final tmdbDetailArtworkBytesProvider = FutureProvider.autoDispose
+    .family<Uint8List, String>((ref, url) {
+      final token = ScanCancellation();
+      ref.onDispose(token.cancel);
+      return ref.watch(tmdbClientProvider).artwork(url, token);
+    }, retry: (_, _) => null);
+
+final tmdbPersonWorksProvider = FutureProvider.autoDispose
+    .family<List<TmdbPersonWork>, int>((ref, personId) async {
+      ref.watch(sourceChangesProvider);
+      final values = <TmdbPersonWork>[
+        ...await ref.watch(tmdbMovieServiceProvider).personWorks(personId),
+        ...await ref.watch(tmdbSeriesServiceProvider).personWorks(personId),
+      ];
+      final seen = <MediaIdentity>{};
+      values.removeWhere((value) => !seen.add(value.item.identity));
+      values.sort((a, b) {
+        final year = (b.item.year ?? 0).compareTo(a.item.year ?? 0);
+        return year != 0 ? year : a.item.title.compareTo(b.item.title);
+      });
+      return List.unmodifiable(values);
+    }, retry: (_, _) => null);
+
+final tmdbPersonDetailProvider = FutureProvider.autoDispose
+    .family<TmdbPersonDetail, int>((ref, personId) async {
+      final cancellation = ScanCancellation();
+      ref.onDispose(cancellation.cancel);
+      final settings = ref.watch(tmdbSettingsRepositoryProvider);
+      final configuration = await settings.read();
+      return ref
+          .watch(tmdbClientProvider)
+          .person(
+            personId,
+            credential: await settings.credential(),
+            language: configuration.language,
+            cancellation: cancellation,
+          );
+    }, retry: (_, _) => null);
+
 final tmdbArtworkFileProvider = FutureProvider.autoDispose.family<File, String>(
   (ref, reference) => ref.watch(tmdbArtworkStoreProvider).file(reference),
   retry: (_, _) => null,

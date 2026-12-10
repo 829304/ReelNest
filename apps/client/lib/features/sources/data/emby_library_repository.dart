@@ -11,6 +11,8 @@ import '../../../domain/remote_media_policy.dart';
 import '../../../storage/preference_store.dart';
 import '../../playback/data/playback_repository.dart';
 import '../../playback/domain/playback_record.dart';
+import '../../trakt/data/trakt_library.dart';
+import '../../trakt/domain/trakt_models.dart';
 import '../domain/emby_library.dart';
 import 'source_repository.dart';
 
@@ -313,6 +315,11 @@ class EmbyLibraryRepository {
     final identities = ids.toSet();
     await sources.database.transaction(() async {
       final items = await targets(identities);
+      await TraktLibrary(sources.database).enqueue(
+        items.map((item) => item.identity),
+        TraktField.watchlist,
+        value,
+      );
       for (final item in items) {
         await sources.database.customStatement(
           '''INSERT INTO media_library_preferences(source_id,local_id,watchlist,user_rating,created_at)

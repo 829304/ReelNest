@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/features/music/application/emby_music_providers.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
@@ -175,7 +176,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('电影'), findsOneWidget);
       expect(find.text('空库'), findsOneWidget);
-      expect(find.text('音乐'), findsNothing);
+      expect(find.text('音乐'), findsOneWidget);
       expect(find.text('照片'), findsNothing);
       expect(find.text('全部视频'), findsOneWidget);
       // A later sync replaces the directory without loading a media snapshot.
@@ -203,6 +204,40 @@ void main() {
     },
   );
 
+  testWidgets('music entry opens the source scoped remote music route', (
+    tester,
+  ) async {
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const Scaffold(body: EmbySidebar()),
+        ),
+        GoRoute(
+          path: '/sources/:id/music',
+          builder: (_, _) => const Text('已打开远程音乐'),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('音乐'), findsOneWidget);
+    await tester.tap(find.text('音乐'));
+    await tester.pumpAndSettle();
+    expect(find.text('已打开远程音乐'), findsOneWidget);
+    expect(
+      router.routerDelegate.currentConfiguration.uri.path,
+      '/sources/${source.id}/music',
+    );
+  });
+
   testWidgets('loading catalog never shows a false zero badge', (tester) async {
     await library.savePreference(
       'library.collapsedEmbySources',
@@ -227,6 +262,7 @@ void main() {
           embySidebarSectionsProvider.overrideWith(
             (ref, id) => sections.future,
           ),
+          embyMusicAvailableProvider.overrideWith((ref, id) async => false),
         ],
         child: MaterialApp.router(routerConfig: router),
       ),

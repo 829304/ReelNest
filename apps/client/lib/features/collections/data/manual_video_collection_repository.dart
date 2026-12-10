@@ -11,7 +11,7 @@ import '../domain/manual_video_collection.dart';
 /// be public in its own right, so inspect the ancestor chain without scanning
 /// all descendants of every private item in the index.
 const manualCollectionMediaScope = '''
-  src.kind IN ('localFolder','removableDrive','mountedNas','url')
+  src.kind IN ('localFolder','removableDrive','mountedNas','networkDevice','url')
   AND src.media_type NOT IN ('music','photo','private','privateCollection')
   AND m.type NOT IN ('music','photo','private','privateCollection')
   AND NOT EXISTS (

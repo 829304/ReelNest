@@ -13,6 +13,7 @@ import '../../../player/playback_diagnostics.dart';
 import '../../../player/video_engine.dart';
 import '../../sources/application/source_providers.dart';
 import '../../sources/application/emby_providers.dart';
+import '../../vault/application/vault_controller.dart';
 import '../application/playback_providers.dart';
 import '../application/playback_session.dart';
 import '../application/transient_playback_providers.dart';
@@ -43,6 +44,8 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   late final MediaIdentity _initial;
   TransientPlaybackTarget? _initialTransient;
   bool _destroyed = false;
+  final _vaultChannelReady = Completer<void>();
+  int _vaultGeneration = 0;
   MediaIdentity? _notifiedIdentity;
   final _playedSourceIds = <String>{};
   Timer? _rememberWindowTimer;
@@ -66,6 +69,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       emby: ref.read(embyConnectionProvider),
       cache: ref.read(embyCacheProvider),
       diagnostics: _diagnostics,
+      authorizeVault: _authorizeVault,
     );
     _windowCoordinator = PlayerWindowCoordinator(
       const DesktopPlayerWindowGateway(),
@@ -154,6 +158,35 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     sourceId: args['sourceId'] as String,
     localId: args['localId'] as String,
   );
+  Future<bool> _authorizeVault(MediaIdentity identity) async {
+    final generation = _vaultGeneration;
+    if (!await ref.read(sourceRepositoryProvider).isVaultMedia(identity)) {
+      return false;
+    }
+    await _vaultChannelReady.future.timeout(const Duration(seconds: 5));
+    try {
+      final allowed =
+          await WindowController.fromWindowId(
+                widget.arguments['mainWindowId'] as String,
+              )
+              .invokeMethod('authorizeVaultPlayback', {
+                'sourceId': identity.sourceId,
+                'localId': identity.localId,
+              })
+              .timeout(const Duration(seconds: 3));
+      if (allowed == true && generation == _vaultGeneration) return true;
+    } catch (_) {
+      // Private opens require an active authorization from the main window.
+    }
+    throw vaultLockedFailure;
+  }
+
+  Future<void> _hidePrivatePlayback() async {
+    _session.pausePrivatePlayback();
+    unawaited(windowManager.hide().catchError((Object _) {}));
+    await _destroy(privacy: true);
+  }
+
   Future<void> _configure() async {
     await windowManager.setPreventClose(true);
     await windowManager.setTitleBarStyle(
@@ -162,9 +195,11 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     );
     await widget.window.setWindowMethodHandler((call) async {
       if (call.method == 'play') {
+        if (_destroyed) throw vaultLockedFailure;
         // A reused hidden/minimized window must render the surface commit
         // before open() can start playback and return to the caller.
         await widget.window.show();
+        if (_destroyed) throw vaultLockedFailure;
         await windowManager.focus();
         final id = _identity(Map<String, dynamic>.from(call.arguments as Map));
         final rawTarget = (call.arguments as Map)['transient'];
@@ -195,6 +230,19 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         }
         return null;
       }
+      if (call.method == 'vaultLocked') {
+        _vaultGeneration++;
+        final identity = _session.item?.identity;
+        if (_session.hasPrivateMedia ||
+            (identity != null &&
+                !isTransientPlayback(identity) &&
+                await ref
+                    .read(sourceRepositoryProvider)
+                    .isVaultMedia(identity))) {
+          unawaited(_hidePrivatePlayback().catchError((Object _) {}));
+        }
+        return null;
+      }
       if (call.method == 'close') {
         await _page.currentState?.requestClose();
         return _destroyed;
@@ -219,6 +267,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       }
       throw MissingPluginException('Unknown player window method');
     });
+    _vaultChannelReady.complete();
     await windowManager.setTitle('ReelNest');
     var preferredWidth = PlayerWindowCoordinator.defaultPreferredWidth;
     try {
@@ -234,6 +283,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       preferredWidth: preferredWidth,
     );
     _windowConfigured = true;
+    if (_destroyed) return;
     await widget.window.show();
     await windowManager.focus();
     _syncWindowGeometry();
@@ -302,11 +352,14 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     }
   }
 
-  Future<void> _destroy() async {
+  Future<void> _destroy({bool privacy = false}) async {
     if (_destroyed) return;
     _destroyed = true;
     _rememberWindowTimer?.cancel();
     await _session.close();
+    if (privacy && _session.saveError != null) {
+      await _session.close(discardProgress: true);
+    }
     await _notifyMain();
     // Finish this engine's cache work while its database and plugins still live.
     // ProviderScope disposal does not await asynchronous onDispose callbacks.

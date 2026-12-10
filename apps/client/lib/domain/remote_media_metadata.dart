@@ -14,6 +14,7 @@ class RemoteMediaMetadata {
     this.initialUserRating,
     this.artist,
     this.album,
+    this.trackNumber,
     this.genres = const [],
     this.mediaSourceId,
     this.container,
@@ -23,8 +24,10 @@ class RemoteMediaMetadata {
     this.resolution,
     this.bitrate,
     this.supportsQualitySelection = true,
+    this.tmdbId,
   });
   final String externalId;
+  final int? tmdbId;
   final String? libraryId,
       libraryName,
       collectionType,
@@ -32,7 +35,7 @@ class RemoteMediaMetadata {
       album,
       mediaSourceId,
       container;
-  final int? durationMs;
+  final int? durationMs, trackNumber;
   final int positionMs;
 
   /// Emby series often report a percentage without a runtime or position.
@@ -49,6 +52,7 @@ class RemoteMediaMetadata {
   final bool supportsQualitySelection;
   Map<String, dynamic> toJson() => {
     'externalId': externalId,
+    if (tmdbId != null) 'tmdbId': tmdbId,
     'libraryId': libraryId,
     'libraryName': libraryName,
     'collectionType': collectionType,
@@ -61,6 +65,7 @@ class RemoteMediaMetadata {
     'initialUserRating': initialUserRating,
     'artist': artist,
     'album': album,
+    if (trackNumber != null) 'trackNumber': trackNumber,
     'genres': genres,
     'mediaSourceId': mediaSourceId,
     'container': container,
@@ -74,6 +79,7 @@ class RemoteMediaMetadata {
   factory RemoteMediaMetadata.fromJson(Map<String, dynamic> json) =>
       RemoteMediaMetadata(
         externalId: json['externalId'] as String,
+        tmdbId: json['tmdbId'] as int?,
         libraryId: json['libraryId'] as String?,
         libraryName: json['libraryName'] as String?,
         collectionType: json['collectionType'] as String?,
@@ -86,6 +92,7 @@ class RemoteMediaMetadata {
         initialUserRating: (json['initialUserRating'] as num?)?.toDouble(),
         artist: json['artist'] as String?,
         album: json['album'] as String?,
+        trackNumber: json['trackNumber'] as int?,
         genres: (json['genres'] as List?)?.cast<String>() ?? const [],
         mediaSourceId: json['mediaSourceId'] as String?,
         container: json['container'] as String?,

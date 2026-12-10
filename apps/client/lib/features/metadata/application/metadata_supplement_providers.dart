@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../player/playback_diagnostics.dart';
 import '../../health/application/health_providers.dart';
+import '../../health/application/maintenance_task_providers.dart';
 import '../../sources/application/source_providers.dart';
 import '../domain/metadata_supplement_state.dart';
 import 'metadata_supplement_service.dart';
@@ -19,12 +20,21 @@ final metadataSupplementServiceProvider = Provider<MetadataSupplementService>((
     settings: ref.watch(tmdbSettingsRepositoryProvider),
     movie: ref.watch(tmdbMovieServiceProvider),
     series: ref.watch(tmdbSeriesServiceProvider),
-    loadCandidates: () async =>
-        (await ref.read(libraryHealthProvider.future)).metadataGapItems,
+    loadCandidates: () async {
+      final snapshot = await ref.read(libraryHealthProvider.future);
+      final core = snapshot.metadataGaps;
+      return [
+        for (final item in snapshot.inventory.items)
+          if (core.containsKey(item.identity) ||
+              snapshot.detailGaps.containsKey(item.identity))
+            (item: item, detailOnly: !core.containsKey(item.identity)),
+      ];
+    },
     isScanning: () => ref.read(sourceScansProvider.notifier).isBusy,
     onState: (value) {
       if (ref.mounted) {
         ref.read(metadataSupplementProvider.notifier).publish(value);
+        ref.read(libraryMaintenanceProvider).updateMetadata(value);
       }
     },
     onFailure: (error, stack) => PlaybackDiagnostics().begin().failure(
@@ -48,6 +58,19 @@ class MetadataSupplementController extends Notifier<MetadataSupplementState> {
     if (ref.mounted) state = value;
   }
 
-  Future<void> start() => ref.read(metadataSupplementServiceProvider).start();
-  void cancel() => ref.read(metadataSupplementServiceProvider).cancel();
+  Future<void> start() => _start();
+  Future<void> retry(String taskId) => _start(retryTaskId: taskId);
+
+  Future<void> _start({String? retryTaskId}) {
+    final service = ref.read(metadataSupplementServiceProvider);
+    return ref
+        .read(libraryMaintenanceProvider)
+        .runMetadata(
+          start: service.start,
+          cancel: service.cancel,
+          retryTaskId: retryTaskId,
+        );
+  }
+
+  void cancel() => ref.read(libraryMaintenanceProvider).cancelMetadata();
 }

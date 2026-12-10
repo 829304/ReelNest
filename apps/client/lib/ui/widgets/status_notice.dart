@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_feedback.dart';
+
 class StatusNotice extends StatelessWidget {
   const StatusNotice({
     required this.message,
@@ -13,30 +15,10 @@ class StatusNotice extends StatelessWidget {
   final String actionLabel;
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      child: Card(
-        color: Theme.of(context).colorScheme.errorContainer,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                message,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onErrorContainer,
-                ),
-              ),
-              if (onRetry != null) ...[
-                const SizedBox(height: 12),
-                OutlinedButton(onPressed: onRetry, child: Text(actionLabel)),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppInlineNotice(
+    message: message,
+    kind: AppFeedbackKind.error,
+    actionLabel: onRetry == null ? null : actionLabel,
+    onAction: onRetry,
+  );
 }

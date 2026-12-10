@@ -18,7 +18,10 @@ import 'source_wizard_steps.dart';
 
 /// AddMediaSourceWizardSheet.sourceSelection for currently supported sources.
 class SourceKindSheet extends StatefulWidget {
-  const SourceKindSheet({super.key});
+  const SourceKindSheet({this.networkDeviceSupported = false, super.key});
+
+  final bool networkDeviceSupported;
+
   @override
   State<SourceKindSheet> createState() => _SourceKindSheetState();
 }
@@ -58,6 +61,7 @@ class _SourceKindSheetState extends State<SourceKindSheet> {
             for (final kind in [
               MediaSourceKind.localFolder,
               MediaSourceKind.url,
+              if (widget.networkDeviceSupported) MediaSourceKind.networkDevice,
               MediaSourceKind.emby,
               MediaSourceKind.jellyfin,
               MediaSourceKind.plex,
@@ -175,7 +179,9 @@ class _SourceKindCardState extends State<_SourceKindCard> {
                 children: [
                   SizedBox(
                     width: 26,
-                    child: kind == MediaSourceKind.url
+                    child: kind == MediaSourceKind.networkDevice
+                        ? Icon(Icons.lan_outlined, size: 20, color: tint)
+                        : kind == MediaSourceKind.url
                         ? Icon(Icons.link_rounded, size: 20, color: tint)
                         : kind.isRemoteVideoSource
                         ? MediaServerBrandMark(kind: kind, size: 19)
@@ -202,7 +208,9 @@ class _SourceKindCardState extends State<_SourceKindCard> {
                           ),
                         ),
                         Text(
-                          kind.isFileSource
+                          kind == MediaSourceKind.networkDevice
+                              ? 'SMB 共享目录、FTP 或 FTPS'
+                              : kind.isFileSource
                               ? '本机硬盘、移动硬盘或已挂载目录'
                               : kind == MediaSourceKind.url
                               ? '持久保存网络视频地址'

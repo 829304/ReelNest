@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../domain/library_health.dart';
 import '../../../domain/media_source.dart';
@@ -17,9 +18,11 @@ import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../../metadata/application/metadata_supplement_providers.dart';
 import '../../sources/application/source_providers.dart';
+import '../../sources/application/network_device_providers.dart';
 import '../../sources/application/url_video_providers.dart';
 import '../../sources/presentation/url_source_sheet.dart';
 import '../application/health_providers.dart';
+import '../application/maintenance_task_providers.dart';
 import '../../../app/runtime_observations.dart';
 import 'health_overview.dart';
 import '../../sources/presentation/emby_task_center.dart';
@@ -79,6 +82,30 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
     }
   }
 
+  Future<void> _reconnectNetworkSource(MediaSource source) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ref.read(networkDeviceProvider).reconnect(source);
+      ref.invalidate(sourceReachabilityProvider);
+      ref.invalidate(rawLibraryHealthProvider);
+      if (mounted) {
+        showAppToast(
+          context,
+          '${source.name} 已重新挂载，可以继续扫描或播放。',
+          kind: AppFeedbackKind.success,
+        );
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = sourceErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _removeMissing(
     LibraryHealthSnapshot snapshot,
     List<IndexedMedia> items,
@@ -100,19 +127,62 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
       _cleaning = true;
       _error = null;
     });
+    final controller = ref.read(libraryMaintenanceProvider);
     try {
-      final result = await ref
-          .read(missingIndexCleanupProvider)
-          .remove(snapshot, items.map((item) => item.identity).toSet());
+      final result = await controller.removeMissing(
+        snapshot,
+        items.map((item) => item.identity).toSet(),
+      );
+      if (!mounted) return;
       ref.invalidate(rawLibraryHealthProvider);
-      if (mounted) {
-        showAppToast(
-          context,
-          result.removed == 0
-              ? '没有可清理条目。离线、已恢复或状态不明的条目已保留。'
-              : '索引已清理：已移除 ${result.removed} 个失效条目，保留 ${result.retained} 个条目。媒体文件没有被修改。',
-        );
-      }
+      showAppToast(
+        context,
+        result.removed == 0
+            ? '没有可清理条目。离线、已恢复或状态不明的条目已保留。'
+            : '索引已清理：已移除 ${result.removed} 个失效条目，保留 ${result.retained} 个条目。媒体文件没有被修改。',
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = sourceErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _cleaning = false);
+    }
+  }
+
+  Future<void> _keepDuplicate(
+    LibraryHealthSnapshot snapshot,
+    List<IndexedMedia> group,
+    IndexedMedia keeping,
+  ) async {
+    if (_cleaning || group.length < 2) return;
+    final removeCount = group.length - 1;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AppConfirmationDialog(
+        title: '保留“${keeping.title}”，从索引移除同组其余 $removeCount 项？',
+        message:
+            '将从 ReelNest 索引移除同组其余 $removeCount 个顶层版本及其剧集子条目，并随索引删除这些被移除条目的播放记录、评级和手动合集归属。磁盘文件会保留，当前保留项不受影响。重新扫描可让文件再次入库，但无法恢复上述本地记录。',
+        confirmLabel: '保留并移除其余',
+        destructive: true,
+      ),
+    );
+    if (confirmed != true || !mounted || _cleaning) return;
+    setState(() {
+      _cleaning = true;
+      _error = null;
+    });
+    try {
+      final removed = await ref
+          .read(duplicateIndexCleanupProvider)
+          .remove(snapshot: snapshot, group: group, keeping: keeping.identity);
+      if (!mounted) return;
+      ref.invalidate(rawLibraryHealthProvider);
+      showAppToast(
+        context,
+        removed == 0
+            ? '没有可移除的同组条目，请重新检测后再试。'
+            : '已保留“${keeping.title}”，从索引移除 $removed 个同组版本。磁盘文件没有被修改；重新扫描可再次入库，但播放记录、评级和手动合集归属不会恢复。',
+        kind: AppFeedbackKind.success,
+      );
     } catch (error) {
       if (mounted) setState(() => _error = sourceErrorMessage(error));
     } finally {
@@ -188,10 +258,14 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
     final sources = {
       for (final source in snapshot.inventory.sources) source.id: source,
     };
-    return snapshot.metadataGapItems
+    final byIdentity = <MediaIdentity, IndexedMedia>{
+      for (final item in snapshot.metadataGapItems) item.identity: item,
+      for (final item in snapshot.detailGapItems) item.identity: item,
+    };
+    return byIdentity.values
         .where((item) {
           final source = sources[item.identity.sourceId];
-          return source?.kind.isFileSource == true &&
+          return source?.kind.isDirectorySource == true &&
               source!.options.includeInMetadataFetch &&
               const {'movie', 'tvShow', 'anime'}.contains(item.type);
         })
@@ -840,6 +914,12 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
                   return row.header
                       ? Row(
                           children: [
+                            SourceLineIcon(
+                              SourceGlyph.duplicates,
+                              size: 15,
+                              color: palette.secondary,
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 '${row.item.title} · ${row.group.length} 项',
@@ -858,10 +938,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
                             ),
                           ],
                         )
-                      : _healthItemRow(
-                          row.item,
-                          '${row.item.displayType} · ${row.item.year ?? '未知年份'} · ${row.item.identity.localId}',
-                        );
+                      : _duplicateItemRow(snapshot, row.item, row.group);
                 },
               ),
             ),
@@ -913,6 +990,132 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
           child: Text('未发现其他待处理项。', style: TextStyle(fontSize: 11)),
         ),
     ];
+  }
+
+  Widget _duplicateItemRow(
+    LibraryHealthSnapshot snapshot,
+    IndexedMedia item,
+    List<IndexedMedia> group,
+  ) {
+    final description = [
+      _mediaTypeLabel(item.displayType),
+      item.year?.toString(),
+      item.isSeries
+          ? _duplicateSeriesLocation(snapshot, item)
+          : _duplicatePath(snapshot, item),
+    ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
+    final identity = item.identity;
+    final suffix = '${identity.sourceId}-${identity.localId}';
+    return Padding(
+      key: ValueKey('duplicate-item-$suffix'),
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Tooltip(
+              message: description,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.cardTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    description,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              SourceSheetButton(
+                key: ValueKey('duplicate-review-$suffix'),
+                label: '核对',
+                icon: const SourceLineIcon(SourceGlyph.search, size: 13),
+                height: 30,
+                horizontalPadding: 9,
+                onPressed: () => _open(item),
+              ),
+              SourceSheetButton(
+                key: ValueKey('duplicate-keep-$suffix'),
+                label: '保留此项',
+                icon: const SourceLineIcon(SourceGlyph.checkCircle, size: 13),
+                height: 30,
+                horizontalPadding: 9,
+                onPressed: _cleaning
+                    ? null
+                    : () => _keepDuplicate(snapshot, group, item),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _mediaTypeLabel(String type) {
+    try {
+      return SourceMediaType.fromStorage(type).label;
+    } on ArgumentError {
+      return type;
+    }
+  }
+
+  String? _duplicatePath(LibraryHealthSnapshot snapshot, IndexedMedia item) {
+    final relative = item.filePath;
+    if (relative == null || relative.isEmpty) return null;
+    final source = snapshot.configurationSources
+        .where((source) => source.id == item.identity.sourceId)
+        .firstOrNull;
+    if (source?.mediaType == SourceMediaType.privateCollection) {
+      return '路径已隐藏';
+    }
+    if (source == null || !source.kind.isFileSource) return relative;
+    return p.normalize(
+      p.joinAll([source.location, ...p.posix.split(relative)]),
+    );
+  }
+
+  String _duplicateSeriesLocation(
+    LibraryHealthSnapshot snapshot,
+    IndexedMedia item,
+  ) {
+    final source = snapshot.configurationSources
+        .where((source) => source.id == item.identity.sourceId)
+        .firstOrNull;
+    final sourceName = source?.mediaType == SourceMediaType.privateCollection
+        ? '保险库'
+        : source?.name.trim().isNotEmpty == true
+        ? source!.name.trim()
+        : '媒体源';
+    if (source?.mediaType == SourceMediaType.privateCollection) {
+      return '$sourceName · 路径已隐藏';
+    }
+    final directory = item.seriesDirectory;
+    if (source == null || !source.kind.isFileSource) {
+      return directory?.isNotEmpty == true
+          ? '$sourceName · $directory'
+          : '$sourceName · 路径未记录';
+    }
+    final path = directory?.isNotEmpty == true
+        ? p.normalize(
+            p.joinAll([source.location, ...p.posix.split(directory!)]),
+          )
+        : p.normalize(source.location);
+    return '$sourceName · $path';
   }
 
   Widget _healthItemRow(
@@ -972,6 +1175,9 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
   ) {
     final online = !snapshot.offline.contains(source.id);
     final hidden = source.mediaType == SourceMediaType.privateCollection;
+    final canReconnect =
+        source.kind == MediaSourceKind.networkDevice &&
+        ref.watch(networkDeviceSupportedProvider);
     return Tooltip(
       message: hidden ? '路径已隐藏' : source.location,
       child: Container(
@@ -1010,6 +1216,12 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
               online ? const Color(0xFF34C759) : const Color(0xFFD98A00),
             ),
             if (!online) ...[
+              if (canReconnect)
+                _action(
+                  '重新挂载',
+                  SourceGlyph.refresh,
+                  _saving ? null : () => _reconnectNetworkSource(source),
+                ),
               _action(
                 '扫描',
                 SourceGlyph.refresh,

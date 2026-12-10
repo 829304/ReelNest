@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/settings_surfaces.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
+import '../../settings/presentation/library_backup_settings.dart';
 import '../application/health_providers.dart';
+import 'space_cleanup_settings.dart';
 
 /// SettingsView.advancedSettings: ignored count and restore, no new preference.
 class IgnoredHealthSettings extends ConsumerStatefulWidget {
@@ -81,6 +83,8 @@ class _IgnoredHealthSettingsState extends ConsumerState<IgnoredHealthSettings> {
             busyLabel: _busy ? '正在恢复…' : null,
             error: _error != null,
           ),
+          const LibraryBackupSettings(),
+          const SpaceCleanupSettings(),
         ],
       ),
     );

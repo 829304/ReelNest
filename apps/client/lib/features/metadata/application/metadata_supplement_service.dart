@@ -6,9 +6,10 @@ import '../../../domain/media_source.dart';
 import '../../sources/data/source_repository.dart';
 import '../data/tmdb_settings_repository.dart';
 import '../domain/metadata_supplement_state.dart';
-import '../domain/tmdb_models.dart';
 import 'tmdb_video_match_finder.dart';
 import 'tmdb_video_service.dart';
+
+typedef MetadataSupplementCandidate = ({IndexedMedia item, bool detailOnly});
 
 class MetadataSupplementService {
   MetadataSupplementService({
@@ -24,7 +25,7 @@ class MetadataSupplementService {
   final SourceRepository sources;
   final TmdbSettingsRepository settings;
   final TmdbVideoService movie, series;
-  final Future<List<IndexedMedia>> Function() loadCandidates;
+  final Future<List<MetadataSupplementCandidate>> Function() loadCandidates;
   final bool Function() isScanning;
   final void Function(MetadataSupplementState) onState;
   final void Function(Object, StackTrace)? onFailure;
@@ -46,12 +47,19 @@ class MetadataSupplementService {
         updated = 0,
         skipped = 0,
         failed = 0,
-        warnings = 0;
-    void publish({bool running = true, String? message}) {
+        warnings = 0,
+        incomplete = 0;
+    String? failureReason;
+    void publish({
+      bool running = true,
+      bool cancelled = false,
+      String? message,
+    }) {
       if (!_closed) {
         onState(
           MetadataSupplementState(
             running: running,
+            cancelled: cancelled,
             total: total,
             processed: processed,
             updated: updated,
@@ -59,6 +67,7 @@ class MetadataSupplementService {
             failed: failed,
             warningCount: warnings,
             message: message,
+            failureReason: failureReason,
           ),
         );
       }
@@ -74,9 +83,10 @@ class MetadataSupplementService {
         throw const SourceFailure('请先在设置中填写 TMDB API Key 或 Read Access Token。');
       }
       final all = await awaitWithCancellation(token, loadCandidates);
-      final candidates = <IndexedMedia>[];
-      for (final item in all) {
+      final candidates = <MetadataSupplementCandidate>[];
+      for (final candidate in all) {
         token.check();
+        final item = candidate.item;
         if (item.parentId != null ||
             item.remote != null ||
             !(item.type == 'movie' && !item.isSeries ||
@@ -89,9 +99,9 @@ class MetadataSupplementService {
             item.identity.sourceId,
             includeCounts: false,
           );
-          if (source.kind.isFileSource &&
+          if (source.kind.isDirectorySource &&
               source.options.includeInMetadataFetch) {
-            candidates.add(item);
+            candidates.add(candidate);
           }
         } on SourceFailure {
           token.check();
@@ -100,7 +110,8 @@ class MetadataSupplementService {
       total = candidates.length;
       publish();
       if (total == 0) throw const SourceFailure('当前参与元数据拉取的来源中没有可补充的本地影视。');
-      for (final expected in candidates) {
+      for (final candidate in candidates) {
+        final expected = candidate.item;
         token.check();
         try {
           final source = await sources.source(
@@ -109,9 +120,8 @@ class MetadataSupplementService {
           );
           final revision = sources.sourceContentRevision(source.id);
           final service = expected.isSeries ? series : movie;
-          final before = jsonEncode(
-            (await service.metadata(expected.identity))?.toJson(),
-          );
+          final previous = await service.metadata(expected.identity);
+          final before = jsonEncode(previous?.toJson());
           Future<void> validateCommit() async {
             token.check();
             final current = await sources.source(
@@ -169,26 +179,48 @@ class MetadataSupplementService {
           }
 
           await validate();
-          final best = await findTmdbVideoMatch(
-            client: service.client,
-            source: source,
-            item: expected,
-            children: expected.isSeries
-                ? await sources.indexedChildren(expected.identity)
-                : const [],
-            kind: expected.isSeries ? TmdbMediaKind.tv : TmdbMediaKind.movie,
-            settings: config,
-            credential: credential,
-            cancellation: token,
-            onFailure: onFailure,
-          );
-          if (best == null ||
-              best.confidence < config.matchTolerance.videoThreshold) {
+          var selected = previous?.candidate;
+          if (selected == null) {
+            final best = await findTmdbVideoMatch(
+              client: service.client,
+              source: source,
+              item: expected,
+              children: expected.isSeries
+                  ? await sources.indexedChildren(expected.identity)
+                  : const [],
+              kind: service.kind,
+              settings: config,
+              credential: credential,
+              cancellation: token,
+              onFailure: onFailure,
+            );
+            if (best != null &&
+                best.confidence >= config.matchTolerance.videoThreshold) {
+              selected = best.candidate;
+            }
+          }
+
+          if (selected == null) {
             skipped++;
+          } else if (candidate.detailOnly) {
+            final gaps = await service.supplementDetails(
+              expected.identity,
+              expectedTmdbId: selected.id,
+              match: selected,
+              cancellation: token,
+              validate: validate,
+              validateCommit: validateCommit,
+            );
+            if (gaps.length < (previous?.detailGaps.length ?? 4)) {
+              updated++;
+            } else {
+              skipped++;
+            }
+            if (gaps.isNotEmpty) incomplete++;
           } else {
             final result = await service.apply(
               expected.identity,
-              best.candidate,
+              selected,
               cancellation: token,
               validate: validate,
               validateCommit: validateCommit,
@@ -196,12 +228,16 @@ class MetadataSupplementService {
             );
             updated++;
             warnings += result.warnings.length;
+            if (result.detailGaps.isNotEmpty) incomplete++;
           }
         } on ScanCancelled {
           rethrow;
         } catch (error, stack) {
           token.check();
           onFailure?.call(error, stack);
+          failureReason ??= error is SourceFailure
+              ? error.message
+              : '部分影视资料读取或保存失败。';
           failed++;
         }
         processed++;
@@ -209,10 +245,12 @@ class MetadataSupplementService {
       }
       publish(
         running: false,
-        message: '已补充 $updated 项，跳过 $skipped 项，失败 $failed 项，警告 $warnings 项。',
+        message:
+            '已补充 $updated 项，跳过 $skipped 项，失败 $failed 项，警告 $warnings 项。'
+            '${incomplete == 0 ? '' : 'TMDB 暂未提供 $incomplete 项的全部详情资料。'}',
       );
     } on ScanCancelled {
-      publish(running: false, message: '补充已取消，已完成的资料保留。');
+      publish(running: false, cancelled: true, message: '补充已取消，已完成的资料保留。');
     } catch (error, stack) {
       onFailure?.call(error, stack);
       publish(

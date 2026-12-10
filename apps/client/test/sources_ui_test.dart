@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/app/reelnest_app.dart';
-import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/app/service_providers.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_scan.dart';
@@ -13,8 +12,7 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/directory_access.dart';
 import 'package:reelnest/sources/source_adapter.dart';
 import 'package:reelnest/storage/library_database.dart';
-import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
-import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
+import 'package:reelnest/features/music/presentation/music_library_page.dart';
 
 void main() {
   testWidgets(
@@ -90,7 +88,6 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       final files = _Files();
-      final player = _Player();
       final repository = SourceRepository(
         database: LibraryDatabase(NativeDatabase.memory()),
         adapters: {MediaSourceKind.localFolder: files},
@@ -100,7 +97,6 @@ void main() {
         ProviderScope(
           overrides: [
             sourceRepositoryProvider.overrideWithValue(repository),
-            playbackLauncherProvider.overrideWithValue(player),
             directoryAccessProvider.overrideWithValue(_Picker()),
             serverRepositoryProvider.overrideWith(
               (ref) => throw StateError(
@@ -154,41 +150,9 @@ void main() {
       final firstSource = (await repository.sources()).first;
       await tester.tap(find.byKey(ValueKey('source-browse-${firstSource.id}')));
       await tester.pumpAndSettle();
-      expect(find.byType(LocalMediaCard), findsOneWidget);
-      await tester.tap(find.byType(LocalMediaCard));
-      // Route/data frames create the native File.exists future. Allow real I/O
-      // between frames rather than spinning only Flutter's fake test clock.
-      for (var frame = 0; frame < 20; frame++) {
-        await tester.pump(const Duration(milliseconds: 100));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        if (find.byType(LocalMediaDetailPage).evaluate().isNotEmpty &&
-            find.byType(CircularProgressIndicator).evaluate().isEmpty &&
-            find.text('文件').evaluate().isNotEmpty) {
-          break;
-        }
-      }
-      await tester.pumpAndSettle();
-      expect(find.byType(LocalMediaDetailPage), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is SelectableText &&
-              widget.data!.replaceAll('\\', '/').endsWith('/movies/local.mp4'),
-        ),
-        findsOneWidget,
-      );
-      await tester.ensureVisible(find.text('播放'));
-      await tester.tap(find.text('播放'));
-      await tester.pumpAndSettle();
-      expect(player.opened.single.localId, 'movies/local.mp4');
-      expect(
-        player.opened.single.sourceId,
-        (await repository.sources()).first.id,
-      );
-      await tester.tap(find.text('返回'));
-      await tester.pumpAndSettle();
+      expect(find.byType(MusicLibraryPage), findsOneWidget);
+      expect(find.text('本地歌曲'), findsOneWidget);
+      expect(find.byKey(const ValueKey('music-track-list')), findsOneWidget);
       tester.view.physicalSize = const Size(320, 640);
       tester.platformDispatcher.textScaleFactorTestValue = 1.5;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -231,20 +195,14 @@ class _Files implements SourceAdapter {
     scanned.add(source.location);
     yield const ScanCatalogued(1);
     yield ScanFileProcessed(
-      path: 'film.mp4',
+      path: 'song.mp3',
       item: IndexedMedia(
-        identity: (sourceId: source.id, localId: 'movies/local.mp4'),
-        title: '本地影片',
-        type: 'homeVideo',
+        identity: (sourceId: source.id, localId: 'music/local.mp3'),
+        title: '本地歌曲',
+        type: 'music',
         bytes: 1024,
         modified: DateTime.utc(2026),
       ),
     );
   }
-}
-
-class _Player implements PlaybackLauncher {
-  final opened = <MediaIdentity>[];
-  @override
-  Future<void> open(MediaIdentity identity) async => opened.add(identity);
 }

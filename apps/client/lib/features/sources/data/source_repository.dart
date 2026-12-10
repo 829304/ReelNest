@@ -11,15 +11,21 @@ import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../domain/media_source.dart';
+import '../../../domain/smb_location.dart';
+import '../../../platform/windows_smb_connection.dart';
 import '../../../domain/remote_media_metadata.dart';
 import '../../../domain/remote_media_policy.dart';
 import '../../../domain/library_health.dart';
 import '../../../domain/source_media_type.dart';
 import '../../../domain/source_options.dart';
 import '../../../domain/source_scan.dart';
+import '../../metadata/data/tmdb_artwork_store.dart';
+import '../../settings/domain/local_cover_settings.dart';
+import 'local_video_cover_generator.dart';
 import '../../../domain/source_add_result.dart';
 import '../../../sources/source_adapter.dart';
 import '../../../sources/filesystem/file_source_adapter.dart';
+import '../../../sources/ftp/ftp_source_adapter.dart';
 import '../../../platform/directory_safety.dart';
 import '../../../storage/library_database.dart';
 import '../../playback/data/playback_repository.dart';
@@ -52,10 +58,12 @@ class SourceRepository {
     required this.database,
     required this.adapters,
     DirectoryIdentityLookup? identityLookup,
+    this.localCovers,
   }) : identityLookup = identityLookup ?? directoryIdentity,
        _explicitIdentityLookup = identityLookup != null;
 
   final LibraryDatabase database;
+  final LocalVideoCoverGenerator? localCovers;
   final Map<MediaSourceKind, SourceAdapter> adapters;
   final DirectoryIdentityLookup identityLookup;
   final bool _explicitIdentityLookup;
@@ -89,7 +97,11 @@ class SourceRepository {
       adapters[kind] ?? (throw SourceFailure('${kind.label} 尚未接入。'));
 
   String _locationKey(String location) =>
-      Platform.isWindows ? location.toLowerCase() : location;
+      Platform.isWindows &&
+          !location.startsWith('ftp://') &&
+          !location.startsWith('ftps://')
+      ? location.toLowerCase()
+      : location;
 
   void _changed({Iterable<String>? sourceIds, bool configuration = true}) {
     if (_closed) return;
@@ -220,11 +232,42 @@ class SourceRepository {
     );
   });
 
+  /// Only load local, top-level rows that could match the displayed group.
+  /// The maintenance caller reads this in the same transaction as deletion.
+  Future<LibraryInventory> localDuplicateInventory(IndexedMedia item) async {
+    final sourceList = await sources(includeCounts: false);
+    final rows = await database
+        .customSelect(
+          '''
+      SELECT media.* FROM media
+      WHERE source_id IN (SELECT value FROM json_each(?))
+        AND parent_id IS NULL AND type = ? AND year IS ?
+      ''',
+          variables: [
+            Variable(
+              jsonEncode([
+                for (final source in sourceList)
+                  if (source.kind.isFileSource) source.id,
+              ]),
+            ),
+            Variable(item.type),
+            Variable<int>(item.year),
+          ],
+        )
+        .get();
+    return (sources: sourceList, items: rows.map(_media).toList());
+  }
+
   DateTime _date(int milliseconds) =>
       DateTime.fromMillisecondsSinceEpoch(milliseconds, isUtc: true);
 
   Future<bool> isReachable(MediaSource source) async {
     if (source.kind == MediaSourceKind.url) return true;
+    if (source.kind == MediaSourceKind.ftp) {
+      final adapter = adapters[source.kind];
+      return adapter is FtpSourceAdapter &&
+          await adapter.isSourceReachable(source);
+    }
     if (!source.kind.isFileSource) {
       return false; // Remote reachability is owned by its connection service.
     }
@@ -234,7 +277,13 @@ class SourceRepository {
 
   Future<bool> isSafeDirectory(MediaSource source) async =>
       source.accessIdentity != null &&
-      await identityLookup(source.location) == source.accessIdentity;
+      await _directoryIdentity(source.kind, source.location) ==
+          source.accessIdentity;
+
+  Future<String?> _directoryIdentity(MediaSourceKind kind, String path) =>
+      kind == MediaSourceKind.networkDevice && !_explicitIdentityLookup
+      ? windowsSmbDirectoryIdentity(path)
+      : identityLookup(path);
 
   bool _tracksIdentity(MediaSourceKind kind) =>
       kind.isFileSource &&
@@ -264,10 +313,18 @@ class SourceRepository {
     if (normalizedName.isEmpty) {
       throw const SourceFailure('请输入来源名称。');
     }
-    final root = kind.isRemoteVideoSource
+    final validated = kind.isRemoteVideoSource
         ? _mediaServerLocation(location, kind)
         : await _adapter(kind).validateLocation(location);
-    final identity = _tracksIdentity(kind) ? await identityLookup(root) : null;
+    final root = kind == MediaSourceKind.networkDevice
+        ? _validateNetworkLocation(location, validated)
+        : validated;
+    final identity = _tracksIdentity(kind)
+        ? await _directoryIdentity(kind, root)
+        : null;
+    if (kind == MediaSourceKind.networkDevice && identity == null) {
+      throw const SourceFailure('无法确认共享目录的卷标识，请检查共享状态和读取权限。');
+    }
     final id = sourceId ?? _newId();
     final now = DateTime.now().toUtc().millisecondsSinceEpoch;
     await database.transaction(() async {
@@ -462,9 +519,24 @@ class SourceRepository {
     }
   }
 
+  String _validateNetworkLocation(String selected, String resolved) {
+    final expected = SmbLocation.fromDirectory(selected);
+    final actual = SmbLocation.fromDirectory(resolved);
+    if (!expected.sameDirectory(actual)) {
+      throw const SourceFailure('所选 SMB 目录实际指向其他位置，请选择共享中的真实目录。');
+    }
+    return actual.directory;
+  }
+
   Future<void> relocate(String id, String location) async {
     _requireIdle(id);
     final existing = await source(id);
+    if (existing.kind == MediaSourceKind.ftp) {
+      throw const SourceFailure('FTP 来源的连接地址需要重新添加。');
+    }
+    if (existing.kind == MediaSourceKind.networkDevice) {
+      throw const SourceFailure('请从媒体源的「重新挂载」恢复 SMB 连接。');
+    }
     final root = await _adapter(existing.kind).validateLocation(location);
     final identity = _tracksIdentity(existing.kind)
         ? await identityLookup(root)
@@ -567,7 +639,11 @@ class SourceRepository {
 
   /// Index-only removal, gated against scans/other maintenance. Children are
   /// removed before parents; no filesystem or remote deletion occurs here.
-  Future<int> removeIndexedItems(Set<MediaIdentity> requested) async {
+  /// Revalidation reads the selected rows in the same deletion transaction.
+  Future<int> removeIndexedItems(
+    Set<MediaIdentity> requested, {
+    Future<void> Function(List<IndexedMedia>)? revalidate,
+  }) async {
     if (_closed) throw const SourceFailure('媒体库已关闭。');
     _requireNoMaintenance();
     if (_scans.isNotEmpty) throw const SourceFailure('请先取消扫描并等待结束。');
@@ -592,6 +668,7 @@ class SourceRepository {
         if (requested.any((id) => !byId.containsKey(id))) {
           throw const SourceFailure('部分内容已移除，请刷新后重试。');
         }
+        if (revalidate != null) await revalidate(selected);
         final children = <MediaIdentity, List<IndexedMedia>>{};
         for (final item in selected) {
           if (item.parentId != null) {
@@ -616,7 +693,8 @@ class SourceRepository {
         for (final id in requested) {
           visit(id);
         }
-        await PlaybackRepository(database).clearHistory(ordered);
+        await PlaybackRepository(database)
+            .clearHistory(ordered, publishTrakt: false);
         var count = 0;
         for (final id in ordered) {
           count += await database.customUpdate(
@@ -799,6 +877,30 @@ class SourceRepository {
   static IndexedMedia decodeIndexedRow(Map<String, dynamic> row) =>
       _indexedMediaFromSql(row);
 
+  Future<bool> isVaultMedia(MediaIdentity identity) async {
+    final row = await database
+        .customSelect(
+          '''
+      WITH RECURSIVE ancestry(id, type, parent_id) AS (
+        SELECT local_id, type, parent_id FROM media WHERE source_id=? AND local_id=?
+        UNION
+        SELECT m.local_id, m.type, m.parent_id FROM media m
+        JOIN ancestry a ON a.parent_id=m.local_id WHERE m.source_id=?
+      )
+      SELECT EXISTS(SELECT 1 FROM sources WHERE id=? AND media_type IN ('private','privateCollection'))
+        OR EXISTS(SELECT 1 FROM ancestry WHERE type IN ('private','privateCollection')) AS hidden
+      ''',
+          variables: [
+            Variable(identity.sourceId),
+            Variable(identity.localId),
+            Variable(identity.sourceId),
+            Variable(identity.sourceId),
+          ],
+        )
+        .getSingle();
+    return row.read<int>('hidden') != 0;
+  }
+
   Future<IndexedMedia> media(MediaIdentity identity) async {
     final row = await database
         .customSelect(
@@ -897,6 +999,7 @@ class SourceRepository {
     MediaSource expected,
     List<IndexedMedia> items, {
     required ScanCancellation cancellation,
+    bool fillMusicTrackNumbers = false,
   }) async {
     cancellation.check();
     if (_closed || _indexMaintenance) {
@@ -921,24 +1024,66 @@ class SourceRepository {
         throw const SourceFailure('媒体库已重新同步，请刷新后重试。');
       }
       final existing = <String>{};
+      final withoutTrackNumbers = <String>{};
       // Check only this page's identities, not every row in a large local index.
       for (var start = 0; start < items.length; start += 250) {
         final page = items.skip(start).take(250).toList();
         final placeholders = List.filled(page.length, '?').join(',');
         final rows = await database
             .customSelect(
-              'SELECT local_id FROM media WHERE source_id = ? AND local_id IN ($placeholders)',
+              fillMusicTrackNumbers
+                  ? '''SELECT m.local_id, json_type(r.value, '\$.trackNumber') AS music_track_number_type
+                      FROM media m LEFT JOIN remote_media_metadata r USING (source_id, local_id)
+                      WHERE m.source_id=? AND m.local_id IN ($placeholders)'''
+                  : 'SELECT local_id FROM media WHERE source_id = ? AND local_id IN ($placeholders)',
               variables: [
                 Variable(current.id),
                 ...page.map((i) => Variable(i.identity.localId)),
               ],
             )
             .get();
-        existing.addAll(rows.map((r) => r.read<String>('local_id')));
+        for (final row in rows) {
+          final id = row.read<String>('local_id');
+          existing.add(id);
+          if (fillMusicTrackNumbers &&
+              row.readNullable<String>('music_track_number_type') == null) {
+            withoutTrackNumbers.add(id);
+          }
+        }
       }
-      final missing = items
-          .where((i) => existing.add(i.identity.localId))
-          .toList();
+      if (fillMusicTrackNumbers) {
+        // Foreground audio can enrich existing scans without replacing trace,
+        // changing membership, or republishing an older whole snapshot.
+        for (final item in items) {
+          if (item.type != 'music' ||
+              !withoutTrackNumbers.remove(item.identity.localId)) {
+            continue;
+          }
+          cancellation.check();
+          final changed = await database.customUpdate(
+            '''UPDATE remote_media_metadata SET value=json_set(value, '\$.trackNumber', ?)
+              WHERE source_id=? AND local_id=? AND json_type(value, '\$.trackNumber') IS NULL
+              AND EXISTS (SELECT 1 FROM media m
+                WHERE m.source_id=remote_media_metadata.source_id AND
+                  m.local_id=remote_media_metadata.local_id AND m.type='music')''',
+            variables: [
+              Variable<int>(item.remote!.trackNumber),
+              Variable(current.id),
+              Variable(item.identity.localId),
+            ],
+          );
+          if (changed != 0 && item.posterPath != null) {
+            await database.customStatement(
+              'UPDATE media SET poster_path=? WHERE source_id=? AND local_id=? AND poster_path IS NULL',
+              [item.posterPath, current.id, item.identity.localId],
+            );
+          }
+          added = added || changed != 0;
+        }
+      }
+      final missing = fillMusicTrackNumbers && current.lastScan != null
+          ? const <IndexedMedia>[]
+          : items.where((i) => existing.add(i.identity.localId)).toList();
       cancellation.check();
       if (missing.isEmpty) return;
       await RemoteIndexWriter(database).write(
@@ -1093,8 +1238,22 @@ class SourceRepository {
               token,
               changedPaths,
             );
-      await for (final event in events) {
+      final covers = localCovers;
+      final settings = covers != null && covers.supports(current)
+          ? await covers.readSettings()
+          : null;
+      final enabled =
+          settings != null &&
+          settings.mode != LocalCoverMode.none &&
+          current.options.screenshotFallbackEnabled;
+      final scanned = enabled
+          ? covers!.enrich(events, current, settings, token)
+          : events.map<LocalCoverScanEvent>(
+              (event) => (event: event, cover: null),
+            );
+      await for (final result in scanned) {
         token.check();
+        final event = result.event;
         switch (event) {
           case ScanCatalogued():
             total = event.totalFiles;
@@ -1112,6 +1271,9 @@ class SourceRepository {
                   event.item!,
                   parent: event.parent,
                   sourceType: current.mediaType,
+                  generatedCover: result.cover,
+                  useEpisodePoster: settings != null,
+                  clearGeneratedCover: settings != null && !enabled,
                 );
                 imported++;
               } catch (_) {
@@ -1212,6 +1374,9 @@ class SourceRepository {
     IndexedMedia item, {
     IndexedMedia? parent,
     required SourceMediaType sourceType,
+    required String? generatedCover,
+    required bool useEpisodePoster,
+    required bool clearGeneratedCover,
   }) => database.transaction(() async {
     if (parent != null) {
       if (!parent.isSeries ||
@@ -1219,7 +1384,15 @@ class SourceRepository {
           item.parentId != parent.identity.localId) {
         throw StateError('Invalid series/episode association');
       }
-      await _upsert(runId, parent, identityKind: 'show');
+      await _upsert(
+        runId,
+        parent,
+        identityKind: 'show',
+        fallbackPoster: useEpisodePoster
+            ? item.posterPath ?? generatedCover
+            : null,
+        clearGeneratedCover: clearGeneratedCover,
+      );
     }
     final identityKind = sourceType == SourceMediaType.photo
         ? (item.type == 'photo' ? 'photo' : 'albumvideo')
@@ -1228,13 +1401,21 @@ class SourceRepository {
         : item.type == 'music'
         ? 'music'
         : 'movie';
-    await _upsert(runId, item, identityKind: identityKind);
+    await _upsert(
+      runId,
+      item,
+      identityKind: identityKind,
+      fallbackPoster: generatedCover,
+      clearGeneratedCover: clearGeneratedCover,
+    );
   });
 
   Future<void> _upsert(
     String runId,
     IndexedMedia item, {
     required String identityKind,
+    String? fallbackPoster,
+    bool clearGeneratedCover = false,
   }) async {
     await database.customStatement(
       '''
@@ -1361,6 +1542,24 @@ class SourceRepository {
         : 'CASE WHEN $matched THEN media.$column '
               'WHEN media.identity_kind = excluded.identity_kind '
               'THEN COALESCE(excluded.$column, media.$column) ELSE excluded.$column END';
+    final localCoverPattern = '${TmdbArtworkStore.localCoverPrefix}%';
+    final posterValue = item.remote != null
+        ? 'excluded.poster_path'
+        : '''
+          CASE
+
+            WHEN media.poster_path LIKE '$localCoverPattern'
+              AND (excluded.poster_path IS NOT NULL OR ${clearGeneratedCover ? 1 : 0} = 1)
+              THEN excluded.poster_path
+            WHEN ${fallbackPoster != null && item.posterPath == null ? 1 : 0} = 1
+              THEN CASE
+                WHEN media.poster_path IS NOT NULL AND media.poster_path NOT LIKE '$localCoverPattern'
+                  AND media.identity_kind = excluded.identity_kind THEN media.poster_path
+                ELSE excluded.poster_path
+              END
+            ELSE ${metadataValue('poster_path')}
+          END
+        ''';
     await database.customStatement(
       '''
       INSERT INTO media(source_id, local_id, title, type, bytes, modified, missing,
@@ -1374,7 +1573,7 @@ class SourceRepository {
         season_number = excluded.season_number, episode_number = excluded.episode_number,
         series_directory = excluded.series_directory, is_series = excluded.is_series,
         parent_id = excluded.parent_id, original_title = ${metadataValue('original_title')},
-        overview = ${metadataValue('overview')}, poster_path = ${metadataValue('poster_path')},
+        overview = ${metadataValue('overview')}, poster_path = $posterValue,
         backdrop_path = ${metadataValue('backdrop_path')}, identity_kind = excluded.identity_kind
     ''',
       [
@@ -1392,7 +1591,7 @@ class SourceRepository {
         item.parentId,
         item.originalTitle,
         item.overview,
-        item.posterPath,
+        item.posterPath ?? fallbackPoster,
         item.backdropPath,
         identityKind,
       ],

@@ -9,6 +9,8 @@ import 'package:go_router/go_router.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/api/plex/plex_client.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/features/music/application/emby_music_providers.dart';
+import 'package:reelnest/features/music/application/music_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
@@ -94,6 +96,38 @@ void main() {
       embyConnectionProvider.overrideWithValue(connections),
       embyCachedVideosProvider.overrideWith((_) async => []),
     ],
+  );
+
+  test(
+    'Plex music pages select track type and resolve a playable audio part',
+    () async {
+      server.includeMusic = true;
+      server.catalog['4'] = [
+        '<Track ratingKey="401" type="track" title="夜曲" parentTitle="第七张" '
+            'grandparentTitle="艺术家" index="2" duration="150000">'
+            '<Media id="40" duration="150000"><Part id="41" key="/library/parts/41/audio.mp3" />'
+            '</Media></Track>',
+      ];
+      final source = await connections.connectPlex(
+        server.address,
+        server.token,
+      );
+      final providers = container();
+      addTearDown(providers.dispose);
+      final library = providers.read(embyMusicRepositoryProvider);
+      expect(await library.available(source.id, ScanCancellation()), isTrue);
+      await library.importIfNeeded(source.id, ScanCancellation());
+      final repository = providers.read(musicRepositoryProvider);
+      final track = (await repository.loadRemote(source.id)).tracks.single;
+      expect(track.title, '夜曲');
+      expect(track.trackNumber, 2);
+      final asset = await repository.playableTrack(track.identity);
+      expect(Uri.parse(asset!.path).path, '/plex/library/parts/41/audio.mp3');
+      expect(
+        server.requests.any((r) => r.uri.queryParameters['type'] == '10'),
+        isTrue,
+      );
+    },
   );
 
   Future<void> pumpUntil(

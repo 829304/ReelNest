@@ -292,21 +292,69 @@ void main() {
     expect(tasks.first.progress, isNull);
   });
 
+  test('library maintenance tasks share home ordering without a source', () {
+    final supplement = RuntimeTask(
+      id: 'supplement',
+      group: 'libraryMaintenance',
+      sourceId: '',
+      title: '元数据补充',
+      detail: '已处理 2 / 4 项。',
+      stateTitle: '运行中',
+      active: true,
+      startedAt: _date.add(const Duration(minutes: 1)),
+      progress: .5,
+    );
+    final cleanup = RuntimeTask(
+      id: 'cleanup',
+      group: 'libraryMaintenance',
+      sourceId: '',
+      title: '清理失效索引',
+      detail: '已移除 1 项，保留 2 项。',
+      stateTitle: '已完成',
+      active: false,
+      startedAt: _date,
+      finishedAt: _date.add(const Duration(hours: 1)),
+    );
+    final result = HomeRuntimePolicy.tasks(
+      [
+        cleanup,
+        task('removed', sourceId: 'removed'),
+        task('scan'),
+        task('finished-scan', active: false, finish: _date),
+        supplement,
+      ],
+      [source('local')],
+    );
+    expect(result.map((item) => item.id), [
+      'supplement',
+      'scan',
+      'cleanup',
+      'finished-scan',
+    ]);
+    expect(result.first.title, supplement.title);
+    expect(result.first.detail, supplement.detail);
+    expect(result.first.progress, .5);
+    expect(result[2].title, cleanup.title);
+    expect(result[2].finishedAt, cleanup.finishedAt);
+    expect(HomeRuntimePolicy.tasks([supplement], []).single.id, 'supplement');
+  });
+
   test('private source/item tasks redact titles and paths; removed sources disappear', () {
     final result = HomeRuntimePolicy.tasks(
       [
         task('private', sourceId: 'vault'),
         task('item', cache: true, hidden: true),
         task('removed', sourceId: 'removed'),
+        task('global-private', sourceId: '', hidden: true),
       ],
       [
         source('local'),
         source('vault', type: SourceMediaType.privateCollection),
       ],
     );
-    expect(result.length, 2);
+    expect(result.length, 3);
     expect(result.every((t) => t.detail == '任务正在后台处理。'), true);
-    expect(result.map((t) => t.title), containsAll(['完整扫描', '视频缓存']));
+    expect(result.map((t) => t.title), containsAll(['完整扫描', '视频缓存', '后台任务']));
   });
 
   test(

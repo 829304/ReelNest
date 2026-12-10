@@ -54,7 +54,7 @@ class HomeRepository {
   final SourceRepository sources;
 
   static bool accepts(MediaSource source) =>
-      (source.kind.isFileSource ||
+      (source.kind.isDirectorySource ||
           source.kind.isRemoteVideoSource ||
           source.kind == MediaSourceKind.url) &&
       !{
@@ -105,8 +105,7 @@ class HomeRepository {
 
   static const _publicVideoFrom = '''FROM sources src
     CROSS JOIN media m INDEXED BY media_parent ON m.source_id = src.id''';
-  static const _publicVideoWhere =
-      '''src.kind IN ('localFolder','removableDrive','mountedNas','url')
+  static const _publicVideoWhere = '''src.kind IN ('localFolder','removableDrive','mountedNas','networkDevice','ftp','url')
     AND src.media_type NOT IN ('music','photo','private','privateCollection')
     AND m.parent_id IS NULL
     AND m.type IN ('movie','tvShow','anime','documentary','variety','homeVideo','other')''';

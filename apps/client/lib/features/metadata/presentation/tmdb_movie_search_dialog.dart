@@ -251,7 +251,16 @@ class _TmdbSearchDialogState extends ConsumerState<TmdbSearchDialog> {
           ? ref.read(tmdbMovieServiceProvider)
           : ref.read(tmdbSeriesServiceProvider);
       final result = await service.apply(widget.identity, candidate);
-      if (mounted) Navigator.of(context).pop(result);
+      if (mounted) {
+        ref.invalidate(
+          tmdbDetailSupplementProvider((
+            identity: widget.identity,
+            kind: widget.kind,
+            tmdbId: candidate.id,
+          )),
+        );
+        Navigator.of(context).pop(result);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {

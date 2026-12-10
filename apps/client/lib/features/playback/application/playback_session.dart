@@ -50,6 +50,8 @@ import '../domain/video_frame_preview.dart';
 import '../domain/transient_playback_target.dart';
 import '../../../platform/transient_file_access.dart';
 import 'transient_playback_resolver.dart';
+import '../../../sources/ftp/ftp_playback_proxy.dart';
+import '../../sources/data/ftp_source_repository.dart';
 import '../domain/video_subtitle_settings.dart';
 import 'video_frame_preview_cache.dart';
 import '../domain/online_subtitle.dart';
@@ -73,6 +75,7 @@ class PlaybackSession extends ChangeNotifier {
     this.remoteReportInterval = const Duration(seconds: 15),
     this.waitForSurface,
     this.diagnostics,
+    this.authorizeVault,
     Future<List<String>> Function()? subtitleFonts,
     VideoPreviewGenerator? previewGenerator,
     VideoScreenshotStore? screenshotStore,
@@ -87,6 +90,17 @@ class PlaybackSession extends ChangeNotifier {
        _onlineService = onlineSubtitleService ?? OnlineSubtitleService(),
        _providedOnlineSettings = onlineSubtitleSettings,
        _onlineStore = onlineSubtitleStore ?? OnlineSubtitleStore();
+  final Future<bool> Function(MediaIdentity)? authorizeVault;
+  bool _openingPrivate = false;
+  bool _playingPrivate = false;
+  bool get hasPrivateMedia => _openingPrivate || _playingPrivate;
+
+  void pausePrivatePlayback() {
+    _checkpoint?.cancel();
+    final current = engine;
+    if (current != null) unawaited(current.pause().catchError((Object _) {}));
+  }
+
   final OnlineSubtitleService _onlineService;
   final OnlineSubtitleSettingsRepository? _providedOnlineSettings;
   late final onlineSubtitleSettings =
@@ -613,6 +627,7 @@ class PlaybackSession extends ChangeNotifier {
   TransientPlaybackTarget? _transientTarget;
   TransientPlaybackTarget? _failedTransientTarget;
   TransientFileAccess? _fileAccess;
+  FtpPlaybackProxy? _ftpPlayback;
   bool get transient => item != null && isTransientPlayback(item!.identity);
   TransientPlaybackTarget? get transientTarget =>
       _transientTarget ?? (engine == null ? _failedTransientTarget : null);
@@ -880,6 +895,7 @@ class PlaybackSession extends ChangeNotifier {
     VideoEngine? candidate;
     String? candidateLease;
     TransientFileAccess? candidateAccess;
+    FtpPlaybackProxy? candidateFtp;
     final requestedTarget =
         transientTarget ??
         (item?.identity == identity ? _transientTarget : null);
@@ -898,12 +914,23 @@ class PlaybackSession extends ChangeNotifier {
         );
         await target.validate();
         target = target.withBookmark(candidateAccess.bookmark);
+        final private = await vaultFileIdentity(sources, target.location);
+        if (private != null) {
+          _openingPrivate = await authorizeVault?.call(private) ?? false;
+          if (!_openingPrivate) {
+            throw const SourceFailure('请先解锁保险库。');
+          }
+        }
         final indexed = await indexedFileIdentity(sources, target.location);
         if (indexed != null) {
           identity = indexed;
           target = null;
         }
       }
+      if (target == null && !_openingPrivate) {
+        _openingPrivate = await authorizeVault?.call(identity) ?? false;
+      }
+      if (_closed || _closing != null) return;
       final selected = target?.item ?? await sources.media(identity);
       final source = target != null
           ? null
@@ -1014,17 +1041,17 @@ class PlaybackSession extends ChangeNotifier {
         trace?.stage(target.local ? 'local_resource' : 'stream_resource');
         resource = target.location;
         localPath = target.local ? target.location : null;
-      } else if (source!.kind.isFileSource) {
+      } else if (source!.kind == MediaSourceKind.ftp) {
+        trace?.stage('ftp_resource');
+        candidateFtp = await openIndexedFtpPlayback(source, selected);
+        resource = candidateFtp.uri.toString();
+      } else if (source.kind.isFileSource) {
         trace?.stage('local_resource');
-        localPath = p.normalize(
-          p.joinAll([source.location, ...p.posix.split(identity.localId)]),
+        resource = localPath = await resolveIndexedVideoPath(
+          sources,
+          source,
+          identity,
         );
-        if (!p.isWithin(source.location, localPath) ||
-            !await sources.isReachable(source) ||
-            !await File(localPath).exists()) {
-          throw const SourceFailure('媒体文件不存在，可能是 NAS 未挂载、移动硬盘断开，或文件已被移动。');
-        }
-        resource = localPath;
       } else if (source.kind == MediaSourceKind.url ||
           (source.kind.isRemoteVideoSource && emby != null)) {
         ({String path, String lease})? cached;
@@ -1241,7 +1268,9 @@ class PlaybackSession extends ChangeNotifier {
             isTransientPlayback(selected.identity) &&
             item?.identity == selected.identity,
       );
+      if (_closed || _closing != null) return;
       engine = current;
+      _playingPrivate = _openingPrivate;
       _trace = trace;
       candidate = null;
       item = selected;
@@ -1249,6 +1278,8 @@ class PlaybackSession extends ChangeNotifier {
       _failedTransientTarget = null;
       _fileAccess = candidateAccess;
       candidateAccess = null;
+      _ftpPlayback = candidateFtp;
+      candidateFtp = null;
       keyboardShortcuts = nextKeyboardShortcuts;
       onlineSubtitleResults = const [];
       onlineSubtitleError = null;
@@ -1405,7 +1436,7 @@ class PlaybackSession extends ChangeNotifier {
       if (previous != null && engine == previous) {
         _trace = previousTrace;
         transitionMessage = message;
-        if (wasPlaying && !clock.completed) {
+        if (wasPlaying && !clock.completed && _closing == null) {
           try {
             await previous.play();
           } catch (_) {
@@ -1435,10 +1466,12 @@ class PlaybackSession extends ChangeNotifier {
       }
       trace?.event('open_finished');
       try {
+        await candidateFtp?.close();
         await candidateAccess?.release();
       } catch (error, stack) {
         trace?.failure('file_access_release_failed', error, stack);
       }
+      _openingPrivate = false;
       loading = false;
       previewFrames.attach(_previewResource);
       _updateMarkerSkip();
@@ -2627,8 +2660,11 @@ class PlaybackSession extends ChangeNotifier {
       engine = null;
       final access = _fileAccess;
       _fileAccess = null;
+      final ftp = _ftpPlayback;
+      _ftpPlayback = null;
       _transientTarget = null;
       try {
+        await ftp?.close();
         await access?.release();
       } catch (error, stack) {
         _trace?.failure('file_access_release_failed', error, stack);

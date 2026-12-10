@@ -1466,6 +1466,127 @@ void main() {
     expect(await sidecar.readAsString(), subtitle);
   });
 
+  test('一键清理报告实际回收字节，并保留活动缓存与外部文件', () async {
+    final root = await cache.videoRoot();
+    final database = sources.database;
+
+    Future<void> addItem(String id) => database.customStatement(
+      '''INSERT INTO media (source_id, local_id, title, type, bytes, modified, identity_kind)
+         VALUES (?, ?, ?, 'movie', 10, 0, 'remote')''',
+      [source.id, id, id],
+    );
+    Future<File> bundle({
+      String? item,
+      required int bytes,
+      int accessed = 1,
+    }) async {
+      final token = newEmbyIdentity();
+      final file = File(p.join(root.path, 'objects', token, 'video.mp4'));
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(List.filled(bytes, 42));
+      if (item != null) {
+        await database.customStatement(
+          'INSERT INTO video_disk_cache VALUES (?,?,?,?,?,?,?,?,?,?)',
+          [
+            source.id,
+            item,
+            token,
+            root.path,
+            'video.mp4',
+            bytes,
+            'source',
+            '原画',
+            0,
+            accessed,
+          ],
+        );
+      }
+      return file;
+    }
+
+    const itemIds = ['old', 'leased', 'recent', 'missing'];
+    for (final id in itemIds) {
+      await addItem(id);
+    }
+    final old = await bundle(item: 'old', bytes: 10);
+    final leased = await bundle(item: 'leased', bytes: 8);
+    final recent = await bundle(item: 'recent', bytes: 6, accessed: 5);
+    final missing = await bundle(item: 'missing', bytes: 3);
+    await missing.delete();
+    final orphan = await bundle(bytes: 4);
+    final unrelated = File(
+      p.join(root.path, 'objects', newEmbyIdentity(), 'my-movie.mkv'),
+    );
+    await unrelated.parent.create(recursive: true);
+    await unrelated.writeAsString('original');
+    final backups = await Directory(
+      p.join(directory.path, 'userdata', 'library', 'backups'),
+    ).create(recursive: true);
+    final backup = await File(p.join(backups.path, 'snapshot.sqlite'))
+        .writeAsString('backup');
+    final stagingToken = newEmbyIdentity();
+    final staging = File(
+      p.join(root.path, '.staging', stagingToken, 'video.mp4'),
+    );
+    await staging.parent.create(recursive: true);
+    await staging.writeAsBytes([1, 2, 3]);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await database.customStatement(
+      'INSERT INTO video_cache_staging VALUES (?,?,?)',
+      [stagingToken, root.path, now],
+    );
+    await database.customStatement(
+      'INSERT INTO video_cache_leases VALUES (?,?,?)',
+      ['fixture-player', p.basename(leased.parent.path), now + 60000],
+    );
+    await database.customStatement(
+      'INSERT INTO playback_states VALUES (?,?,?,?,?,?)',
+      [source.id, 'old', 10, 10, 1, 0],
+    );
+    await database.customStatement(
+      'INSERT INTO playback_states VALUES (?,?,?,?,?,?)',
+      [source.id, 'recent', 1, 10, 0, now],
+    );
+    await database.customStatement(
+      'INSERT INTO player_preferences VALUES (?,?)',
+      ['global.videoCacheSizeLimitGB', '${14 / (1024 * 1024 * 1024)}'],
+    );
+    final artwork = await cache.imageRoot();
+
+    expect(await cache.organizeVideoCache(), (
+      staleRecords: 1,
+      orphanBundles: 2,
+      overLimit: 1,
+      reclaimedBytes: 14,
+    ));
+    expect(await cache.removeEmptyArtworkCache(), 1);
+    expect(await artwork.exists(), isFalse);
+    expect(await old.exists(), isFalse);
+    expect(await orphan.exists(), isFalse);
+    expect(await missing.parent.exists(), isFalse);
+    expect(await leased.exists(), isTrue);
+    expect(await recent.exists(), isTrue);
+    expect(await staging.readAsBytes(), [1, 2, 3]);
+    expect(await unrelated.readAsString(), 'original');
+    expect(await backup.readAsString(), 'backup');
+    expect(
+      (await cache.entries()).map((entry) => entry.identity.localId),
+      unorderedEquals(['leased', 'recent']),
+    );
+
+    final populated = await cache.imageRoot();
+    final cover = await File(p.join(populated.path, newEmbyIdentity()))
+        .writeAsBytes([1]);
+    expect(await cache.removeEmptyArtworkCache(), 0);
+    expect(await cover.exists(), isTrue);
+    expect(await cache.organizeVideoCache(), (
+      staleRecords: 0,
+      orphanBundles: 0,
+      overLimit: 0,
+      reclaimedBytes: 0,
+    ));
+  });
+
   test('D2: abandoned staging is recognizable and removed after its protection expires', () async {
     final root = await cache.videoRoot();
     final token = newEmbyIdentity();

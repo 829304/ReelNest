@@ -27,6 +27,13 @@ class EmbyItemMapper {
     final rating = RemoteRatingPolicy.normalizedProviderRating(
       dto.data['CommunityRating'] as num?,
     );
+    final providers = dto.data['ProviderIds'];
+    final tmdb = providers is Map
+        ? int.tryParse(
+            (providers['Tmdb'] ?? providers['TMDB'] ?? providers['tmdb'])
+                .toString(),
+          )
+        : null;
     final parent = dto.type == 'episode'
         ? dto.text('SeriesId') ?? dto.text('ParentId')
         : null;
@@ -43,12 +50,17 @@ class EmbyItemMapper {
       episodeNumber: dto.type == 'episode' ? dto.integer('IndexNumber') : null,
       originalTitle: dto.text('OriginalTitle'),
       overview: dto.text('Overview'),
-      posterPath: dto.hasPoster ? dto.text('PosterReference') ?? dto.id : null,
+      posterPath: dto.hasPoster
+          ? dto.text('PosterReference') ?? dto.id
+          : type == 'music' && dto.data['AlbumPrimaryImageTag'] is String
+          ? dto.text('AlbumId')
+          : null,
       backdropPath: dto.hasBackdrop
           ? dto.text('BackdropReference') ?? dto.id
           : null,
       remote: RemoteMediaMetadata(
         externalId: dto.id,
+        tmdbId: tmdb != null && tmdb > 0 ? tmdb : null,
         supportsQualitySelection:
             dto.data['SupportsQualitySelection'] as bool? ?? true,
         libraryId: library?.id,
@@ -67,6 +79,7 @@ class EmbyItemMapper {
         initialUserRating: (dto.data['InitialUserRating'] as num?)?.toDouble(),
         artist: (dto.data['Artists'] as List?)?.firstOrNull as String?,
         album: dto.text('Album'),
+        trackNumber: type == 'music' ? dto.integer('IndexNumber') : null,
         genres: List.unmodifiable(
           (dto.data['Genres'] as List?)?.cast<String>() ?? const <String>[],
         ),

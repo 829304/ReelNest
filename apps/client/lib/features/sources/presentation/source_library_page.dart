@@ -23,12 +23,16 @@ import '../../collections/application/smart_video_collection_providers.dart';
 import '../../collections/application/smart_video_collection_ui_providers.dart';
 import '../../collections/presentation/smart_video_collection_editor.dart';
 import '../../library/application/video_preferences_provider.dart';
+import '../../music/application/music_providers.dart';
+import '../../music/domain/music_library.dart';
+import '../../music/presentation/music_library_page.dart';
 import '../../playback/application/playback_providers.dart';
 import '../application/emby_library_providers.dart';
 import '../application/emby_providers.dart';
 import '../application/local_library_providers.dart';
 import '../application/public_video_library_providers.dart';
 import '../application/source_providers.dart';
+import '../../vault/presentation/vault_page.dart';
 import '../application/url_video_providers.dart';
 import '../domain/emby_library.dart';
 import 'emby_detail_extras.dart';
@@ -100,6 +104,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
   int _generation = 0;
   bool _selectionMode = false, _batchBusy = false;
   bool _collectionOrder = true;
+  String? _musicSourceId;
 
   EmbyVideoDestination get _destination => (
     sourceId: widget.sourceId,
@@ -153,6 +158,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       _selectionMode = false;
       _selected.clear();
       _collectionOrder = true;
+      _musicSourceId = null;
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _loadSettings();
     }
@@ -188,14 +194,25 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     }
   }
 
-  Future<void> _batch(Future<String> Function(List<MediaIdentity>) work) async {
+  Future<void> _batch(Future<String> Function(List<MediaIdentity>) work) =>
+      _runBatch(
+        (ids) async =>
+            (message: await work(ids), kind: AppFeedbackKind.success),
+      );
+
+  Future<void> _runBatch(
+    Future<({String message, AppFeedbackKind kind})> Function(
+      List<MediaIdentity>,
+    )
+    work,
+  ) async {
     if (_batchBusy || _selected.isEmpty) return;
     final generation = _generation;
     setState(() => _batchBusy = true);
     try {
-      final message = await work(_selected.toList());
+      final result = await work(_selected.toList());
       if (mounted && generation == _generation) {
-        showAppToast(context, message, kind: AppFeedbackKind.success);
+        showAppToast(context, result.message, kind: result.kind);
       }
     } catch (error) {
       if (mounted && generation == _generation) {
@@ -228,100 +245,132 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     ];
   }
 
-  Future<void> _mark(bool watched, {bool clear = false}) => _batch((ids) async {
-    final targets = await _descendants(ids),
-        playback = ref.read(playbackRepositoryProvider);
+  Future<void> _markLocal(
+    List<MediaIdentity> ids,
+    bool watched, {
+    required bool clear,
+  }) async {
+    final playback = ref.read(playbackRepositoryProvider);
+    final sources = ref.read(sourceRepositoryProvider);
+    final home = ref.read(homePlaybackRevisionsProvider.notifier);
+    final targets = await _descendants(ids);
     if (clear) {
       await playback.clearHistory(targets);
     } else {
       await playback.markWatched(targets, watched);
     }
     final sourceIds = targets.map((id) => id.sourceId).toSet();
-    ref.read(sourceRepositoryProvider).traceChanged(sourceIds: sourceIds);
-    ref.read(homePlaybackRevisionsProvider.notifier).refresh(sourceIds);
-    return clear
-        ? '播放记录已清除'
-        : watched
-        ? '已标记为已观看'
-        : '已标记为未观看';
+    sources.traceChanged(sourceIds: sourceIds);
+    home.refresh(sourceIds);
+  }
+
+  String _markMessage(bool watched, bool clear) => clear
+      ? '播放记录已清除'
+      : watched
+      ? '已标记为已观看'
+      : '已标记为未观看';
+
+  Future<void> _mark(bool watched, {bool clear = false}) => _batch((ids) async {
+    await _markLocal(ids, watched, clear: clear);
+    return _markMessage(watched, clear);
+  });
+
+  Future<void> _batchSmart(
+    Map<String, MediaSource> sources,
+    String successMessage,
+    Future<int> Function(List<MediaIdentity> ids, bool remote) work,
+  ) => _runBatch((ids) async {
+    final groups = <String, List<MediaIdentity>>{};
+    for (final id in ids) {
+      groups.putIfAbsent(id.sourceId, () => []).add(id);
+    }
+
+    Future<({Object? error, int failedUploads})> runGroup(
+      MapEntry<String, List<MediaIdentity>> group,
+    ) async {
+      try {
+        final source = sources[group.key];
+        if (source == null) throw const SourceFailure('媒体源已移除，请刷新媒体库。');
+        final failedUploads = await work(
+          group.value,
+          source.kind.isRemoteVideoSource,
+        );
+        return (error: null, failedUploads: failedUploads);
+      } catch (error) {
+        return (error: error, failedUploads: 0);
+      }
+    }
+
+    final results = await Future.wait(groups.entries.map(runGroup));
+    final errors = results.map((result) => result.error).nonNulls.toList();
+    final failedUploads = results.fold(0, (sum, r) => sum + r.failedUploads);
+    if (errors.length == results.length) {
+      if (errors.length == 1) throw errors.single;
+      return (
+        message: '${errors.length} 个来源操作失败。${sourceErrorMessage(errors.first)}',
+        kind: AppFeedbackKind.error,
+      );
+    }
+    if (errors.isEmpty && failedUploads == 0) {
+      return (message: successMessage, kind: AppFeedbackKind.success);
+    }
+    return (
+      message: [
+        if (errors.isNotEmpty)
+          '${results.length - errors.length} 个来源已处理，${errors.length} 个来源操作失败。',
+        if (failedUploads > 0) '已处理条目的本机状态已保存，$failedUploads 个条目未能写回远程服务器。',
+      ].join('\n'),
+      kind: AppFeedbackKind.warning,
+    );
   });
 
   Future<void> _markSmart(
     bool watched,
     Map<String, MediaSource> sources, {
     bool clear = false,
-  }) => _batch((ids) async {
-    final remote = ids
-        .where((id) => sources[id.sourceId]?.kind.isRemoteVideoSource == true)
-        .toList();
-    final local = ids
-        .where((id) => sources[id.sourceId]?.kind.isRemoteVideoSource != true)
-        .toList();
-    var failed = 0;
-    if (remote.isNotEmpty) {
-      await prepareEmbySeries(ref, remote);
-      final library = ref.read(embyLibraryRepositoryProvider);
-      final targets = await library.targets(remote, descendants: true);
-      failed = await ref
-          .read(embyConnectionProvider)
-          .markPlayed(
-            targets.map((item) => item.identity),
-            watched,
-            clearHistory: clear,
-          );
+  }) => _batchSmart(sources, _markMessage(watched, clear), (ids, remote) async {
+    if (!remote) {
+      await _markLocal(ids, watched, clear: clear);
+      return 0;
     }
-    if (local.isNotEmpty) {
-      final targets = await _descendants(local);
-      final playback = ref.read(playbackRepositoryProvider);
-      if (clear) {
-        await playback.clearHistory(targets);
-      } else {
-        await playback.markWatched(targets, watched);
-      }
-      final sourceIds = targets.map((id) => id.sourceId).toSet();
-      ref.read(sourceRepositoryProvider).traceChanged(sourceIds: sourceIds);
-      ref.read(homePlaybackRevisionsProvider.notifier).refresh(sourceIds);
-    }
-    if (failed > 0) {
-      return '本机状态已保存，$failed 个条目未能写回远程服务器。';
-    }
-    return clear
-        ? '播放记录已清除'
-        : watched
-        ? '已标记为已观看'
-        : '已标记为未观看';
+    final library = ref.read(embyLibraryRepositoryProvider);
+    final connection = ref.read(embyConnectionProvider);
+    await prepareEmbySeries(ref, ids);
+    final targets = await library.targets(ids, descendants: true);
+    return connection.markPlayed(
+      targets.map((item) => item.identity),
+      watched,
+      clearHistory: clear,
+    );
   });
 
   Future<void> _watchlistSmart(Map<String, MediaSource> sources) =>
-      _batch((ids) async {
-        final remote = ids.where(
-          (id) => sources[id.sourceId]?.kind.isRemoteVideoSource == true,
-        );
-        final local = ids.where(
-          (id) => sources[id.sourceId]?.kind.isRemoteVideoSource != true,
-        );
-        await ref
-            .read(embyLibraryRepositoryProvider)
-            .setWatchlistMany(remote, true);
-        await ref
-            .read(videoPreferencesRepositoryProvider)
-            .setWatchlistMany(local, true);
-        return '已加入想看';
+      _batchSmart(sources, '已加入想看', (ids, remote) async {
+        if (remote) {
+          await ref
+              .read(embyLibraryRepositoryProvider)
+              .setWatchlistMany(ids, true);
+        } else {
+          await ref
+              .read(videoPreferencesRepositoryProvider)
+              .setWatchlistMany(ids, true);
+        }
+        return 0;
       });
 
   Future<void> _ratingSmart(Map<String, MediaSource> sources, double? rating) =>
-      _batch((ids) async {
-        final remote = ids.where(
-          (id) => sources[id.sourceId]?.kind.isRemoteVideoSource == true,
-        );
-        final local = ids.where(
-          (id) => sources[id.sourceId]?.kind.isRemoteVideoSource != true,
-        );
-        await ref.read(embyLibraryRepositoryProvider).setRating(remote, rating);
-        await ref
-            .read(videoPreferencesRepositoryProvider)
-            .setRatingMany(local, rating);
-        return rating == null ? '已清除评级' : '评级已更新';
+      _batchSmart(sources, rating == null ? '已清除评级' : '评级已更新', (
+        ids,
+        remote,
+      ) async {
+        if (remote) {
+          await ref.read(embyLibraryRepositoryProvider).setRating(ids, rating);
+        } else {
+          await ref
+              .read(videoPreferencesRepositoryProvider)
+              .setRatingMany(ids, rating);
+        }
+        return 0;
       });
 
   Future<void> _remove(Map<String, MediaSource> sources) async {
@@ -332,7 +381,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       (source) => source.kind == MediaSourceKind.url,
     );
     final containsFile = selectedSources.values.any(
-      (source) => source.kind.isFileSource,
+      (source) => source.kind.isDirectorySource,
     );
     final confirm = await showDialog<bool>(
       context: context,
@@ -524,7 +573,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
 
   void _scanManual(Iterable<MediaSource> sources) {
     final matching = sources.where((source) {
-      if (!source.kind.isFileSource) return false;
+      if (!source.kind.isDirectorySource) return false;
       return !const {
         SourceMediaType.music,
         SourceMediaType.photo,
@@ -552,6 +601,34 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         category == null && collectionId == null && smartCollectionId == null
         ? sourceById[widget.sourceId]
         : null;
+    if (source?.mediaType == SourceMediaType.privateCollection &&
+        !vaultRouteVisible(context, ref)) {
+      return const VaultReturnPanel();
+    }
+    final ftpAuto =
+        source?.kind == MediaSourceKind.ftp &&
+        source?.mediaType == SourceMediaType.auto;
+    final showFtpMusic = ftpAuto && _musicSourceId == widget.sourceId;
+    if (source?.mediaType == SourceMediaType.music || showFtpMusic) {
+      return MusicLibraryPage(
+        sourceId: widget.sourceId,
+        section: MusicLibrarySection.songs,
+        onBackToVideo: showFtpMusic
+            ? () => setState(() => _musicSourceId = null)
+            : null,
+      );
+    }
+    final hasFtpMusic =
+        ftpAuto &&
+        ref.watch(
+          musicLibraryProvider.select(
+            (snapshot) =>
+                snapshot.value?.tracks.any(
+                  (track) => track.identity.sourceId == widget.sourceId,
+                ) ??
+                false,
+          ),
+        );
     if (category == null &&
         collectionId == null &&
         smartCollectionId == null &&
@@ -682,7 +759,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         ? sourceById.values
               .where(
                 (source) =>
-                    source.kind.isFileSource &&
+                    source.kind.isDirectorySource &&
                     !const {
                       SourceMediaType.music,
                       SourceMediaType.photo,
@@ -734,7 +811,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                       smartCollectionId != null ||
                           collectionId != null ||
                           category != null ||
-                          source?.kind.isFileSource == true,
+                          source?.kind.isDirectorySource == true,
                       smartCollectionId != null || collectionId != null
                           ? () => _scanManual(sourceById.values)
                           : category == null
@@ -746,6 +823,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                       collection: collection,
                       collectionItems: collectionPreviews?.value ?? const [],
                       smartCollection: smartCollection,
+                      showMusic: hasFtpMusic,
                     ),
                   ),
                   if (settings != null && readyForResults)
@@ -963,6 +1041,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     ManualVideoCollection? collection,
     List<HomeVideo> collectionItems = const [],
     SmartVideoCollection? smartCollection,
+    bool showMusic = false,
   }) {
     final search = TextField(
       key: const ValueKey('local-library-search'),
@@ -1017,6 +1096,15 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(width: 226, child: search),
+          if (showMusic) ...[
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              key: const ValueKey('source-library-music'),
+              onPressed: () => setState(() => _musicSourceId = widget.sourceId),
+              icon: const Icon(Icons.music_note_outlined, size: 17),
+              label: const Text('音乐'),
+            ),
+          ],
           if (showScan) ...[
             const SizedBox(width: 10),
             OutlinedButton.icon(
@@ -1458,7 +1546,7 @@ List<MediaSource> publicVideoScanSources(
   PublicVideoCategory category,
 ) => [
   for (final source in sources)
-    if (source.kind.isFileSource &&
+    if (source.kind.isDirectorySource &&
         (source.mediaType == category.mediaType ||
             source.mediaType == SourceMediaType.auto))
       source,

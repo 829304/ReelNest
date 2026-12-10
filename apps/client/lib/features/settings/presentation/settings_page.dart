@@ -8,9 +8,16 @@ import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/settings_surfaces.dart';
 import '../../health/presentation/ignored_health_settings.dart';
+import '../../metadata/presentation/metadata_history_sheet.dart';
 import '../../metadata/presentation/tmdb_settings_panel.dart';
+import '../../trakt/presentation/trakt_conflicts_sheet.dart';
+import '../../trakt/presentation/trakt_settings_panel.dart';
+import '../../updates/presentation/about_settings.dart';
+import '../../vault/presentation/vault_settings.dart';
 import '../application/appearance_controller.dart';
 import 'automatic_scan_settings.dart';
+import 'local_cover_settings.dart';
+import 'music_output_settings_panel.dart';
 import 'online_subtitle_settings.dart';
 import 'watched_settings.dart';
 
@@ -120,10 +127,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                       top: 0,
                     ),
                     _section(horizontal, const WatchedSettings()),
+                    _section(horizontal, const MusicOutputSettingsPanel()),
                     _section(horizontal, const AutomaticScanSettingsPanel()),
+                    _section(horizontal, const LocalCoverSettingsPanel()),
                     _section(horizontal, const TmdbSettingsPanel()),
+                    _section(horizontal, const TraktSettingsPanel()),
+                    _section(
+                      horizontal,
+                      const AppSettingsSection(
+                        title: '账号与同步状态',
+                        subtitle: '查看同步冲突和元数据历史。',
+                        icon: Icons.sync_rounded,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 12,
+                          children: [
+                            TraktConflictsSettingsRow(),
+                            MetadataHistorySettings(),
+                          ],
+                        ),
+                      ),
+                    ),
+                    _section(horizontal, const VaultSettings()),
                     _section(horizontal, const OnlineSubtitleSettings()),
                     _section(horizontal, const IgnoredHealthSettings()),
+                    _section(horizontal, const AboutSettingsPanel()),
                     const SizedBox(height: 30),
                   ],
                 );

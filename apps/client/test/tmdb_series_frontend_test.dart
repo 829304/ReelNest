@@ -98,6 +98,7 @@ void main() {
     overrides: [
       sourceRepositoryProvider.overrideWithValue(sources),
       tmdbSeriesServiceProvider.overrideWithValue(service),
+      tmdbClientProvider.overrideWithValue(fixture.client()),
     ],
     child: MaterialApp(
       home: Scaffold(body: LocalMediaDetailPage(identity: target)),

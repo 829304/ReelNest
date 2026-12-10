@@ -107,6 +107,7 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
             onPressed: widget.onPressed,
             style: ButtonStyle(
               foregroundColor: WidgetStatePropertyAll(foreground),
+              backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
               textStyle: WidgetStatePropertyAll(
                 TextStyle(
                   fontSize: 13,

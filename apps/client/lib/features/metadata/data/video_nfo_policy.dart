@@ -3,11 +3,56 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../../domain/media_source.dart';
+import '../../../domain/ftp_location.dart';
 import '../../../domain/source_media_type.dart';
 import '../../../sources/filesystem/filename_parser.dart';
 
 /// Original VideoMetadataSidecarPolicy. Paths alone never grant write access.
 class VideoNfoPolicy {
+  static FtpLocation? resolveFtp(
+    MediaSource source,
+    IndexedMedia item,
+    List<IndexedMedia> children,
+  ) {
+    if (source.kind != MediaSourceKind.ftp ||
+        !source.options.preferMetadataWriteToSource ||
+        !source.options.includeInMetadataFetch ||
+        item.identity.sourceId != source.id ||
+        item.remote != null) {
+      return null;
+    }
+    final root = FtpLocation.parse(source.location);
+    if (!item.isSeries) {
+      if (const {'episode', 'music', 'photo'}.contains(item.type)) return null;
+      root.file(item.identity.localId);
+      return root.file(p.posix.setExtension(item.identity.localId, '.nfo'));
+    }
+    final parser = FilenameParser(paths: p.posix);
+    String? showRoot;
+    for (final episode in children.where((child) => child.type == 'episode')) {
+      if (episode.parentId != item.identity.localId ||
+          episode.identity.sourceId != source.id) {
+        return null;
+      }
+      root.file(episode.identity.localId);
+      final directory = parser
+          .parse(
+            '/${episode.identity.localId}',
+            preferredType: source.mediaType,
+            sourcePath: '/',
+          )
+          .seriesDirectoryPath;
+      if (directory == null ||
+          directory == '/' ||
+          (showRoot != null && showRoot != directory)) {
+        return null;
+      }
+      showRoot = directory;
+    }
+    if (showRoot == null || !showRoot.startsWith('/')) return null;
+    return root.file(p.posix.join(showRoot.substring(1), 'tvshow.nfo'));
+  }
+
   static Future<String?> resolve(
     MediaSource source,
     IndexedMedia item,

@@ -9,9 +9,11 @@ import '../../../ui/theme/source_sheet_palette.dart';
 import '../../sources/application/source_providers.dart';
 import '../application/home_providers.dart';
 import '../application/home_layout_provider.dart';
+import '../application/home_music_providers.dart';
 import '../data/home_repository.dart';
 import '../domain/home_snapshot.dart';
 import '../domain/home_layout.dart';
+import '../domain/home_music.dart';
 import '../domain/home_recommendation.dart';
 import 'widgets/home_video_row.dart';
 import '../../collections/application/manual_video_collection_providers.dart';
@@ -22,6 +24,8 @@ import 'widgets/home_header.dart';
 import 'widgets/home_search_results.dart';
 import 'widgets/home_runtime_status.dart';
 import 'widgets/home_layout_editor.dart';
+import 'widgets/home_music_module.dart';
+import '../../music/application/music_providers.dart';
 
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
@@ -122,6 +126,14 @@ class _HomePageState extends ConsumerState<HomePage> {
     final layoutController = ref.read(homeLayoutProvider.notifier);
     final eligible = sources.where(HomeRepository.accepts).toList();
     final recommendation = ref.watch(homeRecommendationProvider);
+    final musicScope = homeMusicScope(sources);
+    final music = _query.isEmpty && musicScope.isNotEmpty
+        ? ref.watch(homeMusicBoardProvider(musicScope))
+        : const AsyncData(HomeMusicBoard());
+    final musicBoard = music.value ?? const HomeMusicBoard();
+    final playingMusic = ref.watch(
+      musicPlaybackProvider.select((state) => state.current != null),
+    );
     final manualCollections = ref.watch(manualVideoCollectionsProvider);
     final manualPreviews = ref.watch(
       manualVideoCollectionPreviewsProvider((publishedOnly: true, limit: 12)),
@@ -135,8 +147,12 @@ class _HomePageState extends ConsumerState<HomePage> {
         c: ref.watch(homeCollectionProvider(c)),
     };
     var stats = const HomeStats();
-    var ready = 0, loading = false;
-    final errors = <String, String>{};
+    var ready = 0, loading = music.isLoading;
+    final errors = <String, String>{
+      if (_query.isEmpty && musicScope.isNotEmpty)
+        ...ref.watch(homeMusicIndexProvider(musicScope)).errors,
+      if (music.hasError) 'music-recommendation': '音乐推荐暂时无法读取。',
+    };
     for (final source in eligible) {
       final seed = ref.watch(homeSeedProvider(source.id));
       final summary = ref.watch(homeSourceStatsProvider(source.id));
@@ -192,7 +208,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         modules.values.any((m) => m.items.isNotEmpty) ||
         publishedCollections.isNotEmpty ||
         publishedSmartCollections.isNotEmpty ||
-        recommendation.value?.hero.isNotEmpty == true;
+        recommendation.value?.hero.isNotEmpty == true ||
+        musicBoard.recommended.isNotEmpty ||
+        musicBoard.recent.isNotEmpty;
     final h = DateTime.now().hour;
     final greeting = h >= 5 && h < 12
         ? '早上好'
@@ -267,7 +285,12 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ),
               for (final module in layoutState.layout.added)
                 if (layoutState.editing ||
-                    _hasModuleContent(module, recommendation.value, modules))
+                    _hasModuleContent(
+                      module,
+                      recommendation.value,
+                      modules,
+                      musicBoard,
+                    ))
                   SliverToBoxAdapter(
                     key: ValueKey('home-module-${module.name}'),
                     child: HomeEditableModule(
@@ -291,6 +314,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                         module,
                         recommendation.value,
                         modules,
+                        musicBoard,
                         stats,
                         palette,
                         ready == 0 && eligible.isNotEmpty,
@@ -359,7 +383,9 @@ class _HomePageState extends ConsumerState<HomePage> {
               if (layoutState.editing)
                 const SliverToBoxAdapter(child: SizedBox(height: 82)),
             ],
-            const SliverToBoxAdapter(child: SizedBox(height: 28)),
+            SliverToBoxAdapter(
+              child: SizedBox(height: playingMusic ? 110 : 28),
+            ),
           ],
         ),
         if (layoutState.editing && _query.isEmpty && sources.isNotEmpty)
@@ -382,9 +408,12 @@ class _HomePageState extends ConsumerState<HomePage> {
     HomeModule module,
     HomeRecommendation? board,
     Map<HomeCollection, HomeCollectionState> collections,
+    HomeMusicBoard music,
   ) => switch (module) {
     HomeModule.hero => board?.hero.isNotEmpty == true,
     HomeModule.stats || HomeModule.dashboard => true,
+    HomeModule.musicRecommendations => music.recommended.isNotEmpty,
+    HomeModule.continueListening => music.recent.isNotEmpty,
     _ => collections[module.collection]?.items.isNotEmpty == true,
   };
 
@@ -392,6 +421,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     HomeModule module,
     HomeRecommendation? board,
     Map<HomeCollection, HomeCollectionState> collections,
+    HomeMusicBoard music,
     HomeStats stats,
     SourceSheetPalette palette,
     bool loading,
@@ -402,6 +432,11 @@ class _HomePageState extends ConsumerState<HomePage> {
           : const SizedBox.shrink(),
     HomeModule.stats => _stats(stats, palette, loading),
     HomeModule.dashboard => const HomeRuntimeStatus(),
+    HomeModule.musicRecommendations => HomeMusicModule(
+      board: music,
+      recent: false,
+    ),
+    HomeModule.continueListening => HomeMusicModule(board: music, recent: true),
     _ =>
       collections[module.collection]?.items.isNotEmpty == true
           ? HomeVideoRow(

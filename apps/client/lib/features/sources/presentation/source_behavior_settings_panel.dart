@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../domain/media_source.dart';
 import '../../../domain/source_media_type.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/source_policy_switch.dart';
@@ -17,6 +18,7 @@ class SourceBehaviorSettingsPanel extends StatelessWidget {
     this.onAutoScanChanged,
     this.onHealthChanged,
     this.onWriteChanged,
+    this.showWritePolicy = true,
     super.key,
   });
   final SourceMediaType mediaType;
@@ -28,6 +30,16 @@ class SourceBehaviorSettingsPanel extends StatelessWidget {
   final ValueChanged<bool>? onAutoScanChanged;
   final ValueChanged<bool>? onHealthChanged;
   final ValueChanged<bool>? onWriteChanged;
+  final bool showWritePolicy;
+
+  static bool supportsWritePolicy(MediaSourceKind kind, SourceMediaType type) =>
+      kind != MediaSourceKind.ftp ||
+      !const {
+        SourceMediaType.homeVideo,
+        SourceMediaType.music,
+        SourceMediaType.privateCollection,
+        SourceMediaType.photo,
+      }.contains(type);
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +89,7 @@ class SourceBehaviorSettingsPanel extends StatelessWidget {
             unavailableReason: onHealthChanged == null ? '健康检查暂不可用' : null,
             onChanged: onHealthChanged,
           ),
-          if (showsMetadata) ...[
+          if (showsMetadata && showWritePolicy) ...[
             const SizedBox(height: 10),
             SourcePolicySwitch(
               label: '元数据优先写入源目录',

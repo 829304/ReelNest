@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/automatic_scan_interval.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/features/metadata/application/tmdb_batch_providers.dart';
 import 'package:reelnest/features/metadata/application/tmdb_video_service.dart';
 import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
@@ -22,6 +24,7 @@ import 'package:reelnest/features/metadata/presentation/tmdb_settings_panel.dart
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
+import 'package:reelnest/platform/external_links.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
@@ -29,6 +32,12 @@ import 'package:reelnest/ui/widgets/app_menu_control.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 
 import 'support/tmdb_fixture.dart';
+
+typedef _DetailSupplementKey = ({
+  MediaIdentity identity,
+  TmdbMediaKind kind,
+  int tmdbId,
+});
 
 class _CredentialStore implements CredentialStore {
   String? value = 'fixture-key';
@@ -185,13 +194,29 @@ void main() {
     await sandbox.delete(recursive: true);
   });
 
-  Widget app(Widget child) => ProviderScope(
+  Widget app(
+    Widget child, {
+    Future<List<String>> Function(_DetailSupplementKey key)? detailSupplement,
+    ExternalLinkOpener? openExternal,
+    Future<TmdbPersonDetail> Function(int personId)? personDetail,
+  }) => ProviderScope(
     overrides: [
       sourceRepositoryProvider.overrideWithValue(sources),
       tmdbSettingsRepositoryProvider.overrideWithValue(settings),
       tmdbSettingsProvider.overrideWith(() => _SettingsController(credentials)),
       tmdbBatchProvider.overrideWith(() => batch),
       tmdbMovieServiceProvider.overrideWithValue(service),
+      tmdbClientProvider.overrideWithValue(fixture.client()),
+      if (detailSupplement != null)
+        tmdbDetailSupplementProvider.overrideWith(
+          (ref, key) => detailSupplement(key),
+        ),
+      if (openExternal != null)
+        externalLinkOpenerProvider.overrideWithValue(openExternal),
+      if (personDetail != null)
+        tmdbPersonDetailProvider.overrideWith(
+          (ref, personId) => personDetail(personId),
+        ),
     ],
     child: MaterialApp(home: Scaffold(body: child)),
   );
@@ -561,11 +586,28 @@ void main() {
         final selected = (await service.search('Film')).first;
         await service.apply(identity, selected);
       });
+      final credited = await tester.runAsync(() => service.personWorks(3));
+      expect(credited, hasLength(1));
+      expect(credited!.single.item.identity, identity);
+      await tester.runAsync(() async {
+        await sources.updateSettings(
+          source.id,
+          mediaType: SourceMediaType.privateCollection,
+        );
+        expect(await service.personWorks(3), isEmpty);
+        await sources.updateSettings(source.id, mediaType: source.mediaType);
+      });
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1088, 900);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
-      await tester.pumpWidget(app(LocalMediaDetailPage(identity: identity)));
+      final opened = <Uri>[];
+      await tester.pumpWidget(
+        app(
+          LocalMediaDetailPage(identity: identity),
+          openExternal: (uri) async => opened.add(uri),
+        ),
+      );
       await tester.pump();
       await pumpUntil(
         tester,
@@ -589,6 +631,38 @@ void main() {
       expect(find.text('甲'), findsOneWidget);
       expect(find.text('主角'), findsOneWidget);
 
+      await tester.tap(find.byKey(const ValueKey('tmdb-person-3-导演')));
+      await tester.pump();
+      await pumpUntil(tester, find.byKey(const ValueKey('tmdb-person-page')));
+      expect(find.text('人物'), findsOneWidget);
+      expect(find.text('导演'), findsWidgets);
+      await pumpUntil(tester, find.text('这是一段人物简介。'));
+      expect(find.text('1978-06-12'), findsOneWidget);
+      expect(find.text('上海，中国'), findsOneWidget);
+      expect(find.text('代表作'), findsOneWidget);
+      expect(find.text('新电影'), findsWidgets);
+      expect(find.text('电视作品'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('tmdb-person-filmography')),
+        findsOneWidget,
+      );
+      expect(find.text('成人内容'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('tmdb-person-open-tmdb')));
+      await tester.tap(find.byKey(const ValueKey('tmdb-person-open-imdb')));
+      expect(opened.map((value) => value.toString()), [
+        'https://www.themoviedb.org/person/3',
+        'https://www.imdb.com/name/nm0000003/',
+      ]);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('tmdb-person-works-frame')),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await pumpUntil(tester, find.byKey(const ValueKey('tmdb-person-works')));
+      expect(find.text('完整电影 1'), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(const ValueKey('toggle-tmdb-details')));
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('甲'), findsNothing);
@@ -604,6 +678,158 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('甲'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'person page keeps local works when profile fails at 200 percent text',
+    (tester) async {
+      await tester.runAsync(() async {
+        final selected = (await service.search('Film')).first;
+        await service.apply(identity, selected);
+        await settings.saveCredential('');
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(720, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        app(
+          const MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: TmdbPersonPage(
+              person: TmdbPerson(id: 3, name: '导演', role: '导演'),
+            ),
+          ),
+          personDetail: (_) async {
+            throw const SourceFailure('fixture person failure');
+          },
+        ),
+      );
+      await pumpUntil(
+        tester,
+        find.byKey(const ValueKey('tmdb-person-profile-error')),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('tmdb-person-works-frame')),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await pumpUntil(tester, find.byKey(const ValueKey('tmdb-person-works')));
+
+      expect(find.text('完整电影 1'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'detail supplement preserves cached extras and retries missing fields',
+    (tester) async {
+      await tester.runAsync(() async {
+        final selected = (await service.search('Film')).first;
+        await service.apply(identity, selected);
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1088, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      var calls = 0;
+      _DetailSupplementKey? received;
+      await tester.pumpWidget(
+        app(
+          LocalMediaDetailPage(identity: identity),
+          detailSupplement: (key) async {
+            received = key;
+            calls++;
+            if (calls == 1) {
+              throw const SourceFailure('fixture detail failure');
+            }
+            return const ['推荐'];
+          },
+        ),
+      );
+      await pumpUntil(
+        tester,
+        find.byKey(const ValueKey('tmdb-detail-supplement-error')),
+      );
+      expect(
+        find.byKey(const ValueKey('tmdb-movie-detail-extras')),
+        findsOneWidget,
+      );
+      expect(received?.identity, identity);
+      expect(received?.kind, TmdbMediaKind.movie);
+      expect(received?.tmdbId, 1);
+
+      await tester.tap(find.text('重试'));
+      await pumpUntil(
+        tester,
+        find.byKey(const ValueKey('tmdb-detail-supplement-missing')),
+      );
+      expect(calls, 2);
+      expect(find.textContaining('TMDB 暂无相应资料：推荐'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('tmdb-movie-detail-extras')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'completed cached details suppress stale supplement failures and gaps',
+    (tester) async {
+      await tester.runAsync(() async {
+        final selected = (await service.search('Film')).first;
+        await service.apply(identity, selected);
+        final current = (await service.metadata(identity))!;
+        final complete = current.withMissingDetails(
+          TmdbMetadata(
+            candidate: current.candidate,
+            detailArtwork: [
+              TmdbDetailArtwork(
+                thumbUrl: fixture.base.resolve('t/p/w500/art.png').toString(),
+                fullUrl: fixture.base
+                    .resolve('t/p/original/art.png')
+                    .toString(),
+                isPoster: false,
+              ),
+            ],
+            recommendations: const [TmdbCandidate(id: 8, title: '缓存推荐')],
+            detailChecked: true,
+          ),
+        );
+        await sources.database.customStatement(
+          'UPDATE local_movie_metadata SET value=? WHERE source_id=? AND local_id=?',
+          [jsonEncode(complete.toJson()), identity.sourceId, identity.localId],
+        );
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1088, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        app(
+          LocalMediaDetailPage(identity: identity),
+          detailSupplement: (_) async {
+            throw const SourceFailure('stale failure');
+          },
+        ),
+      );
+      await pumpUntil(
+        tester,
+        find.byKey(const ValueKey('tmdb-detail-artwork')),
+      );
+      expect(
+        find.byKey(const ValueKey('tmdb-detail-supplement-error')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('tmdb-detail-supplement-missing')),
+        findsNothing,
+      );
+      expect(find.text('缓存推荐'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -655,5 +881,68 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('toggle-tmdb-details')));
     await tester.pumpAndSettle();
     expect(find.text('无头像导演'), findsNothing);
+  });
+
+  testWidgets('detail extras show artwork and non-routable recommendations', (
+    tester,
+  ) async {
+    final artworkRequests = <String>[];
+    const metadata = TmdbMetadata(
+      candidate: TmdbCandidate(id: 7, title: '电影'),
+      detailArtwork: [
+        TmdbDetailArtwork(
+          thumbUrl: 'http://127.0.0.1:1/backdrop-thumb.png',
+          fullUrl: 'http://127.0.0.1:1/backdrop.png',
+          isPoster: false,
+        ),
+        TmdbDetailArtwork(
+          thumbUrl: 'http://127.0.0.1:1/poster-thumb.png',
+          fullUrl: 'http://127.0.0.1:1/poster.png',
+          isPoster: true,
+        ),
+      ],
+      recommendations: [TmdbCandidate(id: 8, title: '相关作品', year: 2025)],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          tmdbDetailArtworkBytesProvider.overrideWith((ref, url) async {
+            artworkRequests.add(url);
+            return tmdbFixturePng;
+          }),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: TmdbMovieDetailExtras(metadata: metadata),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('tmdb-detail-artwork')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('tmdb-detail-recommendations')),
+      findsOneWidget,
+    );
+    expect(find.text('相关作品'), findsOneWidget);
+    expect(artworkRequests, contains('http://127.0.0.1:1/backdrop-thumb.png'));
+    final recommendation = find.byKey(
+      const ValueKey('tmdb-detail-recommendation-8'),
+    );
+    expect(
+      find.descendant(of: recommendation, matching: find.byType(InkWell)),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('tmdb-detail-artwork-0')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('tmdb-artwork-viewer')), findsOneWidget);
+    expect(artworkRequests, contains('http://127.0.0.1:1/backdrop.png'));
+    await tester.tap(find.byKey(const ValueKey('close-tmdb-artwork-viewer')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tmdb-artwork-viewer')), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

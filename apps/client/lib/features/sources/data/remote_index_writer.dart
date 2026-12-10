@@ -139,6 +139,7 @@ class RemoteIndexWriter {
           );
           final trace = item.remote!;
           final metadata = trace.toJson();
+          if (item.type == 'music') metadata['trackNumber'] = trace.trackNumber;
           if (favorites.containsKey(id)) metadata['favorite'] = favorites[id];
           batch.customStatement(
             '''

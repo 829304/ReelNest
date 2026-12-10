@@ -6,7 +6,9 @@ import 'package:drift/drift.dart';
 import '../../../domain/media_source.dart';
 import '../../../player/mpv_video_frame_preview.dart';
 import '../../../player/playback_diagnostics.dart';
+import '../../metadata/data/metadata_history_repository.dart';
 import '../../metadata/data/tmdb_artwork_store.dart';
+import '../../metadata/domain/metadata_history.dart';
 import '../../playback/domain/video_frame_preview.dart';
 import '../data/source_repository.dart';
 import '../data/url_video_repository.dart';
@@ -206,10 +208,19 @@ class UrlVideoCoverService {
             item.posterPath != ticket.previous) {
           return false;
         }
+        final history = MetadataHistoryRepository(sources);
+        final before = automatic
+            ? null
+            : await history.snapshot(identity, MetadataHistoryTarget.url);
         await sources.database.customStatement(
           'UPDATE media SET poster_path=? WHERE source_id=? AND local_id=?',
           [reference, identity.sourceId, identity.localId],
         );
+        if (before != null) {
+          await history.record(identity, MetadataCorrectionOrigin.manual, [
+            before,
+          ]);
+        }
         return true;
       });
       if (applied && !_closed) {

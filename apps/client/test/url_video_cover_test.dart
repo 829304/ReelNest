@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/features/metadata/data/metadata_history_repository.dart';
 import 'package:reelnest/features/metadata/data/tmdb_artwork_store.dart';
 import 'package:reelnest/features/playback/domain/video_frame_preview.dart';
 import 'package:reelnest/features/sources/application/url_video_cover_service.dart';
@@ -247,6 +248,35 @@ void main() {
     release.complete();
     expect(await work, UrlCoverResult.superseded);
     expect((await sources.media(id)).posterPath, 'old.png');
+  });
+
+  test('manual URL title and cover have independent history; automatic covers do not', () async {
+    final history = MetadataHistoryRepository(sources);
+    final original = await sources.media(id);
+    final auto = service();
+    auto.enqueue([id]);
+    await auto.idle;
+    expect(await history.latest(id), isNull);
+
+    // Use a different current reference so the imported fixture is a change.
+    await sources.database.customStatement(
+      'UPDATE media SET poster_path=? WHERE source_id=? AND local_id=?',
+      ['old.png', id.sourceId, id.localId],
+    );
+    final url = await urls.location(id);
+    await urls.update(id, url: url, title: 'Edited URL title');
+    final title = (await history.latest(id))!;
+    final manual = service(importImage: (_, _) async => tmdbFixturePng);
+    expect(await manual.importFile(id, 'fixture'), UrlCoverResult.updated);
+    final cover = (await history.latest(id))!;
+    expect(cover.fields, ['封面']);
+
+    await history.undo(title);
+    expect((await sources.media(id)).title, original.title);
+    expect((await sources.media(id)).posterPath, isNot('old.png'));
+    await history.undo(cover);
+    expect((await sources.media(id)).posterPath, 'old.png');
+    expect(await urls.location(id), url);
   });
 
   test('queued automatic work cannot overwrite a manual choice made before it starts', () async {

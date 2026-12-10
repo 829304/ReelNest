@@ -12,7 +12,7 @@ import 'emby_quality.dart';
 import 'emby_download.dart';
 import '../../domain/remote_media_metadata.dart';
 
-typedef _ItemPageScope = (Uri, String, String?, bool, bool, String?);
+typedef _ItemPageScope = (Uri, String, String?, bool, bool, bool, String?);
 
 enum EmbyError {
   address,
@@ -485,6 +485,41 @@ class EmbyClient {
     bool episodesOnly = false,
     String? personKey,
     ScanCancellation? cancellation,
+  }) => _itemPage(
+    session,
+    parentId: parentId,
+    start: start,
+    limit: limit,
+    videosOnly: videosOnly,
+    episodesOnly: episodesOnly,
+    personKey: personKey,
+    cancellation: cancellation,
+  );
+
+  Future<EmbyItemPage> musicPage(
+    EmbySession session, {
+    required String? parentId,
+    required int start,
+    ScanCancellation? cancellation,
+  }) => _itemPage(
+    session,
+    parentId: parentId,
+    start: start,
+    limit: 160,
+    audioOnly: true,
+    cancellation: cancellation,
+  );
+
+  Future<EmbyItemPage> _itemPage(
+    EmbySession session, {
+    String? parentId,
+    required int start,
+    required int limit,
+    bool videosOnly = false,
+    bool episodesOnly = false,
+    bool audioOnly = false,
+    String? personKey,
+    ScanCancellation? cancellation,
   }) async {
     if (limit <= 0 || start < 0) {
       throw ArgumentError('Invalid media server pagination');
@@ -495,6 +530,7 @@ class EmbyClient {
       parentId,
       videosOnly,
       episodesOnly,
+      audioOnly,
       personKey,
     );
     final remembered = _itemPageLimits[scope];
@@ -518,20 +554,24 @@ class EmbyClient {
               if (session.kind == MediaSourceKind.jellyfin)
                 'UserId': session.userId,
               'Recursive': 'true',
-              'IncludeItemTypes': episodesOnly
+              'IncludeItemTypes': audioOnly
+                  ? 'Audio'
+                  : episodesOnly
                   ? 'Episode'
                   : videosOnly
                   ? personKey == null
                         ? 'Movie,Series'
                         : 'Movie,Series,Episode'
                   : 'Movie,Series,Episode,Audio',
-              if (videosOnly) 'SortBy': 'SortName',
-              if (videosOnly) 'SortOrder': 'Ascending',
+              if (videosOnly || audioOnly) 'SortBy': 'SortName',
+              if (videosOnly || audioOnly) 'SortOrder': 'Ascending',
               if (personKey != null && !personKey.startsWith('name:'))
                 'PersonIds': personKey,
               if (personKey != null && personKey.startsWith('name:'))
                 'Person': personKey.substring(5),
-              'Fields': videosOnly
+              'Fields': audioOnly
+                  ? 'ProductionYear,RunTimeTicks,IndexNumber,ParentIndexNumber,UserData,ImageTags,MediaSources,Genres'
+                  : videosOnly
                   ? 'OriginalTitle,Overview,ProductionYear,RunTimeTicks,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,CommunityRating,UserData,ImageTags,BackdropImageTags,ProviderIds,Genres'
                   : 'OriginalTitle,Overview,ProductionYear,RunTimeTicks,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,CommunityRating,UserData,ImageTags,BackdropImageTags,MediaSources,ProviderIds,Genres',
               'StartIndex': '$start',

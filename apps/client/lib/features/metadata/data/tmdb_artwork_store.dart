@@ -19,13 +19,21 @@ class TmdbArtworkStore {
   final Future<Directory> Function() library;
   final int maxBytes;
   static const prefix = 'metadata-artwork:';
-  static bool isReference(String value) => value.startsWith(prefix);
+  static const localCoverPrefix = 'local-cover:';
+  static bool isLocalCover(String? value) =>
+      value?.startsWith(localCoverPrefix) ?? false;
+  static bool isReference(String value) =>
+      value.startsWith(prefix) || isLocalCover(value);
+
+  static String localCoverReference(String key) => '$localCoverPrefix$key.png';
   static final _name = RegExp(r'^[a-f0-9]{64}\.(?:jpg|png|webp)$');
 
-  Future<Directory> _directory() async {
+  Future<Directory> _directory({required bool localCover}) async {
     final root = await library();
     final resolved = await root.resolveSymbolicLinks();
-    final directory = Directory(p.join(resolved, 'metadata-artwork'));
+    final directory = Directory(
+      p.join(resolved, localCover ? 'generated-artwork' : 'metadata-artwork'),
+    );
     if (await FileSystemEntity.type(directory.path, followLinks: false) ==
         FileSystemEntityType.notFound) {
       await directory.create();
@@ -36,13 +44,15 @@ class TmdbArtworkStore {
   }
 
   Future<File> file(String reference) async {
+    final localCover = isLocalCover(reference);
+    final marker = localCover ? localCoverPrefix : prefix;
     if (!isReference(reference) ||
-        !_name.hasMatch(reference.substring(prefix.length))) {
+        !_name.hasMatch(reference.substring(marker.length))) {
       throw const SourceFailure('元数据图片引用无效。');
     }
-    final directory = await _directory();
+    final directory = await _directory(localCover: localCover);
     final file = File(
-      p.join(directory.path, reference.substring(prefix.length)),
+      p.join(directory.path, reference.substring(marker.length)),
     );
     if (await FileSystemEntity.type(file.path, followLinks: false) !=
         FileSystemEntityType.notFound) {
@@ -54,7 +64,12 @@ class TmdbArtworkStore {
     return file;
   }
 
-  Future<String> save(Uint8List bytes) async {
+  Future<String> save(Uint8List bytes) => _save(bytes);
+
+  Future<String> saveLocalCover(String key, Uint8List bytes) =>
+      _save(bytes, localCoverKey: key);
+
+  Future<String> _save(Uint8List bytes, {String? localCoverKey}) async {
     if (bytes.isEmpty || bytes.length > maxBytes) {
       throw const SourceFailure('元数据图片大小无效。');
     }
@@ -98,9 +113,18 @@ class TmdbArtworkStore {
       descriptor?.dispose();
       buffer.dispose();
     }
-    final reference = '$prefix${sha256.convert(bytes)}.$ext';
+    if (localCoverKey != null && ext != 'png') {
+      throw const SourceFailure('本地生成封面格式无效。');
+    }
+    final reference = localCoverKey == null
+        ? '$prefix${sha256.convert(bytes)}.$ext'
+        : localCoverReference(localCoverKey);
     final target = await file(reference);
-    if (await target.exists()) return reference;
+    Future<bool> isPublished() async =>
+        await target.exists() &&
+        (localCoverKey == null || await target.length() > 0);
+
+    if (await isPublished()) return reference;
     final temporary = File(
       '${target.path}.part-${Random.secure().nextInt(0x7fffffff)}',
     );
@@ -109,7 +133,7 @@ class TmdbArtworkStore {
       try {
         await temporary.rename(target.path);
       } on FileSystemException {
-        if (!await target.exists()) rethrow;
+        if (!await isPublished()) rethrow;
       }
     } finally {
       if (await temporary.exists()) await temporary.delete();

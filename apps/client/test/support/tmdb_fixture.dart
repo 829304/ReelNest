@@ -89,6 +89,70 @@ class TmdbFixture {
       ],
     },
   };
+  Map<String, dynamic> person(int id) => {
+    'id': id,
+    'name': id == 3 ? '导演' : '人物 $id',
+    'known_for_department': 'Directing',
+    'biography': '这是一段人物简介。',
+    'birthday': '1978-06-12',
+    'place_of_birth': '上海，中国',
+    'profile_path': '/actor.png',
+    'external_ids': {'imdb_id': 'nm0000003'},
+    'combined_credits': {
+      'cast': [
+        {
+          'id': 10,
+          'media_type': 'movie',
+          'title': '表演作品',
+          'character': '本人',
+          'release_date': '2018-01-02',
+          'poster_path': '/poster.png',
+          'popularity': 4.0,
+          'vote_average': 6.5,
+        },
+      ],
+      'crew': [
+        {
+          'id': 1,
+          'media_type': 'movie',
+          'title': '完整电影 1',
+          'job': 'Director',
+          'release_date': '2020-03-04',
+          'poster_path': '/poster.png',
+          'popularity': 10.0,
+          'vote_average': 8.2,
+        },
+        {
+          'id': 8,
+          'media_type': 'movie',
+          'title': '新电影',
+          'job': 'Writer',
+          'release_date': '2024-05-06',
+          'poster_path': '/poster.png',
+          'popularity': 30.0,
+          'vote_average': 7.8,
+        },
+        {
+          'id': 9,
+          'media_type': 'tv',
+          'name': '电视作品',
+          'job': 'Producer',
+          'first_air_date': '2023-02-03',
+          'poster_path': '/poster.png',
+          'popularity': 20.0,
+          'vote_average': 8.0,
+        },
+        {
+          'id': 99,
+          'media_type': 'movie',
+          'title': '成人内容',
+          'job': 'Director',
+          'release_date': '2025-01-01',
+          'adult': true,
+        },
+      ],
+    },
+  };
   Map<String, dynamic> tvCandidate(int id) => {
     'id': id,
     'name': '剧集 $id',
@@ -206,6 +270,10 @@ class TmdbFixture {
       await json(request, {
         'results': List.generate(14, (i) => tvCandidate(i + 1)),
       });
+      return;
+    }
+    if (request.uri.path.startsWith('/3/person/')) {
+      await json(request, person(int.parse(request.uri.pathSegments.last)));
       return;
     }
     if (request.uri.path.startsWith('/3/tv/')) {

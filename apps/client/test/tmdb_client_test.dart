@@ -95,6 +95,48 @@ void main() {
     },
   );
   test(
+    'person detail returns profile links representative works and full credits',
+    () async {
+      final detail = await fixture.client().person(
+        3,
+        credential: 'fixture-key',
+        language: 'zh-CN',
+        cancellation: ScanCancellation(),
+      );
+      expect(detail.id, 3);
+      expect(detail.name, '导演');
+      expect(detail.knownForDepartment, 'Directing');
+      expect(detail.biography, '这是一段人物简介。');
+      expect(detail.birthday, '1978-06-12');
+      expect(detail.placeOfBirth, '上海，中国');
+      expect(detail.imdbId, 'nm0000003');
+      expect(detail.profileUrl, contains('/t/p/w500/actor.png'));
+      expect(detail.knownFor.map((value) => value.title).take(3), [
+        '新电影',
+        '电视作品',
+        '完整电影 1',
+      ]);
+      expect(detail.filmography.map((value) => value.title), [
+        '新电影',
+        '电视作品',
+        '完整电影 1',
+        '表演作品',
+      ]);
+      expect(detail.filmography.first.role, 'Writer');
+      expect(
+        detail.filmography.where((value) => value.title == '成人内容'),
+        isEmpty,
+      );
+      final uri = fixture.requests.single;
+      expect(uri.path, '/3/person/3');
+      expect(uri.queryParameters, {
+        'language': 'zh-CN',
+        'append_to_response': 'combined_credits,external_ids',
+        'api_key': 'fixture-key',
+      });
+    },
+  );
+  test(
     'detail retries transient status with original delay policy and succeeds',
     () async {
       var attempts = 0;
@@ -222,6 +264,40 @@ void main() {
         isA<SourceFailure>().having((e) => e.message, 'size', contains('过大')),
       ),
     );
+  });
+  test('gallery artwork rejects an oversized chunked image before the response ends', () async {
+    final finish = Completer<void>();
+    fixture.intercept = (request) async {
+      request.response.headers.contentType = ContentType('image', 'png');
+      final chunk = Uint8List(65536);
+      for (
+        var bytes = 0;
+        bytes <= TmdbClient.imageLimit;
+        bytes += chunk.length
+      ) {
+        request.response.add(chunk);
+        await request.response.flush();
+      }
+      await finish.future;
+      await request.response.close();
+    };
+    try {
+      await expectLater(
+        fixture.client().artwork(
+          fixture.base.resolve('t/p/original/detail.png').toString(),
+          ScanCancellation(),
+        ),
+        throwsA(
+          isA<SourceFailure>().having(
+            (error) => error.message,
+            'size',
+            contains('过大'),
+          ),
+        ),
+      );
+    } finally {
+      finish.complete();
+    }
   });
   test(
     'cancellation aborts a request while waiting for response headers',

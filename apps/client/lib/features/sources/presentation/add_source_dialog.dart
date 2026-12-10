@@ -45,8 +45,15 @@ enum _LocalSourceWizardStep { configure, settings }
 /// Hosts the migrated local configuration body while the original source and
 /// policy steps are still being migrated. This is not the completed wizard.
 class AddSourceDialog extends StatefulWidget {
-  const AddSourceDialog({required this.access, super.key});
+  const AddSourceDialog({
+    required this.access,
+    this.vaultName = '保险库',
+    this.vaultUnlocked = false,
+    super.key,
+  });
   final DirectoryAccess access;
+  final String vaultName;
+  final bool vaultUnlocked;
 
   @override
   State<AddSourceDialog> createState() => _AddSourceDialogState();
@@ -180,6 +187,8 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                                   ),
                                   locations: _locations,
                                   mediaType: _mediaType,
+                                  vaultName: widget.vaultName,
+                                  vaultUnlocked: widget.vaultUnlocked,
                                   onChoose:
                                       _choosing || !widget.access.supported
                                       ? null

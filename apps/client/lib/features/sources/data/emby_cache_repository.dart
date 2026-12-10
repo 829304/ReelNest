@@ -35,11 +35,32 @@ enum VideoCacheTaskState {
 
 enum ArtworkPriority { background, visible, detail }
 
+typedef VideoCacheMaintenance = ({
+  int staleRecords,
+  int orphanBundles,
+  int overLimit,
+  int reclaimedBytes,
+});
+
+const _emptyMaintenance = (
+  staleRecords: 0,
+  orphanBundles: 0,
+  overLimit: 0,
+  reclaimedBytes: 0,
+);
+
 class VideoCacheTask {
   VideoCacheTask(this.item, this.quality);
   final IndexedMedia item;
   final EmbyVideoQuality quality;
   final token = newEmbyIdentity();
+  bool get active => switch (state) {
+    VideoCacheTaskState.queued ||
+    VideoCacheTaskState.downloading ||
+    VideoCacheTaskState.saving ||
+    VideoCacheTaskState.paused => true,
+    _ => false,
+  };
   VideoCacheTaskState state = VideoCacheTaskState.queued;
   ScanCancellation cancellation = ScanCancellation();
   int received = 0;
@@ -78,7 +99,8 @@ class EmbyCacheRepository {
     ArtworkDecodeQueue? decodeQueue,
   }) : decodes = decodeQueue ?? ArtworkDecodeQueue(),
        _ownsDecodes = decodeQueue == null,
-       cacheDirectory = cacheDirectory ?? RuntimeStoragePaths.current.cache;
+       cacheDirectory =
+           cacheDirectory ?? RuntimeStoragePaths.current.managedCache;
   final SourceRepository sources;
   final ArtworkDecodeQueue decodes;
   final bool _ownsDecodes;
@@ -150,30 +172,64 @@ class EmbyCacheRepository {
     return directory;
   }
 
-  bool _token(String value) => RegExp(r'^[a-f0-9-]{36}$').hasMatch(value);
+  static final _cacheToken = RegExp(
+    r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
+  );
+  static final _bundleFilename = RegExp(
+    r'^video\.(?:[a-zA-Z0-9-]*\.-?[0-9]+\.)?[a-z0-9]{1,10}$',
+  );
+
+  bool _token(String value) => _cacheToken.hasMatch(value);
   Future<void> _writeLock() => sources.database.customStatement(
     "UPDATE video_cache_leases SET expires_at = expires_at WHERE owner = ''",
   );
-  Future<void> _removeBundle(
+  Future<Directory?> _cacheNamespace(Directory root, String name) async {
+    final child = Directory(p.join(root.path, name));
+    final type = await FileSystemEntity.type(child.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return null;
+    if (type != FileSystemEntityType.directory ||
+        !p.equals(child.path, await child.resolveSymbolicLinks())) {
+      throw const SourceFailure('缓存路径包含无效的链接。');
+    }
+    return child;
+  }
+
+  Future<int?> _removeBundle(
     Directory root,
     String token, {
     bool staging = false,
+    bool measure = false,
+    bool requireManagedLayout = false,
   }) async {
     if (!_token(token)) throw const SourceFailure('缓存清单路径无效。');
-    final parent = Directory(
-      p.join(root.path, staging ? '.staging' : 'objects'),
+    final parent = await _cacheNamespace(
+      root,
+      staging ? '.staging' : 'objects',
     );
+    if (parent == null) return null;
     final target = Directory(p.join(parent.path, token));
     if (await FileSystemEntity.type(target.path, followLinks: false) ==
         FileSystemEntityType.notFound) {
-      return;
+      return null;
     }
     if (await FileSystemEntity.type(target.path, followLinks: false) !=
             FileSystemEntityType.directory ||
-        !p.isWithin(root.path, await target.resolveSymbolicLinks())) {
+        !p.equals(target.path, await target.resolveSymbolicLinks())) {
       throw const SourceFailure('缓存路径包含无效的链接。');
     }
+    var bytes = 0;
+    if (measure || requireManagedLayout) {
+      await for (final entity in target.list(followLinks: false)) {
+        if (requireManagedLayout &&
+            (entity is! File ||
+                !_bundleFilename.hasMatch(p.basename(entity.path)))) {
+          return null; // Leave unknown content intact, even in a UUID folder.
+        }
+        if (measure && entity is File) bytes += await entity.length();
+      }
+    }
     await target.delete(recursive: true);
+    return bytes;
   }
 
   Future<Uint8List> artwork(
@@ -299,11 +355,22 @@ class EmbyCacheRepository {
         final file = File(p.join(root.path, filename));
         final temporary = File('${file.path}.part');
         try {
-          await _imageStage(
-            key,
-            "file_write",
-            () => temporary.writeAsBytes(bytes, flush: true),
-          );
+          await _imageStage(key, "file_write", () async {
+            // Allocate the temporary file under the same lock as empty-folder
+            // cleanup, then release the lock before writing the image bytes.
+            final output = await sources.database.transaction(() async {
+              await _writeLock();
+              _checkOpen();
+              await imageRoot();
+              return temporary.open(mode: FileMode.write);
+            });
+            try {
+              await output.writeFrom(bytes);
+              await output.flush();
+            } finally {
+              await output.close();
+            }
+          });
           _checkOpen();
           await _imageStage(
             key,
@@ -470,7 +537,14 @@ class EmbyCacheRepository {
           .getSingleOrNull() !=
       null;
 
-  Future<List<CachedVideo>> entries({MediaIdentity? identity}) async {
+  Future<List<CachedVideo>> entries({MediaIdentity? identity}) =>
+      _entries(identity: identity);
+
+  Future<List<CachedVideo>> _entries({
+    MediaIdentity? identity,
+    Directory? root,
+    bool skipInvalidPaths = false,
+  }) async {
     final rows = await sources.database
         .customSelect(
           'SELECT * FROM video_disk_cache${identity == null ? '' : ' WHERE source_id = ? AND local_id = ?'}',
@@ -483,10 +557,10 @@ class EmbyCacheRepository {
         )
         .get();
     if (rows.isEmpty) return [];
-    final root = await videoRoot();
+    final directory = root ?? await videoRoot();
     final result = <CachedVideo>[];
     for (final r in rows) {
-      if (!p.equals(root.path, r.read<String>('root'))) continue;
+      if (!p.equals(directory.path, r.read<String>('root'))) continue;
       final entry = CachedVideo(
         (
           sourceId: r.read<String>('source_id'),
@@ -497,14 +571,19 @@ class EmbyCacheRepository {
         r.read<int>('bytes'),
         r.read<String>('quality_label'),
       );
-      if (await _videoFile(root, entry) != null) result.add(entry);
+      if (skipInvalidPaths && !_validVideoPath(entry)) continue;
+      if (await _videoFile(directory, entry) != null) result.add(entry);
     }
     return result;
   }
 
+  static final _videoFilename = RegExp(r'^video\.[a-z0-9]{1,10}$');
+
+  bool _validVideoPath(CachedVideo entry) =>
+      _token(entry.bundle) && _videoFilename.hasMatch(entry.filename);
+
   Future<File?> _videoFile(Directory root, CachedVideo entry) async {
-    if (!_token(entry.bundle) ||
-        !RegExp(r'^video\.[a-z0-9]{1,10}$').hasMatch(entry.filename)) {
+    if (!_validVideoPath(entry)) {
       throw const SourceFailure('缓存清单路径无效。');
     }
     final file = File(
@@ -935,11 +1014,36 @@ class EmbyCacheRepository {
     MediaIdentity? remove,
     String? protectedBundle,
   }) async {
-    if (_disposed) return;
-    final root = await videoRoot();
-    await sources.database.transaction(() async {
+    await _maintain(
+      clear: clear,
+      remove: remove,
+      protectedBundle: protectedBundle,
+    );
+  }
+
+  Future<VideoCacheMaintenance> organizeVideoCache() async {
+    _checkOpen();
+    final result = await _maintain(report: true);
+    _checkOpen();
+    return result;
+  }
+
+  Future<VideoCacheMaintenance> _maintain({
+    bool clear = false,
+    MediaIdentity? remove,
+    String? protectedBundle,
+    bool report = false,
+  }) async {
+    if (_disposed) return _emptyMaintenance;
+    var staleRecords = 0, orphanBundles = 0, reclaimedBytes = 0;
+    final evicted = <String>{};
+    final root = await sources.database.transaction(() async {
       await _writeLock();
-      if (_disposed) return;
+      if (_disposed) return null;
+      final root = await videoRoot();
+      // Check both namespaces before changing any manifest records.
+      await _cacheNamespace(root, 'objects');
+      await _cacheNamespace(root, '.staging');
       await sources.database.customStatement(
         'DELETE FROM video_cache_leases WHERE expires_at < ?',
         [_now()],
@@ -950,10 +1054,9 @@ class EmbyCacheRepository {
                   .get())
               .map((r) => r.read<String>('bundle'))
               .toSet();
+      final list = await _entries(root: root, skipInvalidPaths: true);
       if (remove != null &&
-          (await entries()).any(
-            (e) => e.identity == remove && leased.contains(e.bundle),
-          )) {
+          list.any((e) => e.identity == remove && leased.contains(e.bundle))) {
         throw const SourceFailure('此缓存正在播放，请关闭播放器后重试。');
       }
       final preferences = PlayerPreferencesRepository(sources.database);
@@ -964,30 +1067,64 @@ class EmbyCacheRepository {
                   1024)
               .round();
       final threshold = await preferences.watchedThreshold;
-      final list = await entries();
-      final validBundles = list.map((e) => e.bundle).toSet();
       final tracked = await sources.database
           .customSelect(
-            'SELECT bundle FROM video_disk_cache WHERE root=?',
+            '''
+            SELECT c.bundle, c.source_id, c.local_id, EXISTS (
+              SELECT 1 FROM media m
+              WHERE m.source_id=c.source_id AND m.local_id=c.local_id
+            ) AS indexed
+            FROM video_disk_cache c WHERE c.root=?
+            ''',
             variables: [Variable(root.path)],
           )
           .get();
+      final protectedIdentities = {
+        for (final task in tasks.value.values)
+          if (task.active) task.item.identity,
+      };
+      bool redownloading(MediaIdentity identity) =>
+          !clear &&
+          remove == null &&
+          (protectedIdentities.contains(identity) ||
+              tasks.value[identity]?.active == true);
+      final protected = {...leased, ?protectedBundle};
+      final validBundles = list.map((e) => e.bundle).toSet();
+      final stale = <String>{};
       for (final row in tracked) {
-        if (_disposed) return;
+        if (_disposed) return null;
         final bundle = row.read<String>('bundle');
-        if (!validBundles.contains(bundle) && !leased.contains(bundle)) {
+        final identity = (
+          sourceId: row.read<String>('source_id'),
+          localId: row.read<String>('local_id'),
+        );
+        if ((!validBundles.contains(bundle) || row.read<int>('indexed') == 0) &&
+            !protected.contains(bundle) &&
+            !redownloading(identity)) {
           await sources.database.customStatement(
             'DELETE FROM video_disk_cache WHERE root=? AND bundle=?',
             [root.path, bundle],
           );
+          staleRecords++;
+          stale.add(bundle);
         }
       }
-      final hints = await sources.database.customSelect('''
+      list.removeWhere((entry) => stale.contains(entry.bundle));
+      final hintRows = await sources.database
+          .customSelect(
+            '''
         SELECT c.bundle, c.accessed_at, s.watched, s.position_ms, s.duration_ms, s.last_played_at
         FROM video_disk_cache c LEFT JOIN playback_states s USING(source_id,local_id)
-      ''').get();
+        WHERE c.root=?
+      ''',
+            variables: [Variable(root.path)],
+          )
+          .get();
+      final hints = {
+        for (final row in hintRows) row.read<String>('bundle'): row,
+      };
       int score(String bundle) {
-        final r = hints.where((r) => r.read<String>('bundle') == bundle).first;
+        final r = hints[bundle]!;
         final recent =
             (r.readNullable<int>('last_played_at') ?? 0) >
             _now() - 30 * 86400000;
@@ -1009,35 +1146,19 @@ class EmbyCacheRepository {
       list.sort((a, b) {
         final result = score(b.bundle).compareTo(score(a.bundle));
         if (result != 0) return result;
-        int accessed(String bundle) => hints
-            .firstWhere((r) => r.read<String>('bundle') == bundle)
-            .read<int>('accessed_at');
-        return accessed(a.bundle).compareTo(accessed(b.bundle));
+        return hints[a.bundle]!
+            .read<int>('accessed_at')
+            .compareTo(hints[b.bundle]!.read<int>('accessed_at'));
       });
       final sizes = <String, int>{};
       for (final entry in list) {
-        if (_disposed) return;
+        if (_disposed) return null;
         sizes[entry.bundle] = await _bundleBytes(root, entry.bundle);
       }
       var total = sizes.values.fold<int>(0, (a, b) => a + b);
-      final redownloading = tasks.value.values
-          .where(
-            (t) => [
-              VideoCacheTaskState.queued,
-              VideoCacheTaskState.downloading,
-              VideoCacheTaskState.saving,
-              VideoCacheTaskState.paused,
-            ].contains(t.state),
-          )
-          .map((t) => t.item.identity)
-          .toSet();
       for (final entry in list) {
-        if (_disposed) return;
-        if (leased.contains(entry.bundle) ||
-            entry.bundle == protectedBundle ||
-            (!clear &&
-                remove == null &&
-                redownloading.contains(entry.identity))) {
+        if (_disposed) return null;
+        if (protected.contains(entry.bundle) || redownloading(entry.identity)) {
           continue;
         }
         if (clear || entry.identity == remove || (limit > 0 && total > limit)) {
@@ -1045,76 +1166,178 @@ class EmbyCacheRepository {
             'DELETE FROM video_disk_cache WHERE source_id=? AND local_id=?',
             [entry.identity.sourceId, entry.identity.localId],
           );
+          evicted.add(entry.bundle);
           total -= sizes[entry.bundle] ?? 0;
         }
       }
-      final stagingRows = await sources.database
-          .customSelect(
-            'SELECT * FROM video_cache_staging WHERE root=?',
-            variables: [Variable(root.path)],
-          )
-          .get();
-      for (final row in stagingRows) {
-        if (_disposed) return;
-        if (row.read<int>('touched_at') >= _now() - 86400000) continue;
-        await _removeBundle(root, row.read<String>('token'), staging: true);
-        await sources.database.customStatement(
-          'DELETE FROM video_cache_staging WHERE token=?',
-          [row.read<String>('token')],
-        );
-      }
-      final registered = stagingRows
-          .map((r) => r.read<String>('token'))
-          .toSet();
-      final stagingRoot = Directory(p.join(root.path, '.staging'));
-      if (await stagingRoot.exists()) {
-        await for (final entity in stagingRoot.list(followLinks: false)) {
-          if (_disposed) return;
-          final token = p.basename(entity.path);
-          if (!_token(token) || registered.contains(token)) continue;
-          final stat = await entity.stat();
-          if (stat.modified.millisecondsSinceEpoch < _now() - 86400000) {
-            await _removeBundle(root, token, staging: true);
-          }
-        }
-      }
-      final keep = {
-        ...leased,
-        for (final e in await entries()) e.bundle,
-        ?protectedBundle,
-        for (final r
-            in await sources.database
-                .customSelect('SELECT token FROM video_cache_staging')
-                .get())
-          r.read<String>('token'),
-      };
-      final objects = Directory(p.join(root.path, 'objects'));
-      if (await objects.exists()) {
-        await for (final entity in objects.list(followLinks: false)) {
-          if (_disposed) return;
-          final token = p.basename(entity.path);
-          if (_token(token) && !keep.contains(token)) {
-            await _removeBundle(root, token);
-          }
-        }
-      }
+      return root;
     });
-    sources.traceChanged();
+    if (root == null) return _emptyMaintenance;
+
+    // Commit manifest changes before unlinking files. A failed disk sweep can
+    // be retried without restoring records for bundles already removed.
+    try {
+      await sources.database.transaction(() async {
+        await _writeLock();
+        if (_disposed) return;
+        // A competing caller may have changed the configured cache location.
+        if (!p.equals((await videoRoot()).path, root.path)) {
+          throw const SourceFailure('缓存位置已更改，请重试清理。');
+        }
+        final leased = await sources.database
+            .customSelect(
+              'SELECT bundle FROM video_cache_leases WHERE expires_at >= ?',
+              variables: [Variable(_now())],
+            )
+            .get();
+        final stagingRows = await sources.database
+            .customSelect(
+              'SELECT * FROM video_cache_staging WHERE root=?',
+              variables: [Variable(root.path)],
+            )
+            .get();
+        final activeTokens = {
+          for (final task in tasks.value.values)
+            if (task.active) task.token,
+        };
+        final staleBefore = _now() - 86400000;
+        for (final row in stagingRows) {
+          if (_disposed) return;
+          final token = row.read<String>('token');
+          if (row.read<int>('touched_at') >= staleBefore ||
+              activeTokens.contains(token)) {
+            continue;
+          }
+          final bytes = await _removeBundle(
+            root,
+            token,
+            staging: true,
+            measure: report,
+            requireManagedLayout: true,
+          );
+          if (bytes != null) {
+            orphanBundles++;
+            reclaimedBytes += bytes;
+          }
+          await sources.database.customStatement(
+            'DELETE FROM video_cache_staging WHERE token=?',
+            [row.read<String>('token')],
+          );
+        }
+        final registered = stagingRows
+            .map((r) => r.read<String>('token'))
+            .toSet();
+        final stagingRoot = await _cacheNamespace(root, '.staging');
+        if (stagingRoot != null) {
+          await for (final entity in stagingRoot.list(followLinks: false)) {
+            if (_disposed) return;
+            final token = p.basename(entity.path);
+            if (entity is! Directory ||
+                !_token(token) ||
+                registered.contains(token) ||
+                activeTokens.contains(token)) {
+              continue;
+            }
+            final stat = await entity.stat();
+            if (stat.modified.millisecondsSinceEpoch < staleBefore) {
+              final bytes = await _removeBundle(
+                root,
+                token,
+                staging: true,
+                measure: report,
+                requireManagedLayout: true,
+              );
+              if (bytes != null) {
+                orphanBundles++;
+                reclaimedBytes += bytes;
+              }
+            }
+          }
+        }
+        final keep = {
+          for (final row in leased) row.read<String>('bundle'),
+          for (final row
+              in await sources.database
+                  .customSelect(
+                    'SELECT bundle FROM video_disk_cache WHERE root=?',
+                    variables: [Variable(root.path)],
+                  )
+                  .get())
+            row.read<String>('bundle'),
+          ...activeTokens,
+          ?protectedBundle,
+          for (final r
+              in await sources.database
+                  .customSelect('SELECT token FROM video_cache_staging')
+                  .get())
+            r.read<String>('token'),
+        };
+        final objects = await _cacheNamespace(root, 'objects');
+        if (objects != null) {
+          await for (final entity in objects.list(followLinks: false)) {
+            if (_disposed) return;
+            final token = p.basename(entity.path);
+            if (entity is Directory && _token(token) && !keep.contains(token)) {
+              final bytes = await _removeBundle(
+                root,
+                token,
+                measure: report,
+                requireManagedLayout: true,
+              );
+              if (bytes != null) {
+                if (!evicted.contains(token)) orphanBundles++;
+                reclaimedBytes += bytes;
+              }
+            }
+          }
+        }
+      });
+    } finally {
+      sources.traceChanged();
+    }
+    return (
+      staleRecords: staleRecords,
+      orphanBundles: orphanBundles,
+      overLimit: evicted.length,
+      reclaimedBytes: reclaimedBytes,
+    );
+  }
+
+  /// The original cleanup removes empty artwork directories only.
+  Future<int> removeEmptyArtworkCache() async {
+    _checkOpen();
+    return sources.database.transaction(() async {
+      await _writeLock();
+      _checkOpen();
+      final root = Directory(
+        await (await cacheDirectory()).resolveSymbolicLinks(),
+      );
+      final artwork = await _cacheNamespace(root, 'ArtworkCache');
+      if (artwork == null || !await artwork.list(followLinks: false).isEmpty) {
+        return 0;
+      }
+      await artwork.delete();
+      return 1;
+    });
   }
 
   /// Clear task records only; managed files and active work are unchanged.
-  void clearFinished() {
-    if (_disposed) return;
-    tasks.value = Map.fromEntries(
-      tasks.value.entries.where(
-        (e) => [
-          VideoCacheTaskState.queued,
-          VideoCacheTaskState.downloading,
-          VideoCacheTaskState.saving,
-          VideoCacheTaskState.paused,
-        ].contains(e.value.state),
+  void clearFinished() => _removeFinished((_) => true);
+
+  int trimFinished(Set<String> obsoleteIds) =>
+      _removeFinished(obsoleteIds.contains);
+
+  int _removeFinished(bool Function(String id) matches) {
+    if (_disposed) return 0;
+    final current = tasks.value;
+    final kept = Map.fromEntries(
+      current.entries.where(
+        (e) => e.value.active || !matches('cache:${e.value.token}'),
       ),
     );
+    final removed = current.length - kept.length;
+    if (removed > 0) tasks.value = kept;
+    return removed;
   }
 
   Future<({int count, int bytes, double limit})> storageSummary() async {

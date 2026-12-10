@@ -48,10 +48,13 @@ abstract final class HomeRuntimePolicy {
     final byId = {for (final source in sources) source.id: source};
     final result = <RuntimeTask>[];
     for (final task in tasks) {
+      // An empty source ID denotes a library-wide task.
       final source = byId[task.sourceId];
-      if (source == null) continue;
-      final private = !visible(source) || task.hidesDetail;
-      final kind = task.isCache
+      if (source == null && task.sourceId.isNotEmpty) continue;
+      final private = task.hidesDetail || (source != null && !visible(source));
+      final kind = source == null
+          ? '后台任务'
+          : task.isCache
           ? '视频缓存'
           : source.kind.isRemoteVideoSource
           ? '${source.kind.label} 同步'
@@ -63,7 +66,7 @@ abstract final class HomeRuntimePolicy {
           sourceId: task.sourceId,
           title: private
               ? kind
-              : task.isCache
+              : task.isCache || source == null
               ? task.title
               : '$kind · ${source.name}',
           detail: private ? '任务正在后台处理。' : task.detail,

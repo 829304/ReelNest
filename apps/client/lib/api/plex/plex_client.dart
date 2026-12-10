@@ -209,6 +209,32 @@ class PlexClient extends EmbyClient {
   }
 
   @override
+  Future<EmbyItemPage> musicPage(
+    EmbySession session, {
+    required String? parentId,
+    required int start,
+    ScanCancellation? cancellation,
+  }) async {
+    if (parentId == null) return const EmbyItemPage([], 0);
+    final views =
+        _views[_scope(session)] ??
+        await libraries(session, cancellation: cancellation);
+    if (!parentId.startsWith('section:') ||
+        !views.any(
+          (view) => view.id == parentId && view.collectionType == 'music',
+        )) {
+      return const EmbyItemPage([], 0);
+    }
+    return itemPage(
+      session,
+      parentId: parentId,
+      start: start,
+      limit: 160,
+      cancellation: cancellation,
+    );
+  }
+
+  @override
   Future<EmbyItemPage> itemPage(
     EmbySession session, {
     String? parentId,
@@ -513,7 +539,7 @@ class PlexClient extends EmbyClient {
     String? playSessionId,
     ScanCancellation? cancellation,
   }) async {
-    if (!quality.original) throw const SourceFailure('Plex 高级转码画质尚未迁移。');
+    if (!quality.original) throw const SourceFailure('Plex 来源仅支持原画直接播放。');
     await validate(session, cancellation: cancellation);
     final node = await _metadata(session, item.externalId, cancellation);
     final parts = node

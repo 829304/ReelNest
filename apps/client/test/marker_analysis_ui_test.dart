@@ -6,10 +6,15 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
+import 'package:reelnest/domain/library_health.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/features/health/application/maintenance_task_providers.dart';
+import 'package:reelnest/features/health/application/missing_index_cleanup.dart';
+import 'package:reelnest/features/health/application/space_cleanup_providers.dart';
 import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/home/presentation/widgets/home_video_card.dart';
+import 'package:reelnest/features/metadata/application/metadata_supplement_providers.dart';
 import 'package:reelnest/features/playback/application/marker_analysis_providers.dart';
 import 'package:reelnest/features/playback/data/marker_analysis_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
@@ -24,6 +29,7 @@ import 'package:reelnest/features/sources/presentation/local_media_artwork.dart'
 import 'package:reelnest/features/sources/presentation/marker_analysis_menu.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
+import 'package:reelnest/ui/widgets/app_confirmation_dialog.dart';
 import 'package:reelnest/ui/widgets/dashboard_surfaces.dart';
 
 class _Scans extends SourceScans {
@@ -90,6 +96,85 @@ class _EligibilityProbe {
   }
 }
 
+class _MaintenanceController extends LibraryMaintenanceController {
+  _MaintenanceController(SourceRepository repository)
+    : super(
+        repository.database,
+        missingCleanup: MissingIndexCleanup(repository),
+        loadFreshHealth: () =>
+            throw StateError('fresh snapshot not configured'),
+      );
+
+  LibraryHealthSnapshot? freshSnapshot;
+  int cancelled = 0;
+  int clearCount = 0;
+  int prepareCount = 0;
+  final removed =
+      <
+        ({
+          LibraryHealthSnapshot snapshot,
+          Set<MediaIdentity> requested,
+          String? retryTaskId,
+        })
+      >[];
+
+  @override
+  bool canRetry(LibraryMaintenanceTask task) =>
+      !task.active &&
+      (task.status == LibraryMaintenanceStatus.failed ||
+          task.status == LibraryMaintenanceStatus.interrupted);
+
+  @override
+  void cancelMetadata() => cancelled++;
+
+  @override
+  Future<void> clearFinished() async {
+    clearCount++;
+    state.value = LibraryMaintenanceState(
+      tasks: state.value.tasks.where((task) => task.active).toList(),
+    );
+  }
+
+  @override
+  Future<LibraryHealthSnapshot> prepareCleanupRetry(String id) async {
+    prepareCount++;
+    return freshSnapshot!;
+  }
+
+  @override
+  Future<({int removed, int retained})> removeMissing(
+    LibraryHealthSnapshot snapshot,
+    Set<MediaIdentity> requested, {
+    String? retryTaskId,
+  }) async {
+    removed.add((
+      snapshot: snapshot,
+      requested: requested,
+      retryTaskId: retryTaskId,
+    ));
+    return (removed: requested.length, retained: 0);
+  }
+}
+
+class _RetrySupplementController extends MetadataSupplementController {
+  final retried = <String>[];
+
+  @override
+  MetadataSupplementState build() => const MetadataSupplementState();
+
+  @override
+  Future<void> retry(String taskId) async => retried.add(taskId);
+}
+
+class _SpaceCleanupAction {
+  final retries = <String?>[];
+
+  Future<String> call({String? retryTaskId}) async {
+    retries.add(retryTaskId);
+    return '缓存和任务历史已整理完成。';
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -97,6 +182,9 @@ void main() {
     ({
       ProviderContainer container,
       _MarkerController markers,
+      _MaintenanceController maintenance,
+      _RetrySupplementController supplement,
+      _SpaceCleanupAction spaceCleanup,
       _EligibilityProbe eligibility,
       SourceRepository sources,
     })
@@ -124,8 +212,12 @@ void main() {
       );
       final offline = EmbyOfflineRepository(sources: sources, cache: cache);
       final markers = _MarkerController(MarkerAnalysisRepository(sources));
+      final maintenance = _MaintenanceController(sources);
+      final supplement = _RetrySupplementController();
+      final spaceCleanup = _SpaceCleanupAction();
       final eligibility = _EligibilityProbe();
       await markers.ready;
+      await maintenance.ready;
       final container = ProviderContainer(
         overrides: [
           sourceRepositoryProvider.overrideWithValue(sources),
@@ -134,6 +226,9 @@ void main() {
           embyCacheProvider.overrideWithValue(cache),
           embyOfflineProvider.overrideWithValue(offline),
           markerAnalysisProvider.overrideWithValue(markers),
+          libraryMaintenanceProvider.overrideWithValue(maintenance),
+          metadataSupplementProvider.overrideWith(() => supplement),
+          spaceCleanupActionProvider.overrideWithValue(spaceCleanup.call),
           markerAnalysisEligibilityProvider.overrideWith(
             (ref, id) => eligibility.check(),
           ),
@@ -142,6 +237,7 @@ void main() {
       addTearDown(() async {
         container.dispose();
         await markers.dispose();
+        await maintenance.dispose();
         await offline.dispose();
         await cache.dispose();
         connections.dispose();
@@ -151,6 +247,9 @@ void main() {
       return (
         container: container,
         markers: markers,
+        maintenance: maintenance,
+        supplement: supplement,
+        spaceCleanup: spaceCleanup,
         eligibility: eligibility,
         sources: sources,
       );
@@ -372,6 +471,204 @@ void main() {
     expect(find.textContaining('完成影片'), findsNothing);
     expect(find.textContaining('测试系列'), findsNothing);
     expect(find.textContaining('失败影片'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'task center merges maintenance tasks and exposes valid metadata actions',
+    (tester) async {
+      final harness = await fixture(tester);
+      final now = DateTime.utc(2026, 11, 9);
+      harness.maintenance.state.value = LibraryMaintenanceState(
+        tasks: [
+          LibraryMaintenanceTask(
+            id: 'cleanup-failed',
+            kind: LibraryMaintenanceKind.missingIndexCleanup,
+            startedAt: now.subtract(const Duration(minutes: 1)),
+            detail: '清理失败，请重试。',
+            status: LibraryMaintenanceStatus.failed,
+            finishedAt: now,
+          ),
+          LibraryMaintenanceTask(
+            id: 'metadata-running',
+            kind: LibraryMaintenanceKind.metadataSupplement,
+            startedAt: now,
+            detail: '已处理 1 / 3 项，失败 0 项。',
+            progress: 1 / 3,
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: harness.container,
+          child: const MaterialApp(home: Scaffold(body: EmbyTaskCenterPage())),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is DashboardSectionHeading && widget.badge == '2 项',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(find.text('元数据补充')).dy,
+        lessThan(tester.getTopLeft(find.text('清理失效索引')).dy),
+      );
+      expect(find.byTooltip('取消补充'), findsOneWidget);
+      await tester.tap(find.byTooltip('取消补充'));
+      expect(harness.maintenance.cancelled, 1);
+
+      harness.maintenance.state.value = LibraryMaintenanceState(
+        tasks: [
+          LibraryMaintenanceTask(
+            id: 'metadata-failed',
+            kind: LibraryMaintenanceKind.metadataSupplement,
+            startedAt: now,
+            detail: '补充失败，请重试。',
+            status: LibraryMaintenanceStatus.failed,
+            finishedAt: now,
+          ),
+        ],
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('重试任务'));
+      await tester.pump();
+      expect(harness.supplement.retried, ['metadata-failed']);
+      expect(find.byTooltip('取消补充'), findsNothing);
+
+      await tester.tap(find.text('清除记录'));
+      await tester.pumpAndSettle();
+      expect(harness.maintenance.clearCount, 1);
+      expect(find.text('暂无后台任务'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'cleanup retry re-detects safe items and confirms the current count',
+    (tester) async {
+      final harness = await fixture(tester);
+      final now = DateTime.utc(2026, 11, 9);
+      const safeId = (sourceId: 'source', localId: 'safe.mkv');
+      const unsafeId = (sourceId: 'source', localId: 'offline.mkv');
+      final safe = IndexedMedia(
+        identity: safeId,
+        title: '可清理影片',
+        type: 'movie',
+        bytes: 1,
+        modified: now,
+      );
+      final unsafe = IndexedMedia(
+        identity: unsafeId,
+        title: '离线影片',
+        type: 'movie',
+        bytes: 1,
+        modified: now,
+      );
+      final snapshot = LibraryHealthSnapshot(
+        inventory: (sources: const [], items: [safe, unsafe]),
+        missing: const {safeId, unsafeId},
+        safeMissing: const {safeId},
+        offline: const {},
+        metadataGaps: const {},
+        evaluationComplete: true,
+      );
+      harness.maintenance.freshSnapshot = snapshot;
+      harness.maintenance.state.value = LibraryMaintenanceState(
+        tasks: [
+          LibraryMaintenanceTask(
+            id: 'cleanup-retry',
+            kind: LibraryMaintenanceKind.missingIndexCleanup,
+            startedAt: now,
+            detail: '清理失败，请重试。',
+            status: LibraryMaintenanceStatus.interrupted,
+            finishedAt: now,
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: harness.container,
+          child: const MaterialApp(home: Scaffold(body: EmbyTaskCenterPage())),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('重试任务'));
+      await tester.pumpAndSettle();
+      expect(find.text('重新清理 1 个失效条目？'), findsOneWidget);
+      expect(harness.maintenance.prepareCount, 1);
+      expect(harness.maintenance.removed, isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('重试任务'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('仅从 ReelNest 索引移除'));
+      await tester.pumpAndSettle();
+      expect(harness.maintenance.prepareCount, 2);
+      expect(harness.maintenance.removed, hasLength(1));
+      expect(harness.maintenance.removed.single.snapshot, same(snapshot));
+      expect(harness.maintenance.removed.single.requested, {safeId});
+      expect(harness.maintenance.removed.single.retryTaskId, 'cleanup-retry');
+      expect(find.textContaining('已移除 1 个失效条目'), findsOneWidget);
+
+      harness.maintenance.freshSnapshot = LibraryHealthSnapshot(
+        inventory: (sources: const [], items: [safe, unsafe]),
+        missing: const {safeId, unsafeId},
+        safeMissing: const {},
+        offline: const {},
+        metadataGaps: const {},
+        evaluationComplete: true,
+      );
+      await tester.tap(find.byTooltip('重试任务'));
+      await tester.pumpAndSettle();
+      expect(find.text('重新检测后没有可安全清理的失效条目。'), findsOneWidget);
+      expect(harness.maintenance.prepareCount, 3);
+      expect(harness.maintenance.removed, hasLength(1));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('task center retries one-click cleanup without confirmation', (
+    tester,
+  ) async {
+    final harness = await fixture(tester);
+    final now = DateTime.utc(2026, 11, 16);
+    harness.maintenance.state.value = LibraryMaintenanceState(
+      tasks: [
+        LibraryMaintenanceTask(
+          id: 'space-cleanup-failed',
+          kind: LibraryMaintenanceKind.spaceCleanup,
+          startedAt: now.subtract(const Duration(minutes: 1)),
+          detail: '空间整理失败，请重试。',
+          status: LibraryMaintenanceStatus.failed,
+          finishedAt: now,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: harness.container,
+        child: const MaterialApp(home: Scaffold(body: EmbyTaskCenterPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('一键清理'), findsOneWidget);
+    expect(find.byTooltip('重试任务'), findsOneWidget);
+    await tester.tap(find.byTooltip('重试任务'));
+    await tester.pumpAndSettle();
+
+    expect(harness.spaceCleanup.retries, ['space-cleanup-failed']);
+    expect(find.byType(AppConfirmationDialog), findsNothing);
+    expect(find.text('缓存和任务历史已整理完成。'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

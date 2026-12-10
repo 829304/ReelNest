@@ -13,6 +13,7 @@ import 'package:reelnest/shell/sidebar_status_card.dart';
 import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
+import 'package:reelnest/features/playback/application/transient_playback_providers.dart';
 import 'package:reelnest/features/home/application/home_runtime_providers.dart';
 import 'package:reelnest/features/home/domain/home_runtime.dart';
 import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
@@ -38,7 +39,13 @@ void main() {
       )
       .first;
 
-  Future<void> start(WidgetTester tester, Size size) async {
+  Future<void> start(
+    WidgetTester tester,
+    Size size, {
+    String? startupVideoPath,
+    TransientPlaybackLauncher? launcher,
+    bool enableOnboarding = false,
+  }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.resetPhysicalSize);
@@ -62,12 +69,52 @@ void main() {
           ),
           credentialStoreProvider.overrideWithValue(_MemoryCredentialStore()),
           sourcesProvider.overrideWith((ref) async => <MediaSource>[]),
+          if (launcher != null)
+            transientPlaybackLauncherProvider.overrideWithValue(launcher),
         ],
-        child: const ReelNestApp(),
+        child: ReelNestApp(
+          startupVideoPath: startupVideoPath,
+          enableOnboarding: enableOnboarding,
+        ),
       ),
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a startup video opens once even on first run and resize', (
+    tester,
+  ) async {
+    const path = r'C:\测试视频\中文 文件.MP4';
+    final launcher = _StartupVideoLauncher();
+    await start(
+      tester,
+      const Size(1280, 800),
+      launcher: launcher,
+      startupVideoPath: path,
+      enableOnboarding: true,
+    );
+    expect(find.text('你好，欢迎使用 ReelNest'), findsOneWidget);
+    expect(launcher.paths, [path]);
+
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+    expect(launcher.paths, [path]);
+  });
+
+  testWidgets('startup file failures appear in the main window', (
+    tester,
+  ) async {
+    final launcher = _StartupVideoLauncher(fail: true);
+    await start(
+      tester,
+      const Size(1280, 800),
+      launcher: launcher,
+      startupVideoPath: 'missing.mp4',
+    );
+    expect(launcher.paths, ['missing.mp4']);
+    expect(find.text('视频文件不存在，或所选项目不是文件。'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('desktop focus loss releases the active text input client', (
     tester,
@@ -436,7 +483,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(subtitleLanguage);
-      await tester.pump();
+      // Focusing EditableText animates the caret into view. Measure the settled
+      // position so route restoration is compared against what the user saw.
+      await tester.pumpAndSettle();
       final settingFocus = tester.widget<TextField>(subtitleLanguage).focusNode;
       expect(settingFocus?.hasFocus, isTrue);
 
@@ -656,4 +705,21 @@ class _MemoryCredentialStore implements CredentialStore {
   Future<void> clear() async {
     _value = null;
   }
+}
+
+class _StartupVideoLauncher implements TransientPlaybackLauncher {
+  _StartupVideoLauncher({this.fail = false});
+
+  final bool fail;
+  final paths = <String>[];
+
+  @override
+  Future<void> openFile(String path, {Uint8List? securityBookmark}) async {
+    paths.add(path);
+    if (fail) throw const SourceFailure('视频文件不存在，或所选项目不是文件。');
+  }
+
+  @override
+  Future<void> openStream(String value) async =>
+      throw UnsupportedError('Unexpected stream');
 }

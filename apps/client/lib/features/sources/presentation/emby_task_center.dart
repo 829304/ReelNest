@@ -5,12 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../domain/source_media_type.dart';
+import '../../vault/application/vault_controller.dart';
 import '../../../domain/source_scan.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
+import '../../../ui/widgets/app_confirmation_dialog.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/dashboard_surfaces.dart';
 import '../../../ui/widgets/page_content.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
+import '../../health/application/maintenance_task_providers.dart';
+import '../../health/application/space_cleanup_providers.dart';
+import '../../metadata/application/metadata_supplement_providers.dart';
 import '../../playback/application/marker_analysis_providers.dart';
 import '../application/emby_providers.dart';
 import '../application/source_providers.dart';
@@ -100,6 +106,9 @@ class EmbyTaskCenterPage extends ConsumerStatefulWidget {
 
 class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
   String? _error;
+  String? _retryingCleanupId;
+  String? _retryingSpaceCleanupId;
+
   Future<void> _run(Future<void> Function() work) async {
     try {
       await work();
@@ -113,15 +122,96 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
     }
   }
 
+  Future<void> _retryCleanup(LibraryMaintenanceTask task) async {
+    if (_retryingCleanupId != null) return;
+    final controller = ref.read(libraryMaintenanceProvider);
+    setState(() {
+      _retryingCleanupId = task.id;
+      _error = null;
+    });
+    try {
+      final snapshot = await controller.prepareCleanupRetry(task.id);
+      if (!mounted) return;
+      final requested = snapshot.missingItems
+          .map((item) => item.identity)
+          .where(snapshot.safeMissing.contains)
+          .toSet();
+      if (requested.isEmpty) {
+        showAppToast(
+          context,
+          '重新检测后没有可安全清理的失效条目。',
+          kind: AppFeedbackKind.success,
+        );
+        return;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AppConfirmationDialog(
+          title: '重新清理 ${requested.length} 个失效条目？',
+          message: '已按当前媒体库重新检测，仅会清理本次确认的安全失效索引；不会修改媒体文件，离线或状态不明的条目会保留。',
+          confirmLabel: '仅从 ReelNest 索引移除',
+          destructive: true,
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final result = await controller.removeMissing(
+        snapshot,
+        requested,
+        retryTaskId: task.id,
+      );
+      if (!mounted) return;
+      showAppToast(
+        context,
+        result.removed == 0
+            ? '没有可清理条目。离线、已恢复或状态不明的条目已保留。'
+            : '索引已清理：已移除 ${result.removed} 个失效条目，保留 ${result.retained} 个条目。媒体文件没有被修改。',
+        kind: AppFeedbackKind.success,
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = sourceErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _retryingCleanupId = null);
+    }
+  }
+
+  Future<void> _retrySpaceCleanup(LibraryMaintenanceTask task) async {
+    if (_retryingSpaceCleanupId != null) return;
+    setState(() {
+      _retryingSpaceCleanupId = task.id;
+      _error = null;
+    });
+    try {
+      final summary = await ref.read(spaceCleanupActionProvider)(
+        retryTaskId: task.id,
+      );
+      if (!mounted) return;
+      showAppToast(context, summary, kind: AppFeedbackKind.success);
+    } catch (error) {
+      if (mounted) setState(() => _error = sourceErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _retryingSpaceCleanupId = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cache = ref.watch(embyCacheProvider);
     final markerAnalysis = ref.watch(markerAnalysisProvider);
+    final maintenance = ref.watch(libraryMaintenanceStateProvider);
+    final maintenanceState = maintenance.asData?.value;
+    final maintenanceTasks =
+        <LibraryMaintenanceTask>[...?maintenanceState?.tasks]..sort((a, b) {
+          final active = (b.active ? 1 : 0) - (a.active ? 1 : 0);
+          return active != 0 ? active : b.startedAt.compareTo(a.startedAt);
+        });
     final scans = ref.watch(sourceScansProvider);
+    final unlocked = ref.watch(vaultProvider).asData?.value.unlocked == true;
     final names = {
       for (final s
           in ref.watch(sourcesProvider).asData?.value ?? <MediaSource>[])
-        s.id: s.name,
+        s.id: !unlocked && s.mediaType == SourceMediaType.privateCollection
+            ? '保险库媒体源'
+            : s.name,
     };
     return ValueListenableBuilder<List<MarkerAnalysisTask>>(
       valueListenable: markerAnalysis.tasks,
@@ -140,11 +230,16 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                     (cacheTaskActive(b) ? 1 : 0) - (cacheTaskActive(a) ? 1 : 0);
                 return priority == 0 ? 0 : priority;
               });
-            final total = tasks.length + scans.length + markerTasks.length;
+            final total =
+                tasks.length +
+                scans.length +
+                markerTasks.length +
+                maintenanceTasks.length;
             final activeCount =
                 tasks.values.where(cacheTaskActive).length +
                 scans.values.where((scan) => scan.busy).length +
-                markerTasks.where((task) => task.active).length;
+                markerTasks.where((task) => task.active).length +
+                maintenanceTasks.where((task) => task.active).length;
             final busyScanIds = scans.entries
                 .where((entry) => entry.value.busy)
                 .map((entry) => entry.key)
@@ -175,33 +270,60 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                     ),
                   if (tasks.values.any((t) => !cacheTaskActive(t)) ||
                       scans.values.any((s) => !s.busy) ||
-                      markerTasks.any((task) => !task.active))
+                      markerTasks.any((task) => !task.active) ||
+                      maintenanceTasks.any((task) => !task.active))
                     SourceSheetButton(
                       label: '清除记录',
                       danger: true,
                       outlined: true,
-                      onPressed: () => unawaited(
-                        _run(() async {
-                          cache.clearFinished();
-                          ref
-                              .read(sourceScansProvider.notifier)
-                              .clearFinished();
-                          await markerAnalysis.clearFinished();
-                        }),
-                      ),
+                      onPressed: () {
+                        final maintenanceController = ref.read(
+                          libraryMaintenanceProvider,
+                        );
+                        unawaited(
+                          _run(() async {
+                            cache.clearFinished();
+                            ref
+                                .read(sourceScansProvider.notifier)
+                                .clearFinished();
+                            await markerAnalysis.clearFinished();
+                            await maintenanceController.clearFinished();
+                          }),
+                        );
+                      },
                     ),
                 ],
               ),
               children: [
-                if (_error != null || markerAnalysis.historyError != null)
+                if (_error != null ||
+                    markerAnalysis.historyError != null ||
+                    maintenanceState?.historyError != null ||
+                    maintenance.hasError)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: AppInlineNotice(
-                      message: _error ?? markerAnalysis.historyError!,
+                      message:
+                          _error ??
+                          markerAnalysis.historyError ??
+                          maintenanceState?.historyError ??
+                          sourceErrorMessage(maintenance.error!),
                       kind: AppFeedbackKind.error,
                     ),
                   ),
-                if (tasks.isEmpty && scans.isEmpty && markerTasks.isEmpty)
+                if (maintenance.isLoading &&
+                    tasks.isEmpty &&
+                    scans.isEmpty &&
+                    markerTasks.isEmpty)
+                  const DashboardStatePanel(
+                    title: '正在读取任务记录',
+                    message: '正在恢复媒体库维护和后台任务状态…',
+                    icon: Icons.history_rounded,
+                    busy: true,
+                  )
+                else if (tasks.isEmpty &&
+                    scans.isEmpty &&
+                    markerTasks.isEmpty &&
+                    maintenanceTasks.isEmpty)
                   const DashboardEmptyState(
                     title: '暂无后台任务',
                     message: '扫描、同步和缓存任务会在运行时集中展示。',
@@ -282,6 +404,64 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                             controller: markerAnalysis,
                             run: _run,
                           ),
+                        ],
+                      ),
+                    for (final task in maintenanceTasks.where(
+                      (task) => task.active == active,
+                    ))
+                      _TaskRow(
+                        title: task.title,
+                        icon: switch (task.kind) {
+                          LibraryMaintenanceKind.metadataSupplement =>
+                            Icons.auto_fix_high_outlined,
+                          LibraryMaintenanceKind.spaceCleanup =>
+                            Icons.auto_awesome_rounded,
+                          LibraryMaintenanceKind.missingIndexCleanup =>
+                            Icons.cleaning_services_outlined,
+                        },
+                        state: task.stateTitle,
+                        detail: task.detail,
+                        active: task.active,
+                        progress: task.progress,
+                        actions: [
+                          if (ref
+                              .read(libraryMaintenanceProvider)
+                              .canRetry(task))
+                            DashboardIconAction(
+                              tooltip: '重试任务',
+                              onPressed: switch (task.kind) {
+                                LibraryMaintenanceKind.metadataSupplement =>
+                                  () {
+                                    final controller = ref.read(
+                                      metadataSupplementProvider.notifier,
+                                    );
+                                    unawaited(
+                                      _run(() => controller.retry(task.id)),
+                                    );
+                                  },
+                                LibraryMaintenanceKind.spaceCleanup =>
+                                  _retryingSpaceCleanupId == null
+                                      ? () =>
+                                            unawaited(_retrySpaceCleanup(task))
+                                      : null,
+                                LibraryMaintenanceKind.missingIndexCleanup =>
+                                  _retryingCleanupId == null
+                                      ? () => unawaited(_retryCleanup(task))
+                                      : null,
+                              },
+                              icon: Icons.refresh_rounded,
+                            ),
+                          if (task.active &&
+                              task.kind ==
+                                  LibraryMaintenanceKind.metadataSupplement)
+                            DashboardIconAction(
+                              tooltip: '取消补充',
+                              onPressed: () => ref
+                                  .read(libraryMaintenanceProvider)
+                                  .cancelMetadata(),
+                              icon: Icons.cancel_outlined,
+                              danger: true,
+                            ),
                         ],
                       ),
                     for (final task in sorted.where(

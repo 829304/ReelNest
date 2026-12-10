@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/features/music/application/emby_music_providers.dart';
+import 'package:reelnest/features/music/application/music_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
@@ -97,6 +99,39 @@ void main() {
       embyCachedVideosProvider.overrideWith((_) async => []),
     ],
   );
+
+  test('Jellyfin music reads Audio items through its own session', () async {
+    server.views = {
+      'Items': [
+        {'Id': 'music', 'Name': 'Music', 'CollectionType': 'music'},
+      ],
+    };
+    server.catalog['music'] = [
+      {
+        'Id': 'song',
+        'Name': 'Jellyfin song',
+        'Type': 'Audio',
+        'IndexNumber': 4,
+      },
+    ];
+    final source = await connections.connect(
+      server.address,
+      'tester',
+      'pw',
+      kind: MediaSourceKind.jellyfin,
+    );
+    final providers = container();
+    addTearDown(providers.dispose);
+    final library = providers.read(embyMusicRepositoryProvider);
+    expect(await library.available(source.id, ScanCancellation()), isTrue);
+    await library.importIfNeeded(source.id, ScanCancellation());
+    final track =
+        (await providers.read(musicRepositoryProvider).loadRemote(source.id))
+            .tracks
+            .single;
+    expect(track.title, 'Jellyfin song');
+    expect(track.trackNumber, 4);
+  });
 
   Future<void> pumpUntil(
     WidgetTester tester,

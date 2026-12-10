@@ -11,6 +11,7 @@ import '../../library/application/video_preferences_provider.dart';
 import '../../collections/presentation/manual_video_collection_menu.dart';
 import '../../collections/domain/manual_video_collection.dart';
 import '../../playback/application/playback_providers.dart';
+import '../../playback/presentation/quick_preview_dialog.dart';
 import '../application/source_providers.dart';
 import '../application/url_video_providers.dart';
 import 'external_playback_actions.dart';
@@ -103,6 +104,7 @@ class _UrlVideoContextMenuState extends ConsumerState<UrlVideoContextMenu> {
     final preferences = ref.watch(videoPreferencesProvider(id)).value;
     final record = ref.watch(playbackRecordProvider(id)).value;
     final repository = ref.watch(videoPreferencesRepositoryProvider);
+    final launcher = ref.watch(playbackLauncherProvider);
     final source = ref
         .watch(sourcesProvider)
         .value
@@ -117,6 +119,11 @@ class _UrlVideoContextMenuState extends ConsumerState<UrlVideoContextMenu> {
     return MenuAnchor(
       controller: _controller,
       menuChildren: [
+        action('播放', () => launcher.open(id)),
+        QuickPreviewMenuItem(
+          onPreview: () =>
+              unawaited(openQuickPreview(context, ref, widget.item)),
+        ),
         MenuItemButton(
           key: const ValueKey('open-url-video-externally'),
           leadingIcon: const Icon(Icons.open_in_new_rounded, size: 16),

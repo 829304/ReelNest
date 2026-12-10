@@ -15,6 +15,7 @@ import '../features/home/application/home_providers.dart';
 import '../features/home/domain/home_runtime.dart';
 import '../features/home/domain/home_snapshot.dart';
 import '../features/sources/application/source_providers.dart';
+import '../features/vault/application/vault_controller.dart';
 import '../ui/theme/app_palette.dart';
 import '../ui/theme/design_tokens.dart';
 import '../ui/widgets/source_icons.dart';
@@ -56,7 +57,14 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
 
   @override
   Widget build(BuildContext context) {
-    final sources = ref.watch(sidebarSourcesProvider).value ?? const [];
+    final unlocked = ref.watch(vaultProvider).asData?.value.unlocked == true;
+    final sources =
+        (ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[])
+            .where(
+              (s) =>
+                  unlocked || s.mediaType != SourceMediaType.privateCollection,
+            )
+            .toList();
     final observations = ref.watch(observedReachabilityProvider);
     final tasks = ref.watch(homeRuntimeTasksProvider);
     final health = ref.watch(homeRuntimeHealthProvider);
@@ -83,6 +91,7 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
           healthSnapshot,
           continueWatching,
           cache,
+          vaultUnlocked: unlocked,
         );
     final palette = context.appPalette;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -210,8 +219,9 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
     HomeRuntimeHealth health,
     LibraryHealthSnapshot? healthSnapshot,
     HomeVideo? continueWatching,
-    VideoCacheStorageObservation? cache,
-  ) {
+    VideoCacheStorageObservation? cache, {
+    required bool vaultUnlocked,
+  }) {
     final activeTask = tasks.where((task) => task.active).firstOrNull;
     if (activeTask != null) {
       final progress = activeTask.progress;
@@ -223,11 +233,25 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
             : '${activeTask.stateTitle} · ${(progress * 100).round()}%',
         colors: const [DesignTokens.blue, Color(0xFF54D1BD)],
         progress: progress,
-        route: '/health',
+        route: '/health/tasks',
       );
     }
 
     final attention = <_SidebarStatus>[];
+    final failedTask = tasks
+        .where((task) => !task.active && task.stateTitle.contains('失败'))
+        .firstOrNull;
+    if (failedTask != null) {
+      attention.add(
+        _SidebarStatus(
+          kind: _SidebarStatusKind.failedTask,
+          title: failedTask.title,
+          subtitle: '任务失败 · 点击查看详情',
+          colors: const [Color(0xFFFF7A59), Color(0xFFFFB857)],
+          route: '/health/tasks',
+        ),
+      );
+    }
     final offlineCount = sources.where((source) {
       final observation = observations[source.id];
       return observation?.sourceKey == runtimeSourceKey(source) &&
@@ -267,6 +291,17 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
           subtitle: '点击查看详情',
           colors: const [Color(0xFFFF7A59), Color(0xFFFFB857)],
           route: '/health',
+        ),
+      );
+    }
+
+    if (vaultUnlocked) {
+      attention.add(
+        const _SidebarStatus(
+          kind: _SidebarStatusKind.vault,
+          title: '保险库已解锁',
+          subtitle: '点击立即锁定',
+          colors: [Color(0xFF4FBBB5), Color(0xFF62D2A8)],
         ),
       );
     }
@@ -328,7 +363,7 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
           subtitle: '上次任务 · ${recentTask.stateTitle}',
           colors: const [DesignTokens.blue, Color(0xFF8C8CEB)],
           progress: recentTask.progress,
-          route: '/health',
+          route: '/health/tasks',
         ),
       );
     }
@@ -408,7 +443,7 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
         title: completed.title,
         subtitle: '刚刚完成',
         colors: const [Color(0xFF40CFAE), DesignTokens.blue],
-        route: '/health',
+        route: '/health/tasks',
       );
     });
     _interruptTimer = Timer(_interruptDuration, () {
@@ -417,6 +452,10 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
   }
 
   Future<void> _performAction(_SidebarStatus status) async {
+    if (status.kind == _SidebarStatusKind.vault) {
+      ref.read(vaultProvider.notifier).lock();
+      return;
+    }
     final video = status.video;
     if (video != null) {
       await homeVideoAction(context, ref, video, 'play');
@@ -459,11 +498,13 @@ class _SidebarStatusContent extends StatelessWidget {
                   _SidebarStatusKind.missingFiles => SourceGlyph.missingFolder,
                   _SidebarStatusKind.duplicates => SourceGlyph.duplicates,
                   _SidebarStatusKind.task => SourceGlyph.refresh,
+                  _SidebarStatusKind.failedTask => SourceGlyph.warning,
                   _SidebarStatusKind.health => SourceGlyph.dashboard,
                   _SidebarStatusKind.continueWatching =>
                     SourceGlyph.playRectangle,
                   _SidebarStatusKind.cache => SourceGlyph.downloadCircle,
                   _SidebarStatusKind.completedTask => SourceGlyph.checkCircle,
+                  _SidebarStatusKind.vault => SourceGlyph.lockOpen,
                 },
                 size: 14,
                 lineWidth: 2.2,
@@ -534,10 +575,12 @@ enum _SidebarStatusKind {
   missingFiles,
   duplicates,
   task,
+  failedTask,
   health,
   continueWatching,
   cache,
   completedTask,
+  vault,
 }
 
 class _SidebarStatus {

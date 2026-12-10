@@ -7,6 +7,7 @@ import '../../../domain/media_source.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../playback/application/playback_providers.dart';
+import '../../playback/presentation/quick_preview_dialog.dart';
 import '../../playback/data/player_preferences_repository.dart';
 import '../application/emby_library_providers.dart';
 import '../application/emby_providers.dart';
@@ -135,6 +136,9 @@ class _EmbyVideoContextMenuState extends ConsumerState<EmbyVideoContextMenu> {
             }
             await launcher.open(target);
           }),
+        QuickPreviewMenuItem(
+          onPreview: () => unawaited(openQuickPreview(context, ref, item)),
+        ),
         action(
           '外部打开',
           () => openLibraryExternally(ref, item),

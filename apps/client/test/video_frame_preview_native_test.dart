@@ -63,6 +63,30 @@ void main() {
           (main.state.position - before).abs(),
           lessThan(const Duration(milliseconds: 500)),
         );
+        final cover = await generateMpvVideoPreview(
+          resource,
+          Duration.zero,
+          VideoPreviewCancellation(),
+          coverRatio: .1,
+          localCover: true,
+        );
+        expect(cover, isNotNull);
+        final coverCodec = await ui.instantiateImageCodec(cover!);
+        final coverImage = (await coverCodec.getNextFrame()).image;
+        expect(coverImage.width / coverImage.height, closeTo(16 / 9, .01));
+        coverImage.dispose();
+        coverCodec.dispose();
+
+        double? aspect;
+        await generateMpvVideoPreview(
+          resource,
+          Duration.zero,
+          VideoPreviewCancellation(),
+          localCover: true,
+          onAspect: (value) => aspect = value,
+        );
+        expect(aspect, closeTo(16 / 9, .01));
+
         final cancelled = VideoPreviewCancellation()..cancel();
         expect(
           await generateMpvVideoPreview(resource, Duration.zero, cancelled),

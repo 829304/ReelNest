@@ -64,6 +64,12 @@ void main() {
         GoRoute(
           path: '/health',
           builder: (_, _) => const Scaffold(body: Text('健康中心页面')),
+          routes: [
+            GoRoute(
+              path: 'tasks',
+              builder: (_, _) => const Scaffold(body: Text('任务中心页面')),
+            ),
+          ],
         ),
         GoRoute(
           path: '/sources',
@@ -326,5 +332,32 @@ void main() {
     await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
     expect(find.text('刚刚完成'), findsNothing);
+  });
+
+  testWidgets('failed tasks take attention priority and open task center', (
+    tester,
+  ) async {
+    final scope = container();
+    addTearDown(scope.dispose);
+    await pumpCard(tester, scope);
+    scope.read(observedTasksProvider.notifier).replace('scan', [
+      RuntimeTask(
+        id: 'failed-scan',
+        group: 'scan',
+        sourceId: source.id,
+        title: '完整扫描 · 本地视频',
+        detail: '目录暂时不可访问',
+        stateTitle: '失败',
+        active: false,
+        startedAt: now,
+        finishedAt: now,
+      ),
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('任务失败 · 点击查看详情'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sidebar-status-card-action')));
+    await tester.pumpAndSettle();
+    expect(find.text('任务中心页面'), findsOneWidget);
   });
 }

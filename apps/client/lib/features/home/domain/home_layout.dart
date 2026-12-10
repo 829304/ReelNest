@@ -1,7 +1,6 @@
 import 'home_snapshot.dart';
 
 /// HomeView.HomeModuleKind, excluding photos per the user's scope decision.
-/// Deferred music IDs remain in the stored order.
 enum HomeModule {
   hero('每日推荐'),
   stats('媒体总览'),
@@ -18,8 +17,7 @@ enum HomeModule {
 
   const HomeModule(this.title);
   final String title;
-  bool get implemented =>
-      this != musicRecommendations && this != continueListening;
+  bool get implemented => true;
   HomeCollection? get collection =>
       HomeCollection.values.where((value) => value.name == name).firstOrNull;
 }

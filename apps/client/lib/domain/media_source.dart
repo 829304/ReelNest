@@ -7,6 +7,8 @@ enum MediaSourceKind {
   localFolder('本地文件夹'),
   removableDrive('移动硬盘'),
   mountedNas('已挂载 NAS'),
+  networkDevice('网络设备'),
+  ftp('FTP / FTPS'),
   emby('Emby'),
   jellyfin('Jellyfin'),
   plex('Plex'),
@@ -18,8 +20,9 @@ enum MediaSourceKind {
   /// Shared MediaBrowser protocol; provider identity and branding stay distinct.
   bool get isEmbyCompatible => this == emby || this == jellyfin;
   bool get isRemoteVideoSource => isEmbyCompatible || this == plex;
+  bool get isDirectorySource => isFileSource || this == ftp;
   bool get isFileSource => switch (this) {
-    localFolder || removableDrive || mountedNas => true,
+    localFolder || removableDrive || mountedNas || networkDevice => true,
     _ => false,
   };
 }

@@ -12,6 +12,7 @@ class PlexFixture {
   int accountStatus = 200;
   String? accountBody;
   int sectionsStatus = 200;
+  bool includeMusic = false;
   bool _closing = false;
   final requests =
       <({String method, Uri uri, Map<String, String> headers, String body})>[];
@@ -96,7 +97,8 @@ class PlexFixture {
     } else if (path == '/plex/library/sections') {
       request.response.statusCode = sectionsStatus;
       request.response.write(
-        '<MediaContainer size="3"><Directory key="1" title="Plex 电影" type="movie"/><Directory key="2" title="Plex 电视剧" type="show"/><Directory key="3" title="照片" type="photo"/></MediaContainer>',
+        '<MediaContainer size="${includeMusic ? 4 : 3}"><Directory key="1" title="Plex 电影" type="movie"/><Directory key="2" title="Plex 电视剧" type="show"/><Directory key="3" title="照片" type="photo"/>'
+        '${includeMusic ? '<Directory key="4" title="Plex 音乐" type="artist"/>' : ''}</MediaContainer>',
       );
     } else if (RegExp(r'^/plex/library/sections/\d+/all$').hasMatch(path) ||
         path.endsWith('/allLeaves')) {

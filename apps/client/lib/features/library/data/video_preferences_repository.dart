@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../domain/remote_media_policy.dart';
 import '../../../storage/preference_store.dart';
 import '../../sources/data/source_repository.dart';
+import '../../trakt/data/trakt_library.dart';
+import '../../trakt/domain/trakt_models.dart';
 
 typedef VideoPreferences = ({bool watchlist, bool favorite, double? rating});
 
@@ -47,22 +50,28 @@ class VideoPreferencesRepository {
 
   Future<void> setWatchlistMany(
     Iterable<MediaIdentity> identities,
-    bool value,
-  ) async {
+    bool value, {
+    bool publishTrakt = true,
+  }) async {
     final ids = identities.toSet();
     if (ids.isEmpty) return;
     await sources.database.transaction(() async {
+      if (publishTrakt) {
+        await TraktLibrary(sources.database)
+            .enqueue(ids, TraktField.watchlist, value);
+      }
       for (final id in ids) {
         final item = await sources.media(id);
         await sources.database.customStatement(
           '''
-        INSERT INTO media_library_preferences(source_id,local_id,watchlist,created_at)
-        VALUES (?,?,?,?) ON CONFLICT(source_id,local_id) DO UPDATE SET watchlist=excluded.watchlist
+        INSERT INTO media_library_preferences(source_id,local_id,watchlist,user_rating,created_at)
+        VALUES (?,?,?,?,?) ON CONFLICT(source_id,local_id) DO UPDATE SET watchlist=excluded.watchlist
       ''',
           [
             id.sourceId,
             id.localId,
             value ? 1 : 0,
+            RemoteRatingPolicy.initialUserRating(item.remote),
             item.modified.millisecondsSinceEpoch,
           ],
         );

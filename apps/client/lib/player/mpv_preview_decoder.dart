@@ -19,6 +19,9 @@ class MpvPreviewArguments {
     this.sampleRatio,
     this.protocols = 'file,http,tcp',
     this.artworkImage = false,
+    this.avoidBlackFrames = true,
+    this.aspectOnly = false,
+    this.localCover = false,
   });
   final String library;
   final String location;
@@ -26,7 +29,7 @@ class MpvPreviewArguments {
   final String? format;
   final double? sampleRatio;
   final String protocols;
-  final bool artworkImage;
+  final bool artworkImage, avoidBlackFrames, aspectOnly, localCover;
   final SendPort ready;
 }
 
@@ -153,12 +156,34 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
             1,
             duration * args.sampleRatio!.clamp(.01, .95),
           );
+          if (args.localCover) {
+            sampleSeconds = math.min(
+              sampleSeconds,
+              math.max(0, duration - .15),
+            );
+          }
           if (command(['seek', '$sampleSeconds', 'absolute+exact']) < 0) {
             return unavailable('decoder_seek');
           }
         }
       }
       if (event.ref.event_id == mpv.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART) {
+        if (args.aspectOnly) {
+          final width = property('dwidth');
+          final height = property('dheight');
+          return width == null ||
+                  height == null ||
+                  !width.isFinite ||
+                  !height.isFinite ||
+                  width < 1 ||
+                  height < 1
+              ? null
+              : (
+                  bytes: Uint8List(0),
+                  width: width.round(),
+                  height: height.round(),
+                );
+        }
         restarted = true;
       }
       if (event.ref.event_id == mpv.mpv_event_id.MPV_EVENT_END_FILE) {
@@ -264,7 +289,7 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
             }
             black = darkSamples / count > .88;
           }
-          return black && !args.artworkImage
+          return black && !args.artworkImage && args.avoidBlackFrames
               ? unavailable('frame_dark')
               : (bytes: rgba, width: outWidth, height: outHeight);
         } finally {

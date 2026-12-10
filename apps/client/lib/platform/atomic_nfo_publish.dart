@@ -30,7 +30,13 @@ typedef _Chmod = int Function(Pointer<Utf8>, int);
 /// Same-directory native publication. A null backup means create-without-
 /// overwrite; an existing destination is never deleted before replacement.
 Future<bool> publishNfo(String temporary, String target, String? backup) =>
-    Isolate.run(() => _publish(temporary, target, backup));
+    publishAtomicFile(temporary, target, backup);
+
+Future<bool> publishAtomicFile(
+  String temporary,
+  String target,
+  String? backup,
+) => Isolate.run(() => _publish(temporary, target, backup));
 
 bool _publish(String temporary, String target, String? backup) => using((
   arena,

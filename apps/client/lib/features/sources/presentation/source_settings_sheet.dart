@@ -13,8 +13,15 @@ import 'source_behavior_settings_panel.dart';
 /// SourcesView.SourceSettingsSheet's local form. Return a draft after dismiss;
 /// the page's controller owns persistence, notifications and scan coordination.
 class SourceSettingsSheet extends StatefulWidget {
-  const SourceSettingsSheet({required this.source, super.key});
+  const SourceSettingsSheet({
+    required this.source,
+    this.vaultName = '保险库',
+    this.vaultUnlocked = false,
+    super.key,
+  });
   final MediaSource source;
+  final String vaultName;
+  final bool vaultUnlocked;
   @override
   State<SourceSettingsSheet> createState() => _SourceSettingsSheetState();
 }
@@ -27,6 +34,12 @@ class _SourceSettingsSheetState extends State<SourceSettingsSheet> {
   late bool _includeInMetadataFetch;
   late bool _includeInHealthCheck;
   late bool _preferMetadataWriteToSource;
+  bool get _ftp => widget.source.kind == MediaSourceKind.ftp;
+  bool get _allowsWritePolicy =>
+      SourceBehaviorSettingsPanel.supportsWritePolicy(
+        widget.source.kind,
+        _mediaType,
+      );
 
   @override
   void initState() {
@@ -49,7 +62,8 @@ class _SourceSettingsSheetState extends State<SourceSettingsSheet> {
         autoScan: _autoScan,
         includeInMetadataFetch: _includeInMetadataFetch,
         includeInHealthCheck: _includeInHealthCheck,
-        preferMetadataWriteToSource: _preferMetadataWriteToSource,
+        preferMetadataWriteToSource:
+            _allowsWritePolicy && _preferMetadataWriteToSource,
       ),
     );
   }
@@ -117,6 +131,9 @@ class _SourceSettingsSheetState extends State<SourceSettingsSheet> {
                               colors: palette.section,
                               child: MediaTypeGridPicker(
                                 selection: _mediaType,
+                                vaultName: widget.vaultName,
+                                vaultUnlocked: widget.vaultUnlocked,
+                                allowPrivateCollection: !_ftp,
                                 onChanged: _saving
                                     ? null
                                     : (type) =>
@@ -136,6 +153,7 @@ class _SourceSettingsSheetState extends State<SourceSettingsSheet> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   SourceBehaviorSettingsPanel(
+                                    showWritePolicy: _allowsWritePolicy,
                                     mediaType: _mediaType,
                                     autoScan: _autoScan,
                                     onAutoScanChanged: _saving
@@ -168,14 +186,18 @@ class _SourceSettingsSheetState extends State<SourceSettingsSheet> {
                                                 value;
                                           }),
                                   ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    '开启“元数据优先写入源目录”后，仅对已迁移的本地电影、电视剧和动漫，在片库健康“一键补充”时尝试写回 NFO；普通单项、批量或定时匹配不会写入媒体目录。',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: palette.secondary,
+                                  if (_allowsWritePolicy) ...[
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      _ftp
+                                          ? '启用后，片库健康的「一键补充」会尝试向 FTP 来源写入符合条件的影视 NFO。普通元数据匹配将结果保存到 ReelNest 媒体库。'
+                                          : '开启“元数据优先写入源目录”后，仅对已迁移的本地电影、电视剧和动漫，在片库健康“一键补充”时尝试写回 NFO；普通单项、批量或定时匹配不会写入媒体目录。',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: palette.secondary,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ],
                               ),
                             ),

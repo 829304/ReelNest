@@ -1,9 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../domain/source_media_type.dart';
 import '../features/playback/presentation/transient_playback_controls.dart';
+import '../features/music/application/music_providers.dart';
+import '../features/music/application/emby_music_providers.dart';
+import '../features/music/domain/music_library.dart';
+import '../features/music/presentation/music_mini_player_bar.dart';
+import '../features/sources/application/source_providers.dart';
 import '../features/sources/presentation/emby_sidebar.dart';
 import '../features/sources/presentation/public_video_sidebar.dart';
+import '../features/vault/application/vault_controller.dart';
+import '../features/vault/presentation/vault_page.dart';
 import '../ui/theme/app_palette.dart';
 import '../ui/theme/design_tokens.dart';
 import '../ui/widgets/source_icons.dart';
@@ -39,6 +48,7 @@ class _DesktopShellState extends State<DesktopShell> {
     debugLabel: 'reveal-sidebar',
   );
   final ScrollController _sidebarScrollController = ScrollController();
+  bool _musicExpanded = true;
 
   @override
   void dispose() {
@@ -137,27 +147,93 @@ class _DesktopShellState extends State<DesktopShell> {
                                           onTap: () => widget.onSelected(0),
                                         ),
                                         const PublicVideoSidebar(),
+                                        Consumer(
+                                          builder: (context, ref, _) {
+                                            final vault = ref
+                                                .watch(vaultProvider)
+                                                .asData
+                                                ?.value;
+                                            final privateSources = ref
+                                                .watch(sidebarSourcesProvider)
+                                                .value
+                                                ?.where(
+                                                  (source) =>
+                                                      source.mediaType ==
+                                                      SourceMediaType
+                                                          .privateCollection,
+                                                );
+                                            final path = uri.pathSegments;
+                                            final sourceId =
+                                                path.length >= 2 &&
+                                                    path.first == 'sources' &&
+                                                    path[1] != 'vault'
+                                                ? path[1]
+                                                : null;
+                                            final selected =
+                                                uri.path == vaultPath ||
+                                                (sourceId != null &&
+                                                    privateSources?.any(
+                                                          (source) =>
+                                                              source.id ==
+                                                              sourceId,
+                                                        ) ==
+                                                        true);
+                                            return AppSidebarRow(
+                                              key: const ValueKey('nav-保险库'),
+                                              label: vault?.name ?? '保险库',
+                                              leading: Icon(
+                                                vault?.unlocked == true
+                                                    ? Icons.lock_open
+                                                    : Icons.lock_outline,
+                                              ),
+                                              selected: selected,
+                                              onTap: () =>
+                                                  context.go(vaultPath),
+                                            );
+                                          },
+                                        ),
+                                        _MusicSidebarGroup(
+                                          expanded: _musicExpanded,
+                                          path: uri.path,
+                                          onToggle: () => setState(
+                                            () => _musicExpanded =
+                                                !_musicExpanded,
+                                          ),
+                                        ),
                                         const EmbySidebar(),
+                                        const SizedBox(height: 4),
+                                      ],
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
                                         const AppSidebarSectionHeader('管理'),
                                         for (
                                           var index = 1;
                                           index < appDestinations.length;
                                           index++
                                         )
-                                          AppSidebarRow(
-                                            key: ValueKey(
-                                              'nav-${appDestinations[index].label}',
+                                          if (index != 2)
+                                            AppSidebarRow(
+                                              key: ValueKey(
+                                                'nav-${appDestinations[index].label}',
+                                              ),
+                                              label:
+                                                  appDestinations[index].label,
+                                              leading: _destinationIcon(index),
+                                              selected:
+                                                  widget.selectedIndex ==
+                                                      index &&
+                                                  (index != 1 ||
+                                                      uri.path == '/sources'),
+                                              onTap: () =>
+                                                  widget.onSelected(index),
                                             ),
-                                            label: appDestinations[index].label,
-                                            leading: _destinationIcon(index),
-                                            selected:
-                                                widget.selectedIndex == index &&
-                                                (index != 1 ||
-                                                    uri.path == '/sources'),
-                                            onTap: () =>
-                                                widget.onSelected(index),
-                                          ),
-                                        const SizedBox(height: 4),
                                       ],
                                     ),
                                   ),
@@ -192,8 +268,23 @@ class _DesktopShellState extends State<DesktopShell> {
                     ),
                   ),
                 Expanded(
-                  child: AppFloatingNoticeHost(
-                    child: ColoredBox(color: palette.page, child: widget.child),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: AppFloatingNoticeHost(
+                          child: ColoredBox(
+                            color: palette.page,
+                            child: widget.child,
+                          ),
+                        ),
+                      ),
+                      const Positioned(
+                        left: 24,
+                        right: 24,
+                        bottom: 18,
+                        child: MusicMiniPlayerBar(),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -235,6 +326,82 @@ class _DesktopShellState extends State<DesktopShell> {
     '仪表盘' => const SourceLineIcon(SourceGlyph.dashboard, size: 18),
     _ => Icon(appDestinations[index].icon),
   };
+}
+
+class _MusicSidebarGroup extends ConsumerWidget {
+  const _MusicSidebarGroup({
+    required this.expanded,
+    required this.path,
+    required this.onToggle,
+  });
+
+  final bool expanded;
+  final String path;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sources = ref.watch(sidebarSourcesProvider).value;
+    final tracks = ref.watch(musicLibraryProvider).asData?.value.tracks;
+    final hasMusic =
+        tracks?.isNotEmpty == true ||
+        sources?.any(
+              (source) =>
+                  source.kind.isDirectorySource &&
+                  (source.mediaType == SourceMediaType.music ||
+                      (source.kind.isFileSource &&
+                          source.mediaType == SourceMediaType.auto)),
+            ) ==
+            true;
+    final hasRemoteMusic = (sources ?? [])
+        .where((source) => source.kind.isRemoteVideoSource)
+        .map((source) => ref.watch(embyMusicAvailableProvider(source.id)).value)
+        .contains(true);
+    if (!hasMusic && !hasRemoteMusic && path != '/music/playlists') {
+      return const SizedBox.shrink();
+    }
+    final active = path == '/music' || path.startsWith('/music/');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AppSidebarGroupHeader(
+          label: '音乐',
+          leading: AppSidebarIconChip(
+            active: active,
+            icon: const Icon(Icons.music_note_rounded),
+          ),
+          expanded: expanded,
+          onTap: onToggle,
+        ),
+        if (expanded && hasMusic)
+          for (final section in MusicLibrarySection.values)
+            AppSidebarRow(
+              key: ValueKey('nav-music-${section.name}'),
+              label: section.label,
+              indented: true,
+              leading: Icon(switch (section) {
+                MusicLibrarySection.songs => Icons.music_note_outlined,
+                MusicLibrarySection.albums => Icons.album_outlined,
+                MusicLibrarySection.artists => Icons.people_outline_rounded,
+                MusicLibrarySection.recent => Icons.history_rounded,
+              }),
+              selected:
+                  path == '/music/${section.name}' ||
+                  (section == MusicLibrarySection.songs && path == '/music'),
+              onTap: () => context.go('/music/${section.name}'),
+            ),
+        if (expanded)
+          AppSidebarRow(
+            key: const ValueKey('nav-music-playlists'),
+            label: '歌单',
+            indented: true,
+            leading: const Icon(Icons.queue_music_rounded),
+            selected: path == '/music/playlists',
+            onTap: () => context.go('/music/playlists'),
+          ),
+      ],
+    );
+  }
 }
 
 class _BrandHeader extends StatelessWidget {

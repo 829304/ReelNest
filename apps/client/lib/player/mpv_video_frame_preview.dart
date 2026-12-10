@@ -24,8 +24,14 @@ Future<Uint8List?> generateMpvVideoPreview(
   void Function(String code)? onIssue,
   double? coverRatio,
   bool artworkImage = false,
+  bool avoidBlackFrames = true,
+  bool localCover = false,
+  void Function(double aspect)? onAspect,
 }) async {
-  if (artworkImage && (resource.remote || coverRatio != null)) return null;
+  if (resource.remote && (artworkImage || localCover || onAspect != null)) {
+    return null;
+  }
+  if (artworkImage && coverRatio != null) return null;
   if (cancellation.isCancelled || sampleTime < resource.offset) return null;
   BoundedVideoPreviewProxy? proxy;
   final ready = ReceivePort();
@@ -73,7 +79,10 @@ Future<Uint8List?> generateMpvVideoPreview(
         ready: ready.sendPort,
         sampleRatio: coverRatio,
         artworkImage: artworkImage,
-        protocols: artworkImage
+        avoidBlackFrames: avoidBlackFrames,
+        aspectOnly: onAspect != null,
+        localCover: localCover,
+        protocols: artworkImage || localCover || onAspect != null
             ? 'file'
             : coverRatio == null
             ? 'file,http,tcp'
@@ -81,6 +90,10 @@ Future<Uint8List?> generateMpvVideoPreview(
       ),
     );
     if (rgba == null || cancellation.isCancelled) return null;
+    if (onAspect != null) {
+      onAspect(rgba.width / rgba.height);
+      return null;
+    }
     final image = Completer<ui.Image>();
     ui.decodeImageFromPixels(
       rgba.bytes,

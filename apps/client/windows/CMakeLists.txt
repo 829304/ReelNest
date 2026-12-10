@@ -62,6 +62,7 @@ include(media_kit_viewport.cmake)
 include(../native/media_kit_color.cmake)
 reelnest_patch_media_kit_colors(windows)
 include(mpv_runtime.cmake)
+include(ffmpeg_runtime.cmake)
 
 
 # === Installation ===
@@ -80,6 +81,12 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/mpv"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/third_party" COMPONENT Runtime)
+
+install(FILES ${reelnest_ffmpeg_runtime}
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/tools" COMPONENT Runtime)
+install(FILES "${reelnest_ffmpeg_license}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/ffmpeg/README.md"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/third_party/ffmpeg" COMPONENT Runtime)
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)

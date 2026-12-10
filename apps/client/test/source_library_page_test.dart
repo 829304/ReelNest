@@ -10,17 +10,34 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/application/local_library_providers.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/playback/domain/playback_record.dart';
+import 'package:reelnest/features/music/application/music_providers.dart';
+import 'package:reelnest/features/music/domain/music_library.dart';
+import 'package:reelnest/features/music/presentation/music_library_page.dart';
+import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/context_menu_shortcut.dart';
 
+const _ftpTracks = [
+  MusicTrack(
+    identity: (sourceId: 'local', localId: 'music/song.flac'),
+    title: 'FTP 歌曲',
+    networkFile: true,
+  ),
+  MusicTrack(
+    identity: (sourceId: 'other', localId: 'other.flac'),
+    title: '其他来源歌曲',
+  ),
+];
+
 class _PagedLocalRepository extends SourceRepository {
   _PagedLocalRepository({
     this.total = 180,
     this.kind = MediaSourceKind.localFolder,
     this.name = '本地媒体库',
+    this.mediaType = SourceMediaType.auto,
   }) : super(
          database: LibraryDatabase(NativeDatabase.memory()),
          adapters: const {},
@@ -29,6 +46,7 @@ class _PagedLocalRepository extends SourceRepository {
   final int total;
   final MediaSourceKind kind;
   final String name;
+  final SourceMediaType mediaType;
   var resultCalls = 0;
   bool failResults = false;
   Completer<List<VideoLibraryEntry>>? pendingResults;
@@ -39,9 +57,12 @@ class _PagedLocalRepository extends SourceRepository {
     name: name,
     location: kind == MediaSourceKind.url
         ? 'url://local'
+        : kind == MediaSourceKind.ftp
+        ? 'ftps://nas.example/Media/'
         : r'C:\fixture\library',
     createdAt: DateTime(2026),
     updatedAt: DateTime(2026),
+    mediaType: mediaType,
   );
 
   @override
@@ -92,6 +113,7 @@ void main() {
     double devicePixelRatio = 1,
     bool settle = true,
     bool closeRepository = true,
+    List<MusicTrack>? musicTracks,
   }) async {
     tester.view.physicalSize = physicalSize;
     tester.view.devicePixelRatio = devicePixelRatio;
@@ -102,6 +124,10 @@ void main() {
       ProviderScope(
         overrides: [
           sourceRepositoryProvider.overrideWithValue(repository),
+          if (musicTracks != null)
+            musicLibraryProvider.overrideWith(
+              (_) async => MusicLibrarySnapshot(musicTracks),
+            ),
           localVideoLibraryResultsProvider.overrideWith((ref, query) {
             ref.watch(sourceChangesProvider);
             return repository.results(query.settings);
@@ -139,6 +165,43 @@ void main() {
     expect(error, findsOneWidget);
     expect(tester.getSize(error).height, loadingHeight);
     expect(find.text('重试'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('明确标记的音乐来源进入音乐库而非视频网格', (tester) async {
+    final repository = _PagedLocalRepository(mediaType: SourceMediaType.music);
+    await pumpPage(tester, repository);
+
+    expect(find.byType(MusicLibraryPage), findsOneWidget);
+    expect(find.byType(LocalMediaCard), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('FTP 音乐来源直接打开该来源的歌曲列表', (tester) async {
+    final music = _PagedLocalRepository(
+      kind: MediaSourceKind.ftp,
+      mediaType: SourceMediaType.music,
+    );
+    await pumpPage(tester, music, musicTracks: _ftpTracks);
+    expect(find.text('FTP 歌曲'), findsOneWidget);
+    expect(find.text('其他来源歌曲'), findsNothing);
+    expect(find.byType(LocalMediaCard), findsNothing);
+  });
+
+  testWidgets('自动分类的 FTP 来源可在视频和音乐间切换', (tester) async {
+    final automatic = _PagedLocalRepository(
+      kind: MediaSourceKind.ftp,
+      total: 2,
+    );
+    await pumpPage(tester, automatic, musicTracks: _ftpTracks);
+    expect(find.byType(LocalMediaCard), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('source-library-music')));
+    await tester.pumpAndSettle();
+    expect(find.text('FTP 歌曲'), findsOneWidget);
+    expect(find.text('其他来源歌曲'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('music-back-to-video')));
+    await tester.pumpAndSettle();
+    expect(find.byType(LocalMediaCard), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 

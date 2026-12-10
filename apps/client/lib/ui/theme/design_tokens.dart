@@ -38,8 +38,10 @@ abstract final class DesignTokens {
   static const sidebarPillRadius = 12.0;
 
   // DesignSystemTokens.swift / AppControlMetrics.
+  static const minimumControlHeight = 30.0;
   static const defaultButtonHeight = 38.0;
   static const prominentButtonHeight = 41.0;
+  static const plainIconButtonSize = 30.0;
   static const searchFieldHeight = 41.0;
   static const disabledControlOpacity = 0.5;
 

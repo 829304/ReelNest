@@ -15,12 +15,16 @@ class LocalSourceConfiguration extends StatelessWidget {
     required this.mediaType,
     required this.onChoose,
     required this.onMediaTypeChanged,
+    this.vaultName = '保险库',
+    this.vaultUnlocked = false,
     super.key,
   });
   final List<String> locations;
   final SourceMediaType mediaType;
   final VoidCallback? onChoose;
   final ValueChanged<SourceMediaType>? onMediaTypeChanged;
+  final String vaultName;
+  final bool vaultUnlocked;
 
   String _title(String path) =>
       p.basename(path).isEmpty ? path : p.basename(path);
@@ -132,6 +136,8 @@ class LocalSourceConfiguration extends StatelessWidget {
           child: MediaTypeGridPicker(
             selection: mediaType,
             onChanged: onMediaTypeChanged,
+            vaultName: vaultName,
+            vaultUnlocked: vaultUnlocked,
           ),
         ),
         const SizedBox(height: 14),

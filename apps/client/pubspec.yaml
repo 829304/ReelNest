@@ -15,6 +15,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   go_router: ^18.0.2
   drift: ^2.35.1
+  sqlite3: ^3.5.2
   file_selector: ^1.1.0
   path: ^1.9.1
   characters: ^1.4.1
@@ -32,6 +33,7 @@ dependencies:
   screen_retriever: 0.2.2
   unorm_dart: 0.3.3
   xml: 7.0.1
+  audio_metadata_reader: 1.8.1
 
 dev_dependencies:
   flutter_test:
@@ -43,6 +45,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - pubspec.yaml
     - assets/branding/reelnest_logo.png
     - assets/brands/emby.png
     - assets/brands/plex.png

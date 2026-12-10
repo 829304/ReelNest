@@ -13,13 +13,16 @@ import 'package:path/path.dart' as p;
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/app/runtime_observations.dart';
 import 'package:reelnest/app/router.dart';
+import 'package:reelnest/domain/library_health.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/domain/source_scan.dart';
 import 'package:reelnest/domain/source_settings_draft.dart';
 import 'package:reelnest/features/health/application/health_providers.dart';
+import 'package:reelnest/features/health/application/duplicate_index_cleanup.dart';
 import 'package:reelnest/features/health/application/missing_index_cleanup.dart';
 import 'package:reelnest/features/health/domain/local_health_evaluator.dart';
+import 'package:reelnest/features/health/domain/video_health_evaluator.dart';
 import 'package:reelnest/features/health/presentation/library_health_page.dart';
 import 'package:reelnest/features/home/application/home_runtime_providers.dart';
 import 'package:reelnest/features/metadata/application/metadata_supplement_providers.dart';
@@ -33,6 +36,7 @@ import 'package:reelnest/features/sources/presentation/source_settings_sheet.dar
 import 'package:reelnest/sources/source_adapter.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
+import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 
 import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_tmdb_settings.dart';
@@ -252,6 +256,211 @@ void main() {
   }
 
   testWidgets(
+    'duplicate candidates review, confirm, cancel and surface cleanup results',
+    (tester) async {
+      final repository = await fixture(tester, count: 2, complete: true);
+      final source = (await repository.sources()).single;
+      await repository.scan(source.id);
+      final evaluator = LocalHealthEvaluator(
+        paths: p.Context(style: p.Style.posix),
+        exists: (_) async => true,
+      );
+      final cleanup = _DuplicateCleanup(repository, evaluator)
+        ..completion = Completer<int>();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sourceRepositoryProvider.overrideWithValue(repository),
+            localHealthEvaluatorProvider.overrideWithValue(evaluator),
+            duplicateIndexCleanupProvider.overrideWithValue(cleanup),
+            onlineSubtitleSettingsRepositoryProvider.overrideWithValue(
+              FakeOnlineSubtitleSettingsRepository(
+                PlayerPreferencesRepository(repository.database),
+              ),
+            ),
+            tmdbSettingsRepositoryProvider.overrideWithValue(
+              FakeTmdbSettingsRepository(repository.database),
+            ),
+          ],
+          child: const ReelNestApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-仪表盘')));
+      await tester.pumpAndSettle();
+
+      final firstKeep = find.byKey(
+        ValueKey('duplicate-keep-${source.id}-Film.mkv'),
+      );
+      final secondKeep = find.byKey(
+        ValueKey('duplicate-keep-${source.id}-Film-1.mkv'),
+      );
+      final firstReview = find.byKey(
+        ValueKey('duplicate-review-${source.id}-Film.mkv'),
+      );
+      await reveal(tester, firstKeep);
+      expect(firstReview, findsOneWidget);
+      expect(secondKeep, findsOneWidget);
+      expect(find.textContaining('online'), findsAtLeastNWidgets(2));
+
+      await tester.tap(firstKeep);
+      await tester.pumpAndSettle();
+      expect(find.text('保留“Film”，从索引移除同组其余 1 项？'), findsOneWidget);
+      expect(find.textContaining('剧集子条目'), findsOneWidget);
+      expect(find.textContaining('播放记录、评级和手动合集归属'), findsOneWidget);
+      expect(find.textContaining('磁盘文件会保留'), findsOneWidget);
+      expect(find.textContaining('无法恢复上述本地记录'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('app-confirmation-cancel')));
+      await tester.pumpAndSettle();
+      expect(cleanup.calls, isEmpty);
+
+      await tester.tap(firstReview);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const ValueKey('media-detail-header')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('media-detail-back')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await reveal(tester, secondKeep);
+
+      await tester.tap(secondKeep);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('app-confirmation-confirm')));
+      await tester.pump();
+      expect(cleanup.calls, hasLength(1));
+      expect(cleanup.calls.single.keeping, (
+        sourceId: source.id,
+        localId: 'Film-1.mkv',
+      ));
+      expect(tester.widget<SourceSheetButton>(secondKeep).onPressed, isNull);
+      expect(tester.widget<SourceSheetButton>(firstKeep).onPressed, isNull);
+
+      cleanup.completion!.complete(1);
+      cleanup.completion = null;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('重新扫描可再次入库'), findsOneWidget);
+      expect(find.textContaining('手动合集归属不会恢复'), findsOneWidget);
+
+      cleanup.failure = const SourceFailure('重复清理失败，请重试。');
+      await reveal(tester, firstKeep);
+      await tester.tap(firstKeep);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('app-confirmation-confirm')));
+      await tester.pumpAndSettle();
+      expect(cleanup.calls, hasLength(2));
+      await tester.fling(pageScroll(), const Offset(0, 1200), 2400);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('重复清理失败'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets(
+    'duplicate series rows distinguish source aliases and series directories',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1088, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final now = DateTime.utc(2026);
+      final primary = MediaSource(
+        id: 'series-primary',
+        kind: MediaSourceKind.localFolder,
+        name: '主片库别名',
+        location: '/series-primary-root',
+        mediaType: SourceMediaType.tvShow,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final backup = MediaSource(
+        id: 'series-backup',
+        kind: MediaSourceKind.mountedNas,
+        name: '备份片库别名',
+        location: '/series-backup-root',
+        mediaType: SourceMediaType.tvShow,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final primarySeries = IndexedMedia(
+        identity: (sourceId: primary.id, localId: 'series-primary-id'),
+        title: '同名同年剧',
+        type: 'tvShow',
+        bytes: 0,
+        modified: now,
+        year: 2026,
+        isSeries: true,
+        seriesDirectory: 'Shows/同名同年剧 (2026)',
+      );
+      final rootSeries = IndexedMedia(
+        identity: (sourceId: backup.id, localId: 'series-backup-id'),
+        title: '同名同年剧',
+        type: 'tvShow',
+        bytes: 0,
+        modified: now,
+        year: 2026,
+        isSeries: true,
+        seriesDirectory: '',
+      );
+      final snapshot = LibraryHealthSnapshot(
+        inventory: (
+          sources: [primary, backup],
+          items: [primarySeries, rootSeries],
+        ),
+        missing: const {},
+        safeMissing: const {},
+        offline: const {},
+        metadataGaps: const {},
+        duplicates: [
+          [primarySeries, rootSeries],
+        ],
+        evaluationComplete: true,
+      );
+      final repository = SourceRepository(
+        database: LibraryDatabase(NativeDatabase.memory()),
+        adapters: const {},
+      );
+      addTearDown(repository.close);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sourceRepositoryProvider.overrideWithValue(repository),
+            libraryHealthProvider.overrideWith((_) async => snapshot),
+          ],
+          child: const MaterialApp(home: Scaffold(body: LibraryHealthPage())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final primaryRow = find.byKey(
+        const ValueKey('duplicate-item-series-primary-series-primary-id'),
+      );
+      final backupRow = find.byKey(
+        const ValueKey('duplicate-item-series-backup-series-backup-id'),
+      );
+      await reveal(tester, primaryRow);
+      expect(backupRow, findsOneWidget);
+      String description(Finder row) =>
+          tester
+              .widget<Tooltip>(
+                find.descendant(of: row, matching: find.byType(Tooltip)).first,
+              )
+              .message ??
+          '';
+      final primaryDescription = description(primaryRow);
+      final backupDescription = description(backupRow);
+      expect(primaryDescription, contains('主片库别名'));
+      expect(primaryDescription, contains('series-primary-root'));
+      expect(primaryDescription, contains('Shows'));
+      expect(primaryDescription, contains('同名同年剧 (2026)'));
+      expect(backupDescription, contains('备份片库别名'));
+      expect(backupDescription, contains('series-backup-root'));
+      expect(primaryDescription, isNot(backupDescription));
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets(
     'dashboard ignore and settings restore keep native-minimum layout usable',
     (tester) async {
       final repository = await fixture(tester);
@@ -307,6 +516,68 @@ void main() {
       await reveal(tester, find.text('缺封面等 3 项'));
       expect(find.text('缺封面等 3 项'), findsOneWidget);
       expect(probes, count);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets(
+    'detail-only metadata gaps keep the supplement entry and detail action',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1088, 720);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final now = DateTime.utc(2026, 11, 11);
+      final source = MediaSource(
+        id: 'detail-source',
+        kind: MediaSourceKind.localFolder,
+        name: '详情片库',
+        location: '/details',
+        mediaType: SourceMediaType.movie,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final item = IndexedMedia(
+        identity: (sourceId: source.id, localId: 'movie.mkv'),
+        title: '详情缺口影片',
+        type: 'movie',
+        bytes: 1,
+        modified: now,
+      );
+      final snapshot = LibraryHealthSnapshot(
+        inventory: (sources: [source], items: [item]),
+        missing: const {},
+        safeMissing: const {},
+        offline: const {},
+        metadataGaps: const {},
+        detailGaps: {
+          item.identity: const ['艺术照', '推荐'],
+        },
+        evaluationComplete: true,
+      );
+      final repository = SourceRepository(
+        database: LibraryDatabase(NativeDatabase.memory()),
+        adapters: const {},
+      );
+      addTearDown(repository.close);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sourceRepositoryProvider.overrideWithValue(repository),
+            libraryHealthProvider.overrideWith((_) async => snapshot),
+            metadataSupplementProvider.overrideWith(_SupplementController.new),
+          ],
+          child: const MaterialApp(home: Scaffold(body: LibraryHealthPage())),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await reveal(tester, find.byKey(const ValueKey('supplement-metadata')));
+      expect(find.byKey(const ValueKey('supplement-metadata')), findsOneWidget);
+      await reveal(tester, find.text('查看详情'));
+      expect(find.text('查看详情'), findsOneWidget);
+      expect(find.textContaining('缺少艺术照、推荐'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
     variant: const TargetPlatformVariant({TargetPlatform.windows}),
@@ -641,6 +912,33 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  }
+}
+
+class _DuplicateCleanup extends DuplicateIndexCleanup {
+  _DuplicateCleanup(SourceRepository repository, LocalHealthEvaluator evaluator)
+    : super(repository, VideoHealthEvaluator(evaluator));
+
+  final calls =
+      <
+        ({
+          LibraryHealthSnapshot snapshot,
+          List<IndexedMedia> group,
+          MediaIdentity keeping,
+        })
+      >[];
+  Completer<int>? completion;
+  Object? failure;
+
+  @override
+  Future<int> remove({
+    required LibraryHealthSnapshot snapshot,
+    required List<IndexedMedia> group,
+    required MediaIdentity keeping,
+  }) async {
+    calls.add((snapshot: snapshot, group: group, keeping: keeping));
+    if (failure case final error?) throw error;
+    return completion == null ? 1 : completion!.future;
   }
 }
 

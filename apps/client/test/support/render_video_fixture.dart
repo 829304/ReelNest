@@ -3,14 +3,14 @@ import 'dart:typed_data';
 
 /// Banded 10-bit neutral YUV ramp. HDR transfer/primaries are tagged separately
 /// by the integration fixture's mpv format filter, without an encoder dependency.
-Future<File> createRenderVideoFixture(String path) async {
+Future<File> createRenderVideoFixture(String path, {int? bandStep}) async {
   const width = 320, height = 180;
   final frame = ByteData(width * height * 3);
   for (var y = 0; y < height; y++) {
     for (var x = 0; x < width; x++) {
       frame.setUint16(
         (y * width + x) * 2,
-        64 + (x ~/ 8) * 876 ~/ 39,
+        64 + (bandStep == null ? (x ~/ 8) * 876 ~/ 39 : (x ~/ 8) * bandStep),
         Endian.little,
       );
     }

@@ -11,6 +11,7 @@ import '../../library/application/video_preferences_provider.dart';
 import '../../collections/presentation/manual_video_collection_menu.dart';
 import '../../collections/domain/manual_video_collection.dart';
 import '../../playback/application/playback_providers.dart';
+import '../../playback/presentation/quick_preview_dialog.dart';
 import '../../playback/application/external_playback_providers.dart';
 import '../application/emby_providers.dart';
 import '../application/source_providers.dart';
@@ -157,6 +158,7 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
     final preferences = ref.watch(videoPreferencesProvider(id)).value;
     final record = ref.watch(playbackRecordProvider(id)).value;
     final repository = ref.watch(videoPreferencesRepositoryProvider);
+    final launcher = ref.watch(playbackLauncherProvider);
     final source = ref
         .watch(sourcesProvider)
         .value
@@ -164,6 +166,7 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
         .firstOrNull;
     final collectionEligible =
         source != null && canAddToManualVideoCollection(source, widget.item);
+    final ftp = source?.kind == MediaSourceKind.ftp;
     Widget action(
       String title,
       Future<void> Function() work, {
@@ -176,13 +179,18 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
     return MenuAnchor(
       controller: _controller,
       menuChildren: [
+        action('播放', () => launcher.open(id), icon: Icons.play_arrow_rounded),
+        QuickPreviewMenuItem(
+          onPreview: () =>
+              unawaited(openQuickPreview(context, ref, widget.item)),
+        ),
         MenuItemButton(
           key: const ValueKey('open-local-video-externally'),
           leadingIcon: const Icon(Icons.open_in_new_rounded, size: 16),
           onPressed: _busy ? null : () => unawaited(_open()),
           child: const Text('外部打开'),
         ),
-        MarkerAnalysisMenuItem(identity: widget.item.identity),
+        if (!ftp) MarkerAnalysisMenuItem(identity: widget.item.identity),
         const Divider(),
         action(record?.watched == true ? '清除已观看' : '标记为已观看', () async {
           final targets = await _targets();
@@ -207,10 +215,12 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
           preferences?.watchlist == true ? '移出想看' : '加入想看',
           () => repository.setWatchlist(id, preferences?.watchlist != true),
         ),
-        action(
-          preferences?.favorite == true ? '取消喜欢' : '喜欢',
-          () => repository.setLocalFavorite(id, preferences?.favorite != true),
-        ),
+        if (!ftp)
+          action(
+            preferences?.favorite == true ? '取消喜欢' : '喜欢',
+            () =>
+                repository.setLocalFavorite(id, preferences?.favorite != true),
+          ),
         SubmenuButton(
           menuChildren: [
             action('清除评级', () => repository.setRatingMany([id], null)),

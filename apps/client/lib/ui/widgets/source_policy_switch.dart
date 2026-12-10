@@ -36,6 +36,8 @@ class SourcePolicySwitch extends StatelessWidget {
             padding: EdgeInsets.zero,
             minimumSize: const Size(0, 26),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: Colors.transparent,
+            side: BorderSide.none,
             foregroundColor: palette.text,
             disabledForegroundColor: palette.text,
             textStyle: TextStyle(

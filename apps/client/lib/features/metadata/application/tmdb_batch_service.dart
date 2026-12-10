@@ -113,7 +113,7 @@ class TmdbBatchService {
             if (isScanning() ||
                 sources.isScanning(target.source.id) ||
                 sources.sourceContentRevision(target.source.id) != revision ||
-                !current.kind.isFileSource ||
+                !current.kind.isDirectorySource ||
                 !current.options.includeInMetadataFetch ||
                 current.location != target.source.location ||
                 current.accessIdentity != target.source.accessIdentity ||
@@ -226,7 +226,7 @@ class TmdbBatchService {
             '''SELECT m.source_id,m.local_id,l.value
         FROM media m JOIN sources s ON s.id=m.source_id
         LEFT JOIN local_series_metadata l ON l.source_id=m.source_id AND l.local_id=m.local_id
-        WHERE s.kind IN ('localFolder','removableDrive','mountedNas')
+        WHERE s.kind IN ('localFolder','removableDrive','mountedNas','networkDevice','ftp')
           AND m.is_series=1 AND m.parent_id IS NULL AND m.type IN ('tvShow','anime')
         ORDER BY m.source_id,m.local_id LIMIT 200 OFFSET ?''',
             variables: [Variable(offset)],

@@ -8,10 +8,13 @@ import '../../../domain/media_source.dart';
 import '../../../platform/external_player_gateway.dart';
 import '../../../platform/transient_file_access.dart';
 import '../../../player/playback_diagnostics.dart';
+import '../../../sources/ftp/ftp_playback_proxy.dart';
+import '../../sources/data/ftp_source_repository.dart';
 import '../../sources/data/source_repository.dart';
 import '../../sources/data/url_video_repository.dart';
 import '../data/external_player_settings_repository.dart';
 import '../domain/transient_playback_target.dart';
+import 'transient_playback_resolver.dart';
 
 abstract interface class ExternalPlaybackLauncher {
   Future<void> openLibrary(MediaIdentity identity);
@@ -31,6 +34,7 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
     this.renewCache,
     this.releaseCache,
     this.remoteResource,
+    this.openFtp = openIndexedFtpPlayback,
     this.diagnostics,
     this.renewInterval = const Duration(seconds: 30),
     this.launchTimeout = const Duration(seconds: 12),
@@ -41,6 +45,7 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
   final Future<ExternalCacheResource?> Function(MediaIdentity)? acquireCache;
   final Future<void> Function(String)? renewCache, releaseCache;
   final Future<String> Function(IndexedMedia)? remoteResource;
+  final Future<FtpPlaybackProxy> Function(MediaSource, IndexedMedia) openFtp;
   final PlaybackDiagnostics? diagnostics;
   final Duration renewInterval;
   final Duration launchTimeout;
@@ -69,6 +74,9 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
 
   @override
   Future<void> openLibrary(MediaIdentity identity) => _run(() async {
+    if (await sources.isVaultMedia(identity)) {
+      throw const SourceFailure('保险库视频请使用内置播放器。');
+    }
     final item = await sources.media(identity);
     if (item.isSeries || item.type == 'music' || item.type == 'photo') {
       throw const SourceFailure('请选择一个视频文件。');
@@ -77,6 +85,14 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
       identity.sourceId,
       includeCounts: false,
     );
+    if (source.kind == MediaSourceKind.ftp) {
+      final existing = _retained.values
+          .where((resource) => resource.ftpIdentity == identity)
+          .firstOrNull;
+      final proxy = existing?.ftp ?? await openFtp(source, item);
+      await _launch(proxy.uri.toString(), identity: identity, ftp: proxy);
+      return;
+    }
     ExternalCacheResource? cached;
     String location;
     if (source.kind.isFileSource) {
@@ -111,25 +127,56 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
     } else {
       throw const SourceFailure('此媒体源尚不支持外部播放。');
     }
-    await _launch(location, cached: cached);
+    await _launch(location, cached: cached, identity: identity);
   });
 
   @override
   Future<void> openTransient(TransientPlaybackTarget target) => _run(() async {
-    await _launch(target.location, bookmark: target.securityBookmark);
+    if (target.local &&
+        await vaultFileIdentity(sources, target.location) != null) {
+      throw const SourceFailure('保险库视频请使用内置播放器。');
+    }
+    final identity = target.local
+        ? await indexedFileIdentity(sources, target.location)
+        : null;
+    await _launch(
+      target.location,
+      bookmark: target.securityBookmark,
+      identity: identity,
+    );
   });
 
   Future<void> _launch(
     String location, {
     ExternalCacheResource? cached,
     Uint8List? bookmark,
+    MediaIdentity? identity,
+    FtpPlaybackProxy? ftp,
   }) async {
     final trace = diagnostics?.begin();
     final uri = Uri.tryParse(location);
     final remote =
         uri != null && ['http', 'https'].contains(uri.scheme.toLowerCase());
     TransientFileAccess? mediaAccess, appAccess;
-    var retained = false;
+    var retained = ftp != null && _retained.containsKey(location);
+    void retain() {
+      if (_closed ||
+          retained ||
+          (cached == null && mediaAccess?.bookmark == null && ftp == null) ||
+          _retained.containsKey(location)) {
+        return;
+      }
+      _retained[location] = _ExternalRetention(
+        cached?.lease,
+        mediaAccess,
+        ftp: ftp,
+        ftpIdentity: ftp == null ? null : identity,
+      );
+      mediaAccess = null;
+      retained = true;
+      if (cached != null) _startHeartbeat();
+    }
+
     try {
       trace?.event(
         'external_launch_begin',
@@ -144,12 +191,19 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
         throw const SourceFailure('媒体地址无效。');
       }
       final config = await settings.load();
-      if (config.applicationPath != null) {
+      var application = config.applicationPath;
+      if (application == null && ftp != null) {
+        application = (await gateway.availablePlayers()).firstOrNull?.path;
+        if (application == null) {
+          throw const SourceFailure('请先在设置中选择支持网络串流的外部播放器。');
+        }
+      }
+      if (application != null) {
         appAccess = await TransientFileAccess.acquire(
-          config.applicationPath!,
+          application,
           bookmark: config.applicationBookmark,
         );
-        await gateway.validateApplication(config.applicationPath!);
+        await gateway.validateApplication(application);
       }
       if (!remote) {
         mediaAccess = await TransientFileAccess.acquire(
@@ -160,18 +214,14 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
           throw const SourceFailure('视频文件不存在或 NAS 未连接。');
         }
       }
+      if (identity != null && await sources.isVaultMedia(identity)) {
+        throw const SourceFailure('保险库视频请使用内置播放器。');
+      }
       if (_closed) throw const SourceFailure('应用正在关闭，已取消启动外部播放器。');
       await gateway
-          .launch(location, applicationPath: config.applicationPath)
+          .launch(location, applicationPath: application)
           .timeout(launchTimeout);
-      if (!_closed && (cached != null || mediaAccess?.bookmark != null)) {
-        if (!_retained.containsKey(location)) {
-          _retained[location] = _ExternalRetention(cached?.lease, mediaAccess);
-          mediaAccess = null;
-          retained = true;
-          _startHeartbeat();
-        }
-      }
+      retain();
       trace?.event(
         'external_launch_succeeded',
         remote: remote,
@@ -180,15 +230,7 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
     } catch (error, stack) {
       // A timed-out native request may still start the app. Do not release a
       // cache lease based on an acknowledgement deadline or guess playback EOF.
-      if (error is TimeoutException &&
-          !_closed &&
-          (cached != null || mediaAccess?.bookmark != null) &&
-          !_retained.containsKey(location)) {
-        _retained[location] = _ExternalRetention(cached?.lease, mediaAccess);
-        mediaAccess = null;
-        retained = true;
-        _startHeartbeat();
-      }
+      if (error is TimeoutException) retain();
       trace?.failure('external_launch_failed', error, stack);
       if (error is TimeoutException) {
         throw const SourceFailure('未能确认外部播放器启动，请检查应用是否已打开。');
@@ -204,6 +246,13 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
         await mediaAccess?.release();
       } catch (_) {
         trace?.event('external_scope_release_failed');
+      }
+      if (!retained && ftp != null) {
+        try {
+          await ftp.close();
+        } catch (_) {
+          trace?.event('external_ftp_release_failed');
+        }
       }
       if (!retained && cached != null) {
         try {
@@ -252,6 +301,11 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
       } catch (_) {
         /* The engine also releases native scopes on exit. */
       }
+      try {
+        await value.ftp?.close();
+      } catch (_) {
+        /* The process also owns the loopback socket. */
+      }
     }
     _retained.clear();
     await diagnostics?.close();
@@ -259,7 +313,9 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
 }
 
 class _ExternalRetention {
-  _ExternalRetention(this.lease, this.access);
+  _ExternalRetention(this.lease, this.access, {this.ftp, this.ftpIdentity});
   final String? lease;
   final TransientFileAccess? access;
+  final FtpPlaybackProxy? ftp;
+  final MediaIdentity? ftpIdentity;
 }

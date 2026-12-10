@@ -55,6 +55,19 @@ Future<String?> directoryIdentity(String path) async {
   return null;
 }
 
+Future<bool> windowsMusicPathIsRemote(String path) async {
+  if (!Platform.isWindows) return false;
+  final root = p.windows.rootPrefix(path);
+  if (root.isEmpty) return false;
+  return Isolate.run(
+    () => using((arena) {
+      final volumeRoot = root.endsWith(r'\') ? root : '$root\\';
+      return GetDriveType(volumeRoot.toPcwstr(allocator: arena)) ==
+          DRIVE_REMOTE;
+    }),
+  );
+}
+
 String? _windowsIdentity(String path) => using((arena) {
   const capacity = 32768;
   final rootBuffer = arena<Uint16>(capacity).cast<Utf16>();

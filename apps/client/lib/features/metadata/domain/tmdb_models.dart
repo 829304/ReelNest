@@ -96,6 +96,78 @@ class TmdbPerson {
   );
 }
 
+class TmdbPersonCredit {
+  const TmdbPersonCredit({
+    required this.tmdbId,
+    required this.kind,
+    required this.title,
+    this.year,
+    this.role,
+    this.posterUrl,
+    this.popularity,
+    this.rating,
+  });
+
+  final int tmdbId;
+  final TmdbMediaKind kind;
+  final String title;
+  final int? year;
+  final String? role, posterUrl;
+  final double? popularity, rating;
+
+  String get identity => 'tmdb:${kind.name}:$tmdbId';
+}
+
+class TmdbPersonDetail {
+  const TmdbPersonDetail({
+    required this.id,
+    required this.name,
+    this.knownForDepartment,
+    this.biography,
+    this.birthday,
+    this.placeOfBirth,
+    this.profileUrl,
+    this.imdbId,
+    this.knownFor = const [],
+    this.filmography = const [],
+  });
+
+  final int id;
+  final String name;
+  final String? knownForDepartment;
+  final String? biography;
+  final String? birthday;
+  final String? placeOfBirth;
+  final String? profileUrl;
+  final String? imdbId;
+  final List<TmdbPersonCredit> knownFor;
+  final List<TmdbPersonCredit> filmography;
+}
+
+class TmdbDetailArtwork {
+  const TmdbDetailArtwork({
+    required this.thumbUrl,
+    required this.fullUrl,
+    required this.isPoster,
+  });
+
+  final String thumbUrl, fullUrl;
+  final bool isPoster;
+
+  Map<String, Object?> toJson() => {
+    'thumbUrl': thumbUrl,
+    'fullUrl': fullUrl,
+    'isPoster': isPoster,
+  };
+
+  factory TmdbDetailArtwork.fromJson(Map<String, dynamic> json) =>
+      TmdbDetailArtwork(
+        thumbUrl: json['thumbUrl'] as String,
+        fullUrl: json['fullUrl'] as String,
+        isPoster: json['isPoster'] as bool,
+      );
+}
+
 class TmdbMetadata {
   const TmdbMetadata({
     required this.candidate,
@@ -112,6 +184,9 @@ class TmdbMetadata {
     this.numberOfSeasons,
     this.numberOfEpisodes,
     this.seasons = const [],
+    this.detailArtwork = const [],
+    this.recommendations = const [],
+    this.detailChecked = false,
   });
   final TmdbCandidate candidate;
   final int? runtimeMinutes;
@@ -121,6 +196,41 @@ class TmdbMetadata {
   final String? status, firstAirDate, lastAirDate;
   final int? numberOfSeasons, numberOfEpisodes;
   final List<TmdbSeasonMetadata> seasons;
+  final List<TmdbDetailArtwork> detailArtwork;
+  final List<TmdbCandidate> recommendations;
+  final bool detailChecked;
+
+  List<String> get detailGaps => [
+    if (candidate.id <= 0 && (imdbId?.trim().isEmpty ?? true)) '外部 ID',
+    if (cast.isEmpty && crew.isEmpty) '人物',
+    if (detailArtwork.isEmpty) '艺术照',
+    if (recommendations.isEmpty) '推荐',
+  ];
+
+  TmdbMetadata withMissingDetails(TmdbMetadata fetched) => TmdbMetadata(
+    candidate: candidate,
+    runtimeMinutes: runtimeMinutes,
+    genres: genres,
+    cast: cast.isEmpty ? fetched.cast : cast,
+    crew: crew.isEmpty ? fetched.crew : crew,
+    imdbId: imdbId ?? fetched.imdbId,
+    contentRating: contentRating,
+    productionCompanies: productionCompanies,
+    status: status,
+    firstAirDate: firstAirDate,
+    lastAirDate: lastAirDate,
+    numberOfSeasons: numberOfSeasons,
+    numberOfEpisodes: numberOfEpisodes,
+    seasons: seasons,
+    detailArtwork: detailArtwork.isEmpty
+        ? fetched.detailArtwork
+        : detailArtwork,
+    recommendations: recommendations.isEmpty
+        ? fetched.recommendations
+        : recommendations,
+    detailChecked: detailChecked || fetched.detailChecked,
+  );
+
   TmdbMetadata withSeasons(List<TmdbSeasonMetadata> value) => TmdbMetadata(
     candidate: candidate,
     runtimeMinutes: runtimeMinutes,
@@ -136,6 +246,9 @@ class TmdbMetadata {
     numberOfSeasons: numberOfSeasons,
     numberOfEpisodes: numberOfEpisodes,
     seasons: List.unmodifiable(value),
+    detailArtwork: detailArtwork,
+    recommendations: recommendations,
+    detailChecked: detailChecked,
   );
   Map<String, Object?> toJson() => {
     'candidate': candidate.toJson(),
@@ -152,6 +265,11 @@ class TmdbMetadata {
     'numberOfSeasons': numberOfSeasons,
     'numberOfEpisodes': numberOfEpisodes,
     'seasons': seasons.map((s) => s.toJson()).toList(),
+    if (detailArtwork.isNotEmpty)
+      'detailArtwork': detailArtwork.map((item) => item.toJson()).toList(),
+    if (recommendations.isNotEmpty)
+      'recommendations': recommendations.map((item) => item.toJson()).toList(),
+    if (detailChecked) 'detailChecked': true,
   };
   factory TmdbMetadata.fromJson(Map<String, dynamic> j) => TmdbMetadata(
     candidate: TmdbCandidate.fromJson(
@@ -172,6 +290,19 @@ class TmdbMetadata {
       ),
     ),
     imdbId: j['imdbId'] as String?,
+    detailArtwork: List.unmodifiable(
+      (j['detailArtwork'] as List? ?? const []).map(
+        (item) =>
+            TmdbDetailArtwork.fromJson(Map<String, dynamic>.from(item as Map)),
+      ),
+    ),
+    recommendations: List.unmodifiable(
+      (j['recommendations'] as List? ?? const []).map(
+        (item) =>
+            TmdbCandidate.fromJson(Map<String, dynamic>.from(item as Map)),
+      ),
+    ),
+    detailChecked: j['detailChecked'] == true,
     contentRating: j['contentRating'] as String?,
     status: j['status'] as String?,
     firstAirDate: j['firstAirDate'] as String?,
@@ -270,6 +401,6 @@ class TmdbEpisodeMetadata {
 }
 
 class TmdbApplyResult {
-  const TmdbApplyResult({this.warnings = const []});
-  final List<String> warnings;
+  const TmdbApplyResult({this.warnings = const [], this.detailGaps = const []});
+  final List<String> warnings, detailGaps;
 }
