@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：数据与文档维护者
-- 最后更新：2026-11-08
+- 最后更新：2026-11-17
 - 适用范围：`apps/client` 当前本地数据库与敏感数据边界
 - 权威范围：数据身份、表用途、生命周期和隐私说明
 - 代码依据：`apps/client/lib/storage/library_database.dart`
@@ -45,6 +45,19 @@ library/reelnest.sqlite
 发行约束：`scripts/package-windows.ps1` 采用 `reelnest.exe`、`*.dll`、`data/` 白名单创建 ZIP，拒绝覆盖已存在 ZIP，排除运行时 `log/`、`userdata/`、`cache/`、`temp/` 和 PDB；`build.yml` Windows job 上传打包 ZIP。此次 ZIP 白名单核验通过，不含数据库或便携登录态。
 
 以上记录 Windows 本轮已验证的便携路径、启动/关闭、空白数据库与发行包行为。macOS/Linux 的目录和凭据存储约定保持不变，本节不表示其他平台已实现便携化。
+
+### 本地 SQLite 备份与恢复
+
+备份文件与数据库同属本地数据管理，不改变 schema：
+
+| 平台 | 备份目录 |
+|---|---|
+| Windows | `<exe-parent>/userdata/library/backups/` |
+| macOS/Linux | `path_provider` 返回的应用支持目录下 `DatabaseBackups/` |
+
+备份是当前 SQLite 的一致性快照，包含数据库内的媒体/来源索引及使用记录等表内容，并通过 SQLite backup API 纳入已提交 WAL 页面。用户媒体文件和单独保存的凭据文件不在备份范围；恢复数据库不会修改这两类文件。手动备份生成 `.sqlite` 快照，恢复前还会自动留存 `pre-restore` 安全快照。
+
+恢复只接受与当前版本 schema 完全匹配且通过 SQLite 完整性和外键检查的 `.sqlite` 文件；不允许选择当前正在使用的数据库文件。确认后停止播放窗口和扫描相关工作、等待数据库写入收尾并关闭现有连接，再创建安全快照并恢复；完成后重建运行容器刷新应用状态。设置入口位于 SettingsPage“数据、存储与诊断”分区，由 `IgnoredHealthSettings` 嵌入 `LibraryBackupSettings`，桌面启动时由 `bootstrap` 注入操作。数据库/WAL/便携路径/关闭流程专项首轮复跑29项通过；随后补充锁冲突提示，SQLite 实际复制阶段失败保护专项5/5通过并确认当前数据库及安全快照保留。该本地能力与 WebDAV 设置云备份分开，详见[计划](CLOUD_SETTINGS_PLAN.zh-CN.md)。
 
 ## 核心身份
 
@@ -98,6 +111,12 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 | `media_activity` | 持久 | 媒体最近发生有效活动的时间 | `(source_id, local_id)` |
 | `playback_states` | 持久 | 播放位置、时长、已看和最后播放时间 | `(source_id, local_id)` |
 | `playback_markers` | 持久 | 内嵌章节、手动章节和书签等播放标记 | `(source_id, local_id, id)` |
+| `trakt_conflicts` | 持久 | Trakt 同步差异及用户选择的冲突处理状态 | 依当前实现定义 |
+| `trakt_outbox` | 持久队列 | 等待向 Trakt 发送的本地用户状态变更 | 依当前实现定义 |
+| `metadata_corrections` | 持久 | 用户主动订正的元数据字段变更及撤销状态 | `id` |
+| `music_track_extras` | 持久 | 曲目首次入库时间、本机收藏、远程最近播放清理截点及元数据覆盖 | `(source_id, local_id)` |
+| `music_track_tags` | 持久 | 本地音频标签与内嵌封面索引 | `(source_id, local_id)` |
+| `music_play_history` | 持久 | 曲目最近播放时间与累计播放次数 | `(source_id, local_id)` |
 | `media_library_preferences` | 持久 | 本机想看与人工评级 | `(source_id, local_id)` |
 | `player_preferences` | 持久 | 播放器、库视图及模块键值偏好 | `key` |
 | `local_movie_metadata` | 持久 | 本地电影 TMDB 详情 JSON | `(source_id, local_id)` |
@@ -183,6 +202,16 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 - `local_series_metadata(source_id, local_id, value)`：以 `(source_id, local_id)` 为主键，保存本地剧集的 TMDB 元数据 JSON。
 - `local_episode_metadata(source_id, local_id, series_local_id, value)`：以 `(source_id, local_id)` 为主键，保存已有本地 episode 的 TMDB 季详情元数据及其所属本地系列关联。`(source_id, local_id)` 外键引用 `media`；`(source_id, series_local_id)` 外键引用 `local_series_metadata(source_id, local_id)`；两条外键均 `ON DELETE CASCADE`。
 
+第三批详情资料补齐继续使用 `local_movie_metadata.value` 与 `local_series_metadata.value` JSON，不增表/列或 schema 版本。电影和剧集（含动漫）在现有匹配 JSON 上使用以下详情字段：
+
+| JSON 字段 | 含义 | 旧 JSON 默认语义 |
+|---|---|---|
+| `detailArtwork` | 独立详情图库的记录/内容 | 空，表示尚无已保存图库记录 |
+| `recommendations` | 推荐与相似条目记录 | 空，表示没有已保存的推荐记录 |
+| `detailChecked` | 是否完成过详情请求 | 缺失按未请求处理 |
+
+详情来源为现有 TMDB append details 请求（images、recommendations、similar），通过有界网络客户端获取；只补缺失资料，保留媒体身份及核心元数据。请求成功但返回空内容时相应缺口仍存在，失败与空结果分开处理。详情沿原版影视详情入口展示；旧缓存继续可用。艺术照及推荐图片遵守 TMDB 8 MiB 上限、取消与 origin 校验边界；当前推荐范围为浏览展示。后端专项56项（5文件、新增3项）、前端专项35项、全量1,388通过/18跳过/0失败；analyze、526 Dart 文件格式检查及 diff-check 通过。Windows Release 58.1秒及隔离 smoke 通过；真实 TMDB、桌面手动和 macOS/Linux 原生验收待。第二批 SDK AOT/旧壳预览仅为历史证据，不是本批 Release。详见[第三批阶段记录](NEXT_STAGE.zh-CN.md#2026-11-11-媒体库维护第三批影视详情资料补齐)与[健康评分](HEALTH_SCORE.zh-CN.md#2026-11-11-媒体库维护第三批影视详情资料补齐)。
+
 单集关联取自本地 `seasonNumber >= 0` 与 `episodeNumber > 0`；最多 2 个季详情并行请求，不逐集请求。无有效编号时不猜测匹配。匹配只更新已有 episode 的 title/overview/year，保留媒体身份、季集号、路径、图片和播放记录；剧集海报/背景图复用安全本地图片存储，不下载季/单集图片，也不创建 TMDB 季卡。部分季失败保留已有单集资料；同一 TMDB 系列重匹配保留此前成功季。提交时若媒体集合或编号变化则拒绝整事务。重扫保护已确认 title/overview；季号、集号、父级或类型变化会删除失效的单集元数据关联。`schemaVersion=1`，不引入开发中间版本迁移或历史兼容分支。后端定向 102/102、UI 12/12、Windows Profile 原生及 Release/smoke 验证通过；真实 TMDB 公服、macOS/Linux 与人工精确视觉仍待。详见[TMDB 本地剧集计划](TMDB_SERIES_METADATA_PLAN.zh-CN.md)。
 
 ## `sources`
@@ -245,8 +274,10 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 | `parent_id` | TEXT NULL | 同来源父媒体 `local_id` |
 | `original_title` | TEXT NULL | 原名 |
 | `overview` | TEXT NULL | 简介 |
-| `poster_path` | TEXT NULL | 本地或缓存图片身份；不得保存带凭据 URL |
+| `poster_path` | TEXT NULL | 本地或缓存图片身份；可用可移植 `local-cover:` 引用应用生成封面，不得保存带凭据 URL |
 | `backdrop_path` | TEXT NULL | 背景图身份；不得保存带凭据 URL |
+
+Windows 本地影视自动生成 PNG 存于便携 `userdata/library/generated-artwork/`，`poster_path` 保存 `local-cover:<key>.png` 引用而非绝对路径；文件由应用自有目录管理。该能力复用现有 `poster_path`，不新增表或列。关闭自动生成后重扫会清除生成封面引用但保留图片文件，以便之后复用。
 
 索引：
 
@@ -303,7 +334,15 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 
 通用键值表，`value` 由拥有该键的模块解释。当前用于播放器全局/媒体偏好、清理代次、来源连接非敏感配置、库视图状态、侧栏折叠、缓存目录和容量设置等。
 
+播放器手势设置嵌在 `global.playbackOptions` 的 `gestures` 字段中，沿用既有偏好 JSON，不独立新增键或 schema；作用范围限于播放器画面输入路由。视频降噪使用全局偏好键 `global.videoDenoiseMode`，raw name 为 `off`、`light`、`medium`、`strong`，默认 `off`。
+
+应用更新功能在此表中使用三个 `app.update.*` 键，保存版本检查、提醒/跳过状态等非敏感偏好；不保存 GitHub 凭据或下载包。具体键名与序列化格式由当前更新模块定义，本条记录键空间与数据边界。
+
+音乐手动/智能歌单沿用该表，键前缀为 `music.playlist.`，每张歌单以 `<id>` 区分；JSON 保存歌单名称、按 `(sourceId, localId)` 表示的曲目成员/顺序，以及智能歌单规则。不另建歌单成员表。
+
 `global.markerAnalysisTasks` 保存片头片尾检测的有界 JSON 任务快照：任务/root 身份、状态、计数、时间和安全错误。最多持久化/恢复 60 条，新插入保留 40 条且保护运行中请求；退出中断的 queued/running 恢复为 failed，不自动重跑。清除记录只删除非活跃快照，不删除 `playback_markers`。私密标题统一为“片头片尾检测”；不存凭据、播放 URL、章节正文或原始异常。此键与持久候选分开提交，记录保存失败会提示但不抹去已提交候选。
+
+第二批媒体库维护新增的 TMDB 元数据补充与失效索引清理任务共用既有 SQLite 偏好键 `global.libraryMaintenanceTasks`，不新增表、列或 schema。快照最多保留60条且保护运行中任务；重启后未结束任务标记为“已中断”，要求用户手动重试，不自动续跑。元数据任务沿用真实执行/取消/进度及部分失败原因；索引清理在执行与重试时重新检测实际文件/挂载安全候选，旧快照必须有当前用户确认才可执行，清理显示核验状态与数量而不伪造百分比。2026-11-16 一键清理也使用此键；本轮迁移要求按原版策略跨任务类别保留最近24条已结束任务并保护活动任务，当前实现及验证状态见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-16-一键清理)。既有第二批自动化与预览验证记录见[后台任务中心阶段](NEXT_STAGE.zh-CN.md#2026-11-09-媒体库维护第二批后台任务中心)。
 
 播放器截图计划使用现有 `player_preferences`，不新增表、列或 schema：
 
@@ -339,7 +378,7 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 
 `hardwareDecodingMode` 使用 enum raw name：`safe` → MPV `hwdec=auto-safe`，`automatic` → `auto`，`off` → `no`；`memoryBufferingEnabled` 为布尔值。非法字段独立回落到对应默认，整个 JSON 格式损坏时回落完整默认对象。此键存于既有 `player_preferences`，不新增表、列、schema 版本或迁移。
 
-去色带与 HDR 色调映射设置已接入既有 `player_preferences` 的全局 JSON 键；Windows GPU 自动化验证通过。限制取决于实际 renderer：纯 SW 的任何用户渲染编辑（包括写默认值）都明确拒绝且不保存；读取持久化默认值时无多余告警，读取非默认值时保留 DB 并提示。软件解码 + GPU renderer 仍受支持。跨平台/真实内容边界见[当前阶段记录](NEXT_STAGE.zh-CN.md#video-deband-tone-mapping)：
+去色带与 HDR 色调映射设置沿用既有 `player_preferences` 全局 JSON 键。历史实现阶段曾因缺少软件滤镜拒绝纯软件 renderer 设置；2026-12-07 已接入 libmpv CPU 滤镜。Windows Profile 实测 GPU/软件两路径通过，软件两档去色带存在像素差异；CPU/GPU 实现不要求逐像素一致。PQ/HLG 六种模式实测输出 BT.709，自动与 BT.2390 一致；BT.2390 使用33³ LUT 和 libmpv 原生插值，临时文件位于便携 `temp/` 并随引擎释放。缺 HDR 峰值元数据时按1000 nit处理，HDR 输出目标为100 nit SDR。Release/smoke通过；真实 HDR 设备与 macOS/Linux 原生仍待验。当前状态见[阶段记录](NEXT_STAGE.zh-CN.md#2026-12-07-去色带hdr-软件渲染与-ftpftps-播放入口补齐)：
 
 | 键 | 值格式 | 默认/内容 |
 |---|---|---|
@@ -376,6 +415,52 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 | `global.videoDefaultSubtitlePosition` | 数值字符串 | 百分位置；默认 `100` |
 
 这些均为不按来源/媒体区分的全局默认，不代表当前播放媒体身份状态。`VideoSubtitleStyle` JSON 还会把边框/背景范围归一化；`colorPreset` 写 enum 名称。具体读写/恢复代码见 `features/playback/data/player_preferences_repository.dart` 与 `playback_session.dart`；自动化已覆盖全局偏好恢复及存储失败回滚。当前 Windows Profile 字体集成测试验证主/子 engine 字体通道生命周期，不等同于完整偏好持久化或人工 UI 验收。业务目标和失败策略见[播放器字幕与音轨说明](PLAYER_TRACKS.zh-CN.md#当前批次字幕样式与音画同步代码已冻结windows-验证完成2026-10-16)。本批不新增表、不改变 schema，也不清理本机数据。
+
+## 音乐数据
+
+音乐记录沿用当前初始 schema，以 `(source_id, local_id)` 区分来源内曲目；相关表在 `library_database.dart` 的当前结构中创建，不添加开发中间版本迁移或历史 schema 分支。
+
+### `music_track_extras`
+
+| 字段 | 含义 |
+|---|---|
+| `source_id`, `local_id` | 所属来源及曲目身份，复合主键并引用 `media` |
+| `added_at` | 首次进入音乐索引的时间；本地曲目可用于“加入时间”排序 |
+| `favorite` | ReelNest 本机收藏状态 |
+| `cleared_remote_at` | 清理远端最近播放后的时间截点，用于忽略旧远端播放时间；不清零累计播放次数 |
+| `metadata` | 音乐元数据覆盖 JSON，可保存编辑后的标签字段及歌词覆盖 |
+
+媒体删除时由复合外键级联清理。
+
+### `music_track_tags`
+
+保存从本地音频文件读取的标签索引，包括标题、艺人、专辑、流派、曲序、年份、时长及内嵌封面引用，并记录文件修改时间与大小供重扫判断。编辑标签写入 ReelNest 数据索引覆盖，不修改音频文件本身。
+
+### `music_play_history`
+
+| 字段 | 含义 |
+|---|---|
+| `source_id`, `local_id` | 曲目来源和来源内身份 |
+| `last_played_at` | 最近一次有效播放时间 |
+| `play_count` | 累计播放次数；清理最近播放时保留 |
+
+Emby 的最近播放清理通过 `music_track_extras.cleared_remote_at` 截点过滤远端旧状态；最近播放/收藏的写回仍按来源策略执行。Smart/manual playlist 键及曲目身份见上方 `player_preferences`。
+
+## 元数据订正历史
+
+`metadata_corrections` 记录可撤销的实际元数据索引变化，包括用户手动订正，以及自动 TMDB 匹配/详情补充所产生的变化；普通媒体扫描、播放和 URL 自动抓取封面不产生日志。订正记录与其对应索引变更须在同一 SQLite 事务中提交。来源或媒体删除时通过 `(source_id, local_id)` 外键级联清理。该表属于当前初始 schema，不增加开发中间版本迁移或历史 schema 分支。
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 订正记录唯一身份 |
+| `source_id`, `local_id` | 来源和媒体身份，复合外键引用 `media` |
+| `origin` | 产生订正的用户操作来源，如 TMDB 匹配/详情补充、音乐索引/标签写回、URL 同地址改名或手动换封面 |
+| `created_at` | 订正时间 |
+| `fields` | 涉及的字段集合 |
+| `changes` | 各字段变更前后的值 |
+| `undone_at` | 撤销时间；未撤销时为空 |
+
+撤销仅恢复 ReelNest 索引，不反向写入 NFO 或音频文件。若同一字段已有较新订正或目标值已被外部修改，撤销必须拒绝覆盖。剧集组作为一个订正批次，撤销时包含组内单集。保险库锁定时，历史查询和撤销操作均须过滤私密媒体。
 
 ## 远程来源数据
 
@@ -492,6 +577,14 @@ TEMP 表不随数据库文件持久化，也不属于备份范围。
 - 搜索、首页、健康评分和远程选库默认排除照片媒体；若只为保护既有数据执行缺失检测或清理保护，文档与界面不得把它描述为照片功能恢复。
 
 详细产品决定和回归证据见[照片范围记录](PHOTO_SCOPE_DECISION.zh-CN.md)。
+
+## Trakt 同步
+
+Trakt 桌面授权使用用户自有 Client ID 和官方设备码流程；桌面端不使用或保存 Client Secret，Redirect URI 为 `urn:ietf:wg:oauth:2.0:oob`。授权、设备码、token exchange 和 refresh 请求发往 `https://auth.trakt.tv`；业务 API 请求发往 `https://api.trakt.tv`。用户授权前展示官方返回的验证 URL 与用户码。按官方协议定时轮询至授权、拒绝或过期；token 刷新会使旧 refresh token 立即失效，必须替换为返回的新令牌。断开连接仅移除本机账号连接和对应队列，不调用 Trakt 服务端 revoke。详见[官方 OAuth 认证说明](https://developer.trakt.tv/docs/authentication-oauth)及[OAuth 契约](https://raw.githubusercontent.com/trakt/trakt-api/master/projects/api/src/contracts/oauth/index.ts)。
+
+Windows 便携凭据文件使用当前账户 DPAPI 保护 Client ID、access token 和 refresh token；凭据不写 SQLite 或日志。SQLite 仅保存内部随机会话标识和最后同步时间，并以 `trakt_conflicts` / `trakt_outbox` 保存同步差异、选择结果及待发操作。断开本机账号连接时清理本地冲突和队列；数据库恢复只删除还原副本中的 `trakt_outbox`，最后同步时间和 `trakt_conflicts` 随备份恢复。私密媒体不参与 Trakt 同步，也不显示在冲突列表。
+
+同步范围为 TMDB 可匹配的公开电影与单集已看状态，以及电影/剧集想看状态。冲突解决选择为：采用远端（仅更新本地索引，不反向发送）、保留本地（生成/保留 outbox 写入 Trakt）或忽略。待实现与验收状态见[Trakt 阶段记录](NEXT_STAGE.zh-CN.md#2026-12-06-trakt-同步首批已授权验收待补)。表属于当前开发 schema，不增加开发中间版本迁移或历史 schema 分支；具体列定义以当前数据库实现为准。
 
 ## 凭据与敏感数据
 

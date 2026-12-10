@@ -8,7 +8,7 @@
 |---|---|---|
 | `PlexService.swift` / `AppState.connectPlexServer` / `SourcesView.swift` / `PlexServiceMetadataIDTests.swift` | `api/plex/plex_client.dart` / `plex_item.dart`，共享来源仓储与播放器 | 2026-10-27 基础视频闭环已实现；独立 XML 和 X-Plex 认证，收藏在本机保留；Windows 自动化、Release/smoke 通过。真实 Plex、macOS/Linux 和人工验收待，见[Plex 计划](../PLEX_PLAN.zh-CN.md) |
 | `MediaSource.swift`、`SourceRepository.swift` | `domain/media_source.dart`、`features/sources/data/source_repository.dart`、`storage/library_database.dart` | 来源 ID、扫描配置、本地索引持久化；不复用旧数据库文件或旧 schema |
-| `MediaScanner.swift` | `sources/filesystem/file_source_adapter.dart` | 基础遍历、格式过滤、递归与点号文件选项、取消/失败保护；尚未迁移元数据、NFO、缩略图和剧集解析 |
+| `MediaScanner.swift` / `ThumbnailGenerator.swift` | `sources/filesystem/file_source_adapter.dart`、`sources/data/local_video_cover_generator.dart`、`player/mpv_video_frame_preview.dart` | 基础遍历、格式过滤、递归与点号文件选项、取消/失败保护；Windows 本地影视缺失封面生成已接入并通过8项定向测试；元数据、NFO、其他平台及模块仍按专项阶段验收，见[本地封面计划](../LOCAL_VIDEO_ARTWORK_PLAN.zh-CN.md) |
 | `SourcesView.swift`：来源添加、扫描与移除 | `features/sources/presentation/` | 新的媒体源入口、目录选择、进度、重新定位与索引浏览；原版完整样式尚未还原 |
 | `Sources/MediaLib/Views/DesignSystemTokens.swift`：AppSpacing、AppRadius、AppTypeScale、AppControlMetrics、AppMotion | `ui/theme/design_tokens.dart` | 页边距、控件/卡片/面板圆角、字号、控件高度与动画层级；SwiftUI spring 以保持层级关系的 Flutter duration 适配 |
 | `Sources/MediaLib/Views/AppColors.swift`：普通页面语义色 | `ui/theme/app_palette.dart`、`ui/theme/app_theme.dart`、`ui/theme/design_tokens.dart` | 普通页面浅/深色语义角色、表面、边框、文字、悬停、搜索及强调渐变；音乐模块未来使用其独立主题，不在此混用 |

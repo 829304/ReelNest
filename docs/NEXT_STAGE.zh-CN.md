@@ -1,5 +1,245 @@
 # 当前阶段与历史实施记录
 
+## 2026-12-10 播放器降噪与鼠标/触控板手势（Windows 验证通过）
+
+本批最终 Flutter 默认全量 `-j4` 为 1,558 通过、38 条件跳过、0 失败（1:55）。实体触控板、Windows 可见逐屏验收及 macOS/Linux 原生验收仍待进行。
+
+- **状态：用户已授权沿用现有 LGPL 版 libmpv；Windows Profile 原生、widget/后端定向及 Release/smoke 与 Flutter 全量验证通过。** 降噪保留原版关闭、轻微、适中、明显四档，使用 libavfilter `atadenoise` 的5帧窗口，默认关闭；可与另一滤镜并用。滤镜顺序位于锐化之后、软件色彩处理之前，偏好写入 `global.videoDenoiseMode`。
+- 手势遵循原版默认值：双击开、滚轮关；触控板总开，横向跳转与纵向音量开，捏合全屏关；模式默认为标准。鼠标与 Windows 精确触控板手势路由仅作用于播放器画面。
+- 触控板手势复用便携数据库 `global.playbackOptions` 中嵌入的 `gestures`，不新增表、列或 schema。
+- 原锐化/降噪历史批次及其当时依赖、限制与验收数据继续保留为历史；本轮授权使用现有 LGPL libmpv 算法仅更新当前降噪实现，不追溯改写旧批次范围或测试结果。
+- Windows Profile 真 libmpv/OpenGL 与纯软件两用例通过；覆盖轻微、适中、明显三档降噪、样片边界及暂停位置保留、关闭还原、与锐化/软件调色组合，以及播放中切档。标准化合成样片像素标准差：GPU约7.09→5.25，软件约7.08→5.24。
+- Windows widget **4/4通过**，覆盖滚轮2×DPI、手势、迷你窗分流及680×382设置；更换标签时滚动条控制器绑定问题已修复。后端及既有播放/锐化/渲染定向 **48/48通过**。两组分开统计，不相加；严格 analyze clean。
+- Windows Release **45.4秒成功**，AOT `app.so` 时间11:07:55。2026-12-10 11:08:08 +08 隔离 smoke 通过：响应5秒、正常关闭、exit 0。
+
+## 2026-12-07 去色带/HDR 软件渲染与 FTP/FTPS 播放入口补齐
+
+- **状态：Windows Profile 原生、Release/smoke 与 Flutter 全量验证通过。** 真 libmpv GPU 与纯软件两用例均通过；软件两档去色带的像素结果存在差异，符合 CPU/GPU 算法不要求逐像素相同的边界。PQ/HLG 六种模式的实测输出均为 BT.709，自动曲线与 BT.2390 输出一致；组合锐化/色彩、暂停位置以及 SDR 保持回归通过。
+- BT.2390 使用33³ LUT 和 libmpv 原生插值；临时 LUT 文件放在便携 `temp/`，随引擎释放。缺少 HDR 峰值元数据时按1000 nit处理。去色带与 HDR 色调映射由 libmpv CPU 滤镜支持纯软件渲染；HDR 输入目标为100 nit SDR。历史“纯软件渲染拒绝设置”仅是旧批次状态，不代表当前能力。
+- 播放专项 **46/46通过**，主动启用实际 FTPS、原生 mpv 与 FFmpeg 可选测试。真实本机 FTP/FTPS 范围读取、loopback 代理生命周期、详情和右键 UI 均覆盖；外部播放器启动使用测试替身。
+- Windows Release **61.0秒成功**；2026-12-07 16:26:16 +08 隔离 smoke 通过：响应5秒、正常关闭、exit 0。严格 analyze 与 `git diff --check` 通过。
+- Flutter 默认全量最终复跑（`-j4`）**1,551通过/38条件跳过/0失败（1:57）**。首轮为1,550通过/38条件跳过，唯一失败是既有截图文件并发保存失败；截图测试文件独立复跑 **11/11通过**，随后同并发全量复跑通过。截图存储未修改。本机真实第三方播放器、真实远端 NAS、HDR 显示设备及 macOS/Linux 原生验收仍待。
+
+## 2026-12-07 关于页与版本更新（Windows 自动化及 Release 验证通过）
+
+- **状态：Windows 定向、Release/smoke 与 Flutter 全量验证通过；真实发布附件下载和人工界面验收待完成。** 关于/版本提示按原版 `SettingsView.swift:1428`、`ContentView.swift` 的 `AppUpdatePromptSheet` 与 `AppState+Updates.swift:46` 实现。应用版本默认读取 `pubspec.yaml`；显式构建可传 `REELNEST_VERSION` 对齐。
+- 更新检查使用现有 GitHub 远程 `829304/ReelNest` 的 Releases REST API，按 SemVer 比较版本并按当前平台匹配正式发布资产；稳定更新流程忽略预发行版本。支持首次启动自动提醒、手动检查、跳过某版本及恢复提醒。自动尝试至少间隔4小时；成功检查后，同一当地自然日不再自动检查。GitHub 的 latest release 定义排除 draft 和 prerelease；发布列表资产提供 `browser_download_url`，见[GitHub Releases REST API](https://docs.github.com/en/rest/releases/releases)。
+- 下载操作打开浏览器，不在运行中的程序内覆盖安装文件。Windows 绿色便携包由用户自行处理下载内容；正式发布仍由项目 GitHub Releases 提供。本批没有创建或发布 Release。实测官方公开 Releases 接口返回 HTTP 200 但列表为空；实际 Dart `GitHubReleaseClient` 以当前版本 `0.1.0+1` 请求相同端点，也未找到符合条件的稳定版。当时没有公开 Release，真实附件下载待有正式附件后验证。
+- 数据只使用既有 `player_preferences` 中的三个 `app.update.*` 键；不新增 schema。键值说明见[数据字典](DATA_DICTIONARY.zh-CN.md#player_preferences)。最终定向六文件 **46/46通过（6秒）**，覆盖 about/update UI、SemVer、模拟 GitHub 的标准包地址过滤、空列表与失败区分、成功节流和跳过/恢复、设置返回焦点与滚动位置、备份及相邻 Trakt/订正入口；严格 Dart analyze 与 `git diff --check` 通过。
+- Windows Release **49.4秒成功**，AOT `app.so` 时间2026-12-07 11:37:39 +08。11:38:10 +08 隔离 smoke 通过：响应5秒、exit 0；AOT 含新版接口与提醒。随包 `pubspec` 版本 `0.1.0+1` 与工程版本一致；隔离 SQLite 写入 `app.update.last.attempt` 和 `app.update.last.success`。现场真实启动自动请求成功，独立副本已清理。Flutter 默认全量 **1,548通过/37条件跳过/0失败（并发4，用时2:05）**。由于当前公开 Releases 列表为空，真实新包下载仍待 GitHub 正式发布附件；人工界面验收待补。
+
+## 2026-12-06 Trakt 同步首批（Windows 验证完成，真实账户待验）
+
+- **状态：Trakt 同步首批 Windows 定向、Release/smoke 和 Flutter 全量验证通过；真实账户未实测。** 桌面端按 Trakt 官方 OAuth 设备码流程授权，用户提供自己的 Client ID；客户端不使用 Client Secret，Redirect URI 为 `urn:ietf:wg:oauth:2.0:oob`。授权、设备码、token exchange 和 refresh 请求访问 `auth.trakt.tv`，业务 API 访问 `api.trakt.tv`。流程展示服务端返回的验证 URL 和用户码，并按服务端 interval 轮询、按 expires_in 停止。官方说明 access token 有效期7天，refresh token 单次使用且刷新后必须保存新令牌。[Trakt OAuth 认证说明](https://developer.trakt.tv/docs/authentication-oauth)；[官方 OAuth 契约](https://raw.githubusercontent.com/trakt/trakt-api/master/projects/api/src/contracts/oauth/index.ts)。
+- Windows 便携凭据文件通过当前账户 DPAPI 保存用户 Client ID 与访问/刷新令牌；Client Secret 不在桌面端保存或发送。SQLite 不保存令牌，仅记录内部随机会话标识、最后同步时间，以及 `trakt_conflicts` 和 `trakt_outbox` 队列数据。断开连接只清理本机账号连接和对应 outbox，不调用 Trakt 服务端 revoke；刷新时轮换并替换令牌。数据库恢复会清理同步历史和待发队列。私密媒体在同步和冲突列表中过滤。
+- 同步对象限 TMDB 可匹配的公开电影和单集已看状态，以及电影、剧集想看状态。原版先生成本地/远端差异，由用户选择：采用远端（只更新本地索引，不反向发送）、保留本地（写入 Trakt）或忽略。
+- 冲突及待发送操作在 SQLite `trakt_conflicts` / `trakt_outbox` 中管理；凭据、冲突解决规则和 outbox 生命周期/敏感字段边界见[数据字典](DATA_DICTIONARY.zh-CN.md#trakt-同步)。原版行为映射依据为 `TraktService.swift`、`AppState+TraktSync.swift`、`AppState+SyncConflictResolution.swift`。最终定向 **111/111通过（23秒）**，严格 Dart analyze 与 `git diff --check` 通过；新增回归确认 Trakt 返回目录条目未找到时会提示并继续处理后续队列。清理语义更正：断开本机连接会清理本地冲突和队列；数据库恢复仅删除还原副本中的 `trakt_outbox`，最后同步时间及冲突表随备份恢复。
+- Windows Release 增量编译 **53.9秒成功**，AOT `app.so` 时间2026-12-07 11:11:55 +08。11:12:41 +08 隔离 smoke 通过：窗口响应5秒、正常退出、exit 0，核对 AOT 含设备授权与队列标记，便携 SQLite 两张 Trakt 表已初始化；隔离目录已按脚本清理。Flutter 全量 **1,540通过/37条件跳过/0失败（并发4，用时1:57）**；真实 Trakt 账号未连接。
+
+## 2026-12-06 元数据订正历史与撤销
+
+- **状态：Windows 定向、Release/smoke 及全量验证完成。** 历史记录覆盖 TMDB 电影/剧集手动匹配、自动匹配及详情补充产生的实际索引变更，音乐索引变更及实际标签写回、URL 视频同地址改名、用户手动换封面。普通扫描、播放和 URL 自动抓封面不产生订正记录。
+- 相关索引变更与 `metadata_corrections` 在同一 SQLite 事务中写入；媒体/来源删除时按外键级联。剧集组订正作为一批，撤销时连同组内单集一起回滚。
+- 撤销只还原 ReelNest 索引，不向 NFO 或音频文件写回。若目标字段已有较新的订正或检测到外部变化，则拒绝覆盖；保险库锁定时过滤私密项目。
+- 原版依据已核对：`ConnectorProfileStateSheets.swift:149`、`SettingsView.swift:1019`、`DetailView.swift:530`、`AppState.swift:9411/9431/9478`；`MetadataCorrectionRepository.swift` 按订正批次及 active 状态管理。设置页提供订正历史入口，详情页提供对应订正/撤销入口。
+- 最终定向 **143/143通过（32秒）**，覆盖设置/详情 UI、NFO 不回写、剧集及单集同事务并发回滚、保险库、音乐、URL 视频和数据库备份回归；严格 Dart analyze 与 `git diff --check` 通过。
+- Windows Release **52.7秒成功**，AOT `app.so` 时间2026-12-06 14:25:28 +08。14:26:28 +08 隔离 smoke 通过：响应5秒、正常退出、exit 0，首次初始化便携 SQLite 的 `metadata_corrections` 表并校验新 AOT 标记。最终 Flutter 全量 **1,533通过/37条件跳过/0失败（并发4，用时1:56）**；逐屏可见 UI 与跨平台原生验收未进行。
+
+## 2026-12-05 Windows FTP/FTPS 音乐与安全写回
+
+- **状态：Windows 功能实现、定向验证和 Release 已完成；隔离 smoke 与 Flutter 全量待最终结果。** FTP/FTPS 支持显式音乐来源及 `auto` 混合来源，提供歌曲/专辑/艺术家浏览、封面、远端 `.lrc`/`.txt` 与内嵌歌词读取，以及队列接续播放；本轮不启用本地无缝预加载。扫描内嵌音乐标签时先探查前1 MiB，无法读取则回退文件名。
+- 远端音乐索引标签默认不写回；用户明确选择后，系统可将既有支持格式复制到便携临时副本处理，单文件上限512 MiB。影视来源须显式开启写回策略，之后健康补充或批量 TMDB 补充才可写电影 `.nfo` 或明确归属的 `tvshow.nfo`。
+- 写回前校验待上传内容及当前原件，并在同目录通过更名发布；拒绝覆盖时保留原件。FTPS 音乐和可选写回仍是客户端内置直连能力，不依赖 ReelNest Server；不改变2026-12-05 Server 范围决定。
+- 正式媒体源页标题和空态已移除 ReelNest Server 文案；历史 Mlink 隔离页面保留。Windows 定向最终 **158/158通过（13秒）**，覆盖 FTP/FTPS 本机真实 curl、mpv、真实 FLAC 写回及 NFO 合并并保留现有自定义 XML；新增用例核对 FTP 详情缺口进入健康补充且不探测本机路径。前端另有 **36/36通过**，与定向组有重叠，不相加。严格 analyze 与 `git diff --check` clean。
+- 本轮 FTP/FTPS 音乐新增显式音乐来源与 `auto` 混合来源，支持歌曲/专辑/艺术家、封面、远端 `.lrc`/`.txt` 和内嵌歌词，以及队列接续；不启用本地无缝预加载。内嵌标签探查限前1 MiB，读取失败回退文件名。远端标签默认不写；用户明确选择后才处理便携临时副本，单文件不超过512 MiB。影视来源则仅在显式启用策略后允许健康/TMDB 补充写电影 `.nfo` 或明确归属的 `tvshow.nfo`；写入前校验内容和原件，同目录原子更名发布，拒绝覆盖时保留原件。
+- Windows Release 最终 **49.5秒成功**，AOT `app.so` 时间2026-12-05 00:55:56 +08。00:57:05 +08 隔离 smoke 通过：响应5秒、正常关闭、exit 0、独立便携 SQLite 初始化，检查两个 AOT 标记，隔离副本已清理。Flutter 默认全量最终 **1,523通过/37条件跳过/0失败**（并发4，用时1:55）。真实用户 NAS/FTP、macOS/Linux 原生全流程仍未验收。
+
+## 2026-12-05 ReelNest Server 范围决定
+
+- 用户决定自 **2026-12-05** 起移除 ReelNest Server 及其对应来源入口，不纳入当前产品交付和开发计划。历史 Mlink / ReelNest Server 试验与实施记录保留为历史记录，不代表当前路线。
+- 后续如要恢复 ReelNest Server，必须由用户重新明确决定。本范围决定不改变 FTP/FTPS 内置直连的已交付记录，也不把它改为服务端依赖；早期阶段中“Server 后续”的规划只保留历史语境，不构成当前待办。
+
+## 2026-12-04 Windows FTP/FTPS 直连影视来源首批
+
+- **状态：Windows 首批实现及交付验证完成；真实用户 NAS/FTP、macOS/Linux 原生验收仍待。** 沿用原版网络设备三步流程，内置远程目录选择并把登录凭据写入便携安全存储；索引影视条目，主播放器通过随机短期 loopback URL 进行范围读取。目录清单失败时保留旧索引。
+- Windows 使用系统 `curl`，不需要另装工具或挂载盘符。远程目录清单要求 UTF-8 MLSD。FTP 为明文协议；FTPS 默认隐式 TLS，`ftps://host:21` 使用显式 `AUTH TLS`。控制与数据通道均须加密并验证证书。首批仅支持影视直连；远程标签/NFO 写回、音乐直连及可选 ReelNest Server 后续。
+- Plex 原版为原画直放；此前将“Plex 转码”列为迁移缺口的表述不正确，本项目不以实现 Plex 转码作为功能缺口。
+- Windows 定向 **111/111通过（9秒）**，其中主动启用了 FTPS 与原生 mpv 可选用例；定向和 Flutter 全量分开记录，不累计。严格 analyze 和 `git diff --check` 通过。受信 FTPS、拒绝不受信证书、范围读取、真实 libmpv 打开 FTP 样片及跳转均通过。Windows Release **50.8秒成功**，AOT `app.so` 时间2026-12-04 21:51:31 +08。
+- 21:53:14 +08 隔离 smoke 通过：响应5秒、正常退出、exit 0、便携 SQLite 初始化，并检查 AOT 含三处新标记；临时副本已清理。真实用户 NAS/FTP 和 macOS/Linux 原生验收仍待。
+- Flutter 默认全量 **1,517通过/36条件跳过/0失败（并发4，用时2:23）**。主动启用的 FTPS/原生 mpv 可选用例结果计入其各自定向范围，不与默认全量数字相加。
+
+## 2026-12-04 Windows 外部视频文件冷启动
+
+- **状态：Windows Release 与隔离参数验证通过；Explorer 鼠标操作未实点。** Windows 原生 runner 使用已有 Unicode argv 入口，可从 EXE 冷启动并接收第一个视频路径；命令行传参和 Explorer 将文件拖到 EXE 共用该参数入口。多文件按原版仅处理第一个。
+- 主窗口首帧后复用临时播放流程及现有媒体识别、保险库授权；兼容首次启动引导且仅触发一次，启动失败沿用现有通知反馈。本批遵守便携版约束，不注册 Windows 文件关联；macOS/Linux 后置。
+- 全客户端 `dart analyze --fatal-infos`、四个定向测试文件 **49/49通过**、`git diff --check` 均通过。Windows Release **74.6秒成功**，AOT `app.so` 时间2026-12-04 20:12:34 +08。
+- 隔离正式版分别从绝对路径（中文、空格、大写扩展名）和不同工作目录下的相对路径启动，均产生临时播放 `open_finished` 并以退出码0正常结束；两次均传入第二个不存在的文件，首项仍正常播放。便携 SQLite 的 `media` 表保持0行，诊断未记录原始样片文件名；样片和副本已清理。验证使用与 Explorer 拖入相同的原生 argv 路径，但本轮未实际鼠标拖放到 EXE。
+
+## 2026-11-30 音乐预加载、批量补全与可选标签写回
+
+- **状态：Windows 串行自动化及 Release/smoke 验证完成；真实用户库、物理声音输出和 macOS/Linux 原生验收待完成。** 播放切歌按原版“即时衔接”预加载顺序本地曲目，并支持列表循环回绕；同输出格式时，自动及手动下一首复用同一 mpv/AO。预加载受队列、设置和来源变化保护。混合采样率/声道仍可能重开设备；软淡入、随机、单曲循环及远程来源保留各自既有切歌行为。
+- MusicBrainz/iTunes 批量补全支持资料和封面，LRCLIB 歌词为可选项；增量快捷入口默认包含歌词并清楚披露查询内容。可按未匹配、全部、缺封面或收藏筛选；先预览并编辑候选，再由用户选择写入音乐索引，同时保留已有内嵌封面。
+- 单曲和批量文件标签写回默认关闭。Windows 随包携带 LGPL FFmpeg 于 `data/tools/`（未压缩约160.4 MiB）；每轨写回前校验音频包 SHA-256，使用临时文件并原子替换。WAV 内嵌歌词不支持写入时会提示限制，但索引仍可保存。
+- 严格全项目 analyze、39个文件 format、`git diff --check` 通过。随包 libmpv+FFmpeg 最终串行定向 **83/83通过（27秒）**，覆盖同格式 PCM 连续播放、下一首应用各自响度与 EQ、FLAC/Ogg/Opus 封面、写回取消与并发冲突保护、实际 FLAC、UI 和 NFO。首次并发定向中的 Emby native 收尾未完成；随后独立 **6/6通过**，串行全套复验通过。最终 Flutter 默认全量 **1,509通过/34条件跳过/0失败（2:16）**。
+- Windows Release **65.3秒成功**，AOT `app.so` 时间11:26:03 +08。11:26:50 +08 隔离 smoke 通过：响应5秒、exit 0、便携 SQLite 构建成功，并成功读取随包 FFmpeg 版本；临时副本已清理。最终全量 Flutter 测试仍在运行，结果待补。
+- 本批只记录音乐预加载、资料/歌词批量补全与标签文件写回，不合并首页音乐的其他会话范围或测试。真实用户库、物理声音输出及 macOS/Linux 原生验收仍待。
+
+## 2026-11-29 音乐库浏览、播放交互与首页/搜索接入
+
+- 音乐库本地与远程歌曲表按视口构建并固定表头；专辑、艺术家网格延迟构建。下钻返回时恢复之前的滚动位置和键盘焦点。
+- 底栏与展开音乐页共用进度条：拖动时预览位置，松手后仅提交一次 seek；切歌时清除旧曲目的拖动状态。展开页和歌单布局适配窄窗口；歌词跟随播放进度，队列定位当前曲目，封面统一使用共享组件。
+- 首页加入音乐推荐和继续听；全局搜索按曲名、艺人、专辑等匹配已索引的公开曲目并可直接播放。远程曲目有已索引进度时可继续播放，本地曲目以最近播放记录为依据。
+- 验证：严格 Dart analyze 无问题；Windows Flutter 全量 **1,517通过/3条件跳过**（使用现有 libmpv），定向 **69项通过**。Windows Release 构建及独立便携目录启动、响应和正常退出验证通过，测试目录已清理。
+- 逐屏可见视觉对照和 macOS/Linux 实机验收仍待；自动化与 Windows 结果不代表这些验收已完成。
+
+## 2026-11-29 高级音乐播放首批
+
+- **状态：Windows 自动化及 Release/smoke 验证完成；其他平台与真实设备验收待完成。** 已接入 ReplayGain/R128 单曲及专辑响度归一化与削波保护；默认采用单曲响度模式。音乐均衡器按原版五段 RBJ、Q=0.9 和8个预设实现，默认关闭，仅作用于本地非网络文件，与视频均衡器独立。
+- 切歌默认即时衔接；用户可选0.3–2.0秒柔和淡入，首曲不淡入。歌曲/艺术家电台按原版种子与权重生成，本地候选最多60首。
+- 设置使用 `player_preferences` 的 `music.output`，并发改动合并处理，设置在下一首曲目生效；不变更数据库 schema。全客户端 `dart analyze --fatal-infos` 通过；音乐输出/设置、本地及 Emby 音乐、视频 EQ 等8个定向文件使用 Windows libmpv 路径 **45/45通过**，含实际 PCM、增益标签和淡入。全量 Flutter **1,488通过/23条件跳过/0失败（1:52）**。
+- PCM 实测确认：为暂停音轨增加 EQ 后会清除预缓冲；910 Hz 高音增强实测约 **+1.344 dB**。Windows Release **49.1秒成功**，`app.so` 时间02:33:04 +08；02:33:49 +08 隔离 smoke 通过：响应5秒、正常关闭、exit 0、便携 SQLite 已创建，AOT 含音乐 EQ 和设置键，临时副本已清理。
+- macOS/Linux、实体设备和真实用户音乐库尚未验收；无缝预加载仍待实现，不属于本批已交付能力。
+
+## 2026-11-29 Windows 音乐资料与歌词手动查询首批
+
+- **状态：Windows 手动在线查询首批已交付；完整线上音乐资料能力仍有限定。** 本地歌曲标签编辑经 `AppFormDialog` 提供主动选择资料源或单独查歌词的流程。音乐资料可选 MusicBrainz/iTunes，歌词可选 LRCLIB 纯文本或同步歌词；请求前清楚展示将发送的歌曲名、艺术家和专辑。候选先预览后填入草稿，最终保存只写 ReelNest 音乐索引；关闭会取消，查询错误前保留草稿。
+- 保留同名文件优先规则；无自动查询、不改写音频文件、不下载封面。窗口尺寸544×360及200%文字缩放已有前端覆盖。
+- 前端定向 **16/16通过**；后端及索引回归 **9/9通过**，另有1项原生可选用例跳过；全客户端 `dart analyze --fatal-infos` 通过。最终 Flutter 全量 **1,479通过/21条件跳过/0失败**（并发4，用时1:39）。
+- Windows Release **42.3秒成功**；`data/app.so` 时间02:12:05 +08。2026-11-29 02:13:51 +08 隔离 smoke 通过：响应5秒、正常关闭、exit 0、便携 SQLite 初始化成功；AOT 核对包含在线查询标识。
+- 公网核验只使用自造查询关键词，没有发送用户曲库信息；iTunes、LRCLIB 客户端响应有效。MusicBrainz 公网返回过 HTTP 200 空结果，也观察到 HTTP 503/`Retry-After: 1`，客户端提示稍后重试。此结果不构成真实用户音乐库验收。真实远端设备及 macOS/Linux 原生验收仍待；此前进阶批次记载“未接入”是当时状态，自动查询仍未实现。
+
+## 2026-11-29 音乐进阶批次（Windows 验证完成）
+
+- **截至本进阶批次交接时：本地/Emby 音乐及本轮进阶功能已接入；线上查询与跨平台/真实设备验收仍待。** 手动歌单支持创建、重命名、删除，添加/移除曲目、调整顺序及本地 M3U/M3U8 导入导出。智能歌单按原版规则筛选、加入时间、排序和数量上限，成员由本地音乐库实时求值。
+- 从底栏封面可展开独立音乐播放页，提供播放队列及本地 `.lrc`、`.txt` 和内嵌歌词；LRC 随播放进度高亮并支持点歌词行跳转。标签编辑读取音频内嵌标签，编辑结果保存为 ReelNest 索引覆盖，不改写用户音频文件。
+- Emby 支持收藏/取消收藏、单首或批量清除最近播放；清理以时间截点隔离旧的远端播放状态并保留累计播放次数，远程写回继续遵循来源同步策略。Jellyfin/Plex 仅当所选媒体库支持音乐时显示入口；本批分别验证 Jellyfin Audio 导入、Plex 音乐 Track 分页及直连音频地址。
+- 手动/智能歌单以 `player_preferences` 的 `music.playlist.<id>` 键保存；曲目身份为 `(sourceId, localId)`。`music_track_extras` 保存首次入库时间、本机收藏、远程最近播放清理截点及标签/歌词覆盖。表结构和键语义见[数据字典](DATA_DICTIONARY.zh-CN.md#音乐数据)。
+- 全客户端 `dart analyze --fatal-infos` 通过；Flutter 全量 **1,467 pass / 21 条件跳过 / 0 fail**。含 Windows libmpv 的定向测试 **60/60通过**；按原版清理规则调整后另复跑 Emby 音乐 **6/6通过**，两组存在重叠，不相加。
+- Windows Release **48.0秒成功**。2026-11-29 02:00:31 +08 隔离 smoke 通过：响应5秒、正常关闭、exit 0、便携 SQLite 创建成功；临时副本已清理。
+- 截至本进阶批次记录时，MusicBrainz、iTunes、LRCLIB 线上音乐资料/歌词查询尚未接入；后续获授权的手动查询首批见[音乐资料与歌词查询记录](#2026-11-29-windows-音乐资料与歌词手动查询首批)。自动查询仍未实现。真实远端设备、macOS/Linux 原生运行和逐屏人工视觉仍待；以上 Windows 结果不代表这些验收已完成。
+
+## 2026-11-22 Windows Emby 音乐首批交付
+
+- **状态：Windows Emby 音乐首批已交付；真实用户音乐库及 macOS/Linux 原生实机验收待完成。** 按用户所选 Emby 音乐库分页读取 Audio 项并增量显示，优先复用本机已有曲目。对于已完整同步的条目，可单独补齐缺失曲序；此操作不改同步版本、现有库成员或播放历史。
+- 播放沿用 libmpv 和独立音乐队列，队列及曲目操作限定在对应来源 ID 范围。实时签发的 Emby 播放资源仅供当前播放，不写入数据库。最近播放遵从各来源既有播放记录策略；仅双向同步模式向 Emby 上报播放开始、进度和结束。
+- 前端接入原版独立 Emby 音乐入口、四分区、搜索与排序、下钻、分组连续播放及共享底栏；Jellyfin/Plex 音乐入口未开启。封面资源继续复用现有封面缓存。
+- 主流程定向 **71/71通过**，覆盖 Windows libmpv、首屏分页、重新登录、曲序保留完整索引、重复分页、本地音乐、Emby 导航与同步；全客户端 `analyze --fatal-infos` 无问题。2026-11-23 全量 Flutter 复跑 **1,462通过/21条件跳过/0失败**（并发4，用时1:37）。
+- Windows Release **52.8秒成功**；AOT `app.so` 时间16:17:45。2026-11-22 16:18:20 +08 隔离 smoke 通过：响应5秒、正常关窗、exit 0、便携 SQLite 初始化成功，且 AOT 含远程音乐页与曲序查询标识。
+- 只读检查当时使用的便携库：含1个 Emby 来源，但未选音乐视图且没有音乐索引条目；实播因此使用本机协议测试服务。真实用户 Emby 音乐库、macOS/Linux 原生实机、另外两种音乐来源及高级音乐功能仍待验/待实现；不据本批宣称完整 Emby 音乐模块交付。
+
+## 2026-11-22 Windows 本地音乐首批交付
+
+- **状态：Windows 本地音乐首批已交付；完整音乐模块尚未完成。** 后端复用本地/自动识别来源扫描，包括既有挂载来源；按音频标签补齐标题、艺术家、专辑、曲序、年份、时长和内嵌图片索引，提供歌曲、专辑、艺术家及最近播放数据。曲目使用来源相对身份定位并校验挂载状态；数据库只维护当前 schema，不设版本迁移。
+- 前端接入可折叠音乐侧栏、歌曲/专辑/艺术家/最近播放视图、分组详情与搜索、独立播放栏和队列入口；来源卡片可按来源进入歌曲页。音乐组仅在存在合格的文件类 `music`/`auto` 来源或曲目时显示，并按原版默认展开。媒体库分组独立滚动，管理入口固定在状态卡上方，修复1088×720下的可达性；原版分区标题色板及艺术家网格几何已核对。音乐播放进度更新不会重建整个媒体库。音乐与视频播放互斥沿用现有视频关窗保存流程。
+- 音乐播放后端使用 libmpv，支持队列、暂停、跳转、切歌、自动续播、循环、随机、音量和持久化；关窗及数据库还原前先释放播放资源。已用生成 WAV 实测真实文件扫描、内嵌标签、播放及队列恢复。
+- 音乐独立专项 **35/35通过**，覆盖实际 Windows libmpv、WAV 内嵌 PNG、Emby 明/暗主题和三种 Flutter 平台布局；最终 Emby 定向 **28/28通过**，音乐真实 libmpv+UI+来源 **10/10通过**（覆盖200%文字缩放；与其他组有重叠，不累计），相关 Health/App 定向通过。最终 Flutter 全量 **1,453 passed / 20 条件跳过 / 0 failed**（并发4，用时1:39），全客户端 Dart analyze 无问题。前一轮已知并发截图测试曾偶发失败，随后该单项及最终全量均通过；本批未调整截图代码。
+- 最终 Windows Release **45.0秒成功**；AOT `app.so` 时间为2026-11-22 02:10:06 +08。02:10:40 +08 隔离便携 smoke 通过：窗口响应5秒、正常关窗、exit 0，便携 SQLite 初始化成功，确认含音乐 AOT 标识。该最终结果替换此前50.7秒 Release 与02:02 smoke记录。
+- Windows 可见窗口操作、真实用户库、macOS/Linux 原生验收仍待；远程音乐、歌单、歌词及高级播放能力不属于本批交付。此前“音乐尚未启动/未迁移”的阶段文字继续作为各历史批次当时状态保留。
+
+## 2026-11-21 P1 全局视觉组件收口（前端交接）
+
+- 普通页面统一使用共享组件：按钮覆盖主按钮、标准按钮和图标按钮及 hover/pressed/focused/disabled 状态；尺寸分别为38/41/30px，并支持 `shrinkWrap`。输入、选择、进度、分段按钮、Chip 和 ListTile 使用统一样式。既有菜单、弹窗、Tooltip、SnackBar 与 Scrollbar 保留并纳入一致性处理。
+- 普通页面原 `StatusNotice` 迁移到 `AppInlineNotice`。`SourceSheetButton` 与 `SourcePolicySwitch` 显式使用透明表面，避免受到全局样式覆盖。
+- 播放器继续使用独立深色样式；本批不改变播放器业务规则、默认值或持久化行为。
+- 前端定向验证 **165项通过**；Flutter 全量 **1,445通过/19条件跳过/0失败**；全客户端 Dart analyze clean。320px 窄宽和200%文字缩放已由自动化覆盖。`app_theme_test.dart` 与 `app_feedback_test.dart` 独立复跑 **10/10通过**。
+- Windows Release 构建成功，应用本体耗时 **82.5秒**（此前还进行了引擎缓存准备）。2026-11-21 20:28:20 +08 使用 Windows Release 隔离副本 smoke 通过：隐藏窗口连续响应5秒、正常关闭、退出码0，且隔离目录便携数据库初始化成功；正式版 `app.so` 时间20:25:12、`reelnest.exe` 时间20:25:50。Windows 可见窗口、逐屏人工视觉及 macOS/Linux 原生验收尚未完成。
+
+## 2026-11-21 TMDB 人物完整详情（前端交接）
+
+- TMDB 人物详情展示头像、姓名、部门、生日、出生地、简介及 TMDB/IMDb 安全外链；保留人物库中已有作品，并展示代表作和完整履历。履历按电影、电视分组，每组首显40项，可展开更多；命中本地媒体库的作品标记“在库”。
+- 支持 Escape 返回；远端详情失败时保留本机人物资料与已载入作品，并提供重试。履历过滤成人条目。窄至720宽及200%文字缩放下的溢出问题已纳入前端修复。
+- 独立复跑4组 TMDB 相关测试 **45/45通过（11秒）**；全客户端 Dart analyze 无问题，566个 Dart 文件格式检查0改动，`git diff --check`通过。本批未重跑 Flutter 全量；上一轮 **1,441通过/19默认跳过**仍作为前序历史数据保留，不计入本批。本条只记录人物详情相关交接范围与证据，不将共享 TMDB 文件中的其他旧改动归入本批。
+- 本地 TMDB 人物页的早期实现见[前端 P1 交付记录](#2026-11-19-播放器-p1-快速预览后端)。本批保留该页面的“库中作品”，并补充 TMDB 远端人物资料和电影、电视履历。Emby 人物页另见[Emby 人物作品记录](EMBY_LOADING.zh-CN.md#人物作品)。
+- Windows Release **66.2秒成功**，使用标准 EXE；2026-11-21 20:09:15 +08 隔离便携目录五秒 smoke 通过：启动、窗口响应、正常关窗、exit 0，并确认创建便携 SQLite。AOT 含 `combined_credits`、`tmdb-person-page` 标识。远端返回使用测试夹具验证；真实 TMDB 请求及逐屏人工验收仍待。
+
+## 2026-11-19 播放器 P1 快速预览后端
+
+- `quickPreviewProvider` 使用独立的内置 mpv 会话；本地、持久 URL、Emby、Jellyfin、Plex 均复用现有片源解析。媒体时长已知时约从10%位置起播，默认静音。
+- 关闭快速预览或锁定保险库时，移除预览画面、取消中的片源解析，并释放解码器与缓存租约。预览不写观看进度/活动记录/偏好，也不向远程来源发送开始、进度或停止播放写入。
+- 后端定向 **39项通过**：快速预览4项，播放/保险库回归35项；分组不重复累计。测试使用合成远程接口，并核对 SQLite 前后状态不变。Windows Profile 原生合成片源 mpv 用例通过，drive exit 0。
+- **前端 P1 功能交付**：快速预览支持本地/URL/Emby/Jellyfin/Plex，约10%起播、默认静音，提供 Esc/Space、继续播放，以及菜单和详情入口；关闭时释放预览资源且不写历史。生产首次启动引导支持完成/跳过持久化、键盘操作与200%文字缩放。历史离线 TMDB 人物库作品汇总仅使用已持久化的人物名称、职责、头像及媒体库作品，不额外请求人物 API；完整 TMDB 人物资料与履历见[2026-11-21 人物详情交接](#2026-11-21-tmdb-人物完整详情前端交接)。侧栏失败任务优先展示并直达 `/health/tasks`；另包含搜索、海报解码和长列表相关回归。Flutter 更新提示仍待更新服务接入。
+- 前端工程师更正早期定向覆盖为 **74项（43+8+1+22）**；各组有重叠/归属差异，作为早期交接证据保留。主会话最终专项 **29/29**；Flutter 全量第二轮 **1,441通过/19默认跳过（2分04秒）**，Dart analyze 通过、566个 Dart 文件格式检查0改动，`git diff --check`通过。
+- 整合复验修复：保险库撤权立即清除预览画面和标题；公开 TMDB 人物页排除已转入保险库的旧索引；缺少 `ProviderScope` 时人物头像显示占位；引导慢写入完成前留在引导页面；系列菜单持有可持续的页面上下文。
+- 前一轮有既有 concurrent screenshots 用例偶发失败；72张隔离并发试验通过，未改截图代码。Windows Release **49.5秒成功**，标准产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`。2026-11-20 10:46:53 +08 隔离便携目录五秒 smoke 通过：窗口响应、正常关窗、exit 0；新 `data/app.so` 确认包含生产引导、快速预览弹窗及 TMDB 人物页标识，并创建便携 SQLite。真实用户片源、逐屏人工视觉及 Windows/macOS/Linux 三端原生 UI V7 仍待验；Flutter 更新提示待更新服务接入。
+
+## 2026-11-19 Windows 保险库 PIN 与私密视频保护
+
+- 用户已授权 Windows 优先实现 PIN 保险库。入口包括左侧主导航“保险库”、设置页保险库分区；解锁时侧栏状态卡显示状态，点击整张卡片立即锁定（不是独立右侧按钮）。保险库页面支持键盘输入/确认 PIN，有效输入后自动解锁；跨来源媒体网格可浏览，私密子路由下侧栏仍选中保险库。
+- PIN 为4–8位数字，支持设置、更新、移除和命名；解锁态仅驻留当前进程，应用重启后锁定。Windows PIN 凭据通过当前用户 DPAPI 保护，不明文保存；系统生物识别留待后续。
+- 锁定时隐藏保险库来源及私密条目，来源直接路由/详情按 `(sourceId, localId)` 与父子关系重新校验，不泄漏路径或标题。解锁后私密媒体仍留在保险库及其来源页，不进入公开聚合。私密视频强制走内置播放器；主窗口锁定会撤销播放器授权并关闭独立播放窗口。
+- 此前保险库原生功能批次：后端 PIN/DPAPI/访问定向4/4，界面4/4，总组合定向63/63（分项有重叠）；Flutter 全量 **1,429通过/19默认跳过（1分37秒）**，analyze通过、555个 Dart 文件格式检查0改动、diff-check通过。Windows Profile 原生用例1项及 drive exit 0：锁定拒绝播放、解锁后 mpv 播放合成片源、再次锁定关闭独立窗口。该原生资格及独立证据保留为此前批次。
+- **公共弹窗前端 P0 补充**：前端工程师已交付 `AppFormDialog` 和界面测试；保险库 PIN 与重命名已接入统一外观、深浅色、处理中禁用、稳定反馈、Escape/焦点恢复、200%文字缩放及减弱动态效果。保险库界面定向6项通过，前端 P0 94项通过；两组测试有重叠，不累计。
+- 本批最终 Flutter 全量 **1,431通过/19默认跳过（1分49秒）**；Dart analyze clean，557个 Dart 文件格式检查0改动，`git diff --check`通过。
+- 本批 Windows Release **57.0秒成功**，产物仍为标准 `apps/client/build/windows/x64/runner/Release/reelnest.exe`。19:50:47 +08 隔离便携目录五秒 smoke 通过：响应正常、正常关窗、exit 0；确认便携 SQLite 已建立，`data/app.so` 包含 `app-form-dialog` 与 `vault-name-input`。
+- 逐屏截图及 Windows/macOS/Linux 三端原生 UI V7 仍待验；个人片源人工验收未执行，系统生物识别留待后续。详见[保险库专项](VAULT_PLAN.zh-CN.md)。
+
+## 2026-11-17 Windows 本地影视缺失封面与截图设置
+
+- 本轮范围是 Windows 本地文件来源的视频缺失封面自动生成，按原版 `ThumbnailGenerator`、`MediaScanner` 与 `SettingsView` 接入三种策略：视频帧截图（默认位置10%、避黑默认开启，后备位置15%/20%/30%）、原版样式默认封面、不生成；截图并发设置为1–4，默认2。
+- 生成 PNG 写入便携 `userdata/library/generated-artwork/`，索引使用可移植 `local-cover:` 引用。同目录已有海报与非空 TMDB 封面优先；已有 TMDB 元数据但 poster 为空时仍生成本地后备封面。设置在下次扫描/重扫生效，关闭生成后重扫只清除自动封面引用、保留可复用图片。Windows 采用内置 mpv 追踪原版比例及黑帧重试，不需要额外 FFmpeg。
+- 本地影视封面/设置专项 **8/8通过**，包含4项设置 UI、普通 mpv 截图/原比例读取、真实黑场样片回退、并发保存和封面重扫保护。Flutter 默认全量 **1,421通过/19默认跳过**；使用打包的 libmpv 显式启用本阶段原生用例后，封面/设置专项仍为8/8通过。Dart analyze通过，549个文件格式检查无改动，`git diff --check`通过。
+- Windows Release 构建成功，产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`；确认 `data/app.so` 包含封面实现。刷新后的 19:59:54 +08:00 隔离便携目录五秒 smoke 通过：窗口正常响应并关闭、退出码0，且建立便携 SQLite。真实用户媒体与人工可见界面验收未执行。音乐、照片及远程来源仍按各自阶段处理。详见[本地影视封面与截图计划](LOCAL_VIDEO_ARTWORK_PLAN.zh-CN.md)。
+
+## 2026-11-16 Windows 网络设备来源
+
+- 本轮优先推进 Windows 网络设备来源。原版对 SMB、FTP、FTPS 使用 `NSWorkspace` 打开协议地址，再由用户选择系统挂载后的目录作为来源。
+- Windows SMB 已接入，支持 `smb://主机/共享` 与 UNC 输入，并按原版三步向导连接后选择目录。连接使用临时、无盘符的 Windows UNC 会话，凭据复用便携存储 DPAPI；提供手动重新挂载，扫描时重连。扫描、索引与播放复用现有文件来源链路；Win32 目录身份在变化或断线时保留既有索引。
+- Flutter 全量 **1,415 passed / 18 conditional skipped / 0 failed（1分16秒）**，包含凭据回滚、Win32 本机目录句柄测试和 SMB UI 4 项。Dart analyze 无问题，541个 Dart 文件格式检查无改动，`git diff --check` 通过。
+- Windows Release 54.0秒构建成功；AOT 时间为2026-11-16 18:28:36 +08，已核对包含 `WNetAddConnection2W` 和网络来源类型。隔离 smoke 于18:28:51 +08通过：窗口响应5秒、正常关闭、exit 0，并创建独立 SQLite。真实 SMB 服务器尚未联调。
+- 上述为 2026-11-16 当时状态，后续用户已授权 Windows 内置直连；当前实现及验收见[2026-12-04 FTP/FTPS 首批](#2026-12-04-windows-ftpftps-直连影视来源首批)。
+
+## 2026-11-16 一键清理
+
+- 本轮按原版 `AppState.runOneClickCleanup` 与 `BackgroundTaskListPolicy.inactiveHistoryLimit = 24` 迁移。设置入口位于 SettingsPage“数据、存储与诊断”分区的“空间整理 / 一键清理”；任务中心记录清理结果，失败任务可手动重试。
+- 清理范围限于应用管理的缓存与任务历史：移除失效缓存记录、可识别的无主视频缓存组及其字幕副文件、超出缓存限额的条目，以及空的 artwork 缓存目录；按原版清理优先级回收超限缓存。不会删除任意无跟踪文件；不得删除/移动/改名用户媒体或删除用户备份。
+- 任务历史按类别合并计算，保留最近24条已结束任务，同时保留所有活动任务；清理任务本身也由任务中心呈现。结果需要汇报各类清理数量；无可清理项时提示缓存和任务历史已干净。
+- Windows 为首批交付平台。后端/便携定向验证81项通过、1项条件跳过；补充缓存目录联接回归后，维护任务与便携存储专项22/22通过。前端设置/任务中心定向9/9通过，健康及设置回归20/20通过；这些是不同范围的定向结果，不累计为总数。Flutter 全量 **1,404 passed / 18 conditional skipped / 0 failed（1分29秒）**；Dart analyze 无问题，534个 Dart 文件格式检查无改动，`git diff --check` 通过。Windows Release 50.8秒构建成功，AOT 确认包含一键清理代码，`data/app.so` 时间为2026-11-16 00:51:12 +08。隔离 smoke 于00:51:28 +08通过：窗口响应5秒、正常关闭、exit 0，并创建独立 SQLite。Widget 自动化已覆盖设置/任务中心，Windows 真实鼠标点击待验；macOS/Linux 按用户要求后置。
+
+## 2026-11-12 本地 SQLite 数据库备份与恢复（自动化与 Windows Release 验证通过）
+
+- 可达入口位于 SettingsPage 的“数据、存储与诊断”分区：通过 `IgnoredHealthSettings` 嵌入 `LibraryBackupSettings`，提供“立即备份”“从备份恢复…”和“打开位置”，并显示数据库、备份、缓存路径。桌面启动时由 `bootstrap` 注入备份/恢复操作。
+- 备份目录：Windows `<exe-parent>/userdata/library/backups/`；macOS/Linux 为 `path_provider` 应用支持目录下 `DatabaseBackups/`。此处只保存 SQLite 数据库快照，不包含用户媒体文件或单独存储的凭据文件。备份覆盖数据库内媒体/来源索引与使用记录等 SQLite 内容；在线 SQLite backup 会纳入已提交 WAL 页面。
+- 恢复仅允许选择 `.sqlite` 文件，不可将当前数据库自身作为备份；确认前校验备份 schema 与当前版本完全一致，并检查 SQLite integrity 和外键完整性。确认框说明恢复会先自动安全备份当前库，停止播放/扫描相关工作，并将索引、观看记录、评级和合集恢复为所选备份状态；用户媒体文件不修改，独立凭据文件不随数据库恢复。
+- 确认后暂停新的播放启动、关闭播放器窗口、等待进行中的写入/任务收尾并关闭数据库；随后先生成 `pre-restore` 安全快照，再恢复所选数据库，最后重建 provider 容器并刷新应用状态。数据库/WAL/便携路径/关闭流程专项首轮复跑29项通过；此后补充了锁冲突提示。
+- 最终 Flutter 全量 **1,396 passed / 18 conditional skipped / 0 failed（1分28秒）**；Dart analyze clean，531个 Dart 文件格式检查无改动，`git diff --check` 通过。
+- 全量后另加 SQLite 实际复制阶段失败保护专项 **5/5** 通过，确认复制失败时当前数据库和恢复前安全快照均保留。
+- 鼠标自动化因 Windows 运行时启动失败（`0x8007000F`）未能执行，因此未实机点测文件选择器和恢复按钮。macOS/Linux 原生验收仍待。
+- Windows Release 重建68.3秒成功，产物为 `apps/client/build/windows/x64/runner/Release/reelnest.exe`；`data/app.so` 时间2026-11-13 00:11:32 +08，二进制包含最终恢复确认文案和锁冲突提示。隔离 smoke 于00:11:49 +08通过：窗口响应5秒、正常关闭、exit 0，且创建独立 SQLite 与备份目录。
+- 自动化与 Windows Release/smoke 验证已完成；真实鼠标操作及 macOS/Linux 原生验收仍待。
+- 既有数据库初始 schema 仍为当前唯一结构，不新增开发中间版本迁移或历史 schema 兼容。此本地数据库备份与[WebDAV 设置云备份计划](CLOUD_SETTINGS_PLAN.zh-CN.md)是不同能力，后者的范围不变。
+
+## 2026-11-11 媒体库维护第三批：影视详情资料补齐
+
+- 用户已授权第三批本地影视详情资料补齐。针对本地电影和剧集（含动漫），从 `local_movie_metadata` / `local_series_metadata` 的现有 JSON 计算外部 ID、人物、独立图库、推荐四类真实缺口：正数 TMDB ID 或有效 IMDb ID满足外部 ID；`cast`/`crew`满足人物；独立图库记录满足艺术照；推荐记录满足推荐。海报/背景图不代替独立图库记录。
+- 复用现有有界 TMDB 网络客户端及 append details 请求（images、recommendations、similar）；新增 JSON 字段 `detailArtwork`、`recommendations`、`detailChecked`，旧 JSON 缺字段时按空数据/未请求处理，不改数据库 schema。
+- 已匹配条目按 TMDB ID 补齐；只写入缺失字段，保留现有媒体身份和核心资料。请求成功但结果为空时保留对应缺口；失败与空结果分开报告。按原版影视详情入口展示详情资料，旧缓存继续可用；艺术照及推荐图片请求遵守 TMDB 8 MiB 上限、取消及 origin 校验边界。推荐当前提供浏览展示，不代表已迁移其他推荐操作。批量补充复用既有维护任务机制，包含仅缺详情资料的条目；写入后刷新健康结果。
+- 后端专项56项（5文件，含新增3项，覆盖部分入库、来源中途退出保护和原图流式超限）通过；`tmdb_frontend`、`tmdb_series_frontend` 与 `health_ui` 前端专项共35项通过。最终全量 **1,388 passed / 18 skipped / 0 failed（70秒）**；Dart analyze clean、526个 Dart 文件格式检查和 diff-check 通过，测试/构建前后 Dart 文件哈希一致。
+- Windows C++ 工具链已恢复，`vswhere` 返回 Visual Studio Community；完整 `flutter build windows --release --no-pub` 于58.1秒成功，正式产物为 `apps/client/build/windows/x64/runner/Release/reelnest.exe`；`data/app.so` 时间为2026-11-11 15:56:23 +08。隔离 smoke 于15:57:14 +08 通过：窗口响应5秒、正常关闭、exit 0，并创建独立 SQLite。第二批 15:06 的 SDK AOT/旧原生壳预览仅保留为历史验证，不作为本批 Release 证据。
+- 当前自动化与正式 Windows Release/smoke 验证通过；真实 TMDB 服务及片源手动验收、macOS/Linux 原生验收仍待。数据字段语义见[数据字典](DATA_DICTIONARY.zh-CN.md#本地-tmdb-元数据剧集手动匹配已实现)，健康评分口径见[健康文档](HEALTH_SCORE.zh-CN.md#2026-11-11-媒体库维护第三批影视详情资料补齐)。
+
+## 2026-11-09 媒体库维护第二批：后台任务中心
+
+- 第二批在既有扫描、离线缓存和片头片尾任务各自执行/历史机制之外，为 TMDB 元数据补充与失效索引清理接入统一的维护任务记录。第一批疑似重复条目维持已完成状态；截至第二批记录时第三批尚未开始，之后已获授权并进入实现，现状见本文件顶部；本地数据库备份/恢复继续顺延。
+- 两类新任务共用既有 SQLite 偏好键 `global.libraryMaintenanceTasks`，最多保留60条、清理记录时保留运行中任务。进程退出后未结束任务恢复为“已中断”，只允许用户手动重试；不自动重跑、不新增数据库 schema。
+- TMDB 元数据补充复用既有执行与取消流程，报告真实进度及部分失败原因。失效索引清理在执行前按实际文件和挂载状态重新验证安全候选；重试时重新检测候选并要求用户再次确认，未确认的旧快照不得执行。清理期间展示“正在核验”和结束数量，不生成虚假百分比。
+- 后端相关3文件19项通过，含新增5项；并加强既有 NFO 本地 TMDB 元数据补充的 503 后成功重试覆盖。`marker_analysis_ui_test.dart` 与 `health_ui_test.dart` 串行共20项通过，含新增2项。最终全量 **1,381 passed / 18 skipped / 0 failed（70秒）**；Dart analyze 无问题，526个 Dart 文件格式检查及 `git diff --check` 通过。
+- 完整 `flutter build windows --release` 未完成：本机 `vswhere` 返回空，预期的 Visual Studio Community 目录不存在。使用 SDK 自带的 `release_bundle_windows-x64_assets` 重新编译 Dart AOT（2026-11-09 15:05:14 +08）；确认维护偏好键和 `NativeAssetsManifest` 与既有原生外壳兼容后，在独立的 `build/windows/maintenance-tasks-preview` 组合已有原生 EXE/DLL，没有覆盖标准 Release。该预览 smoke 于15:06:22 +08 通过：窗口响应5秒、正常关闭、exit 0，并创建独立 SQLite；此预览不等同完整 Windows Release 构建。
+- 第二批自动化与隔离预览验证通过；完整 Windows 原生重建、真实片源手动操作及 macOS/Linux 原生验收仍待。第三批最新状态见本文件顶部；本地数据库备份/恢复顺延。
+- 偏好键边界见[数据字典](DATA_DICTIONARY.zh-CN.md#player_preferences)，模块边界与阶段详情见[健康评分与媒体库维护](HEALTH_SCORE.zh-CN.md#2026-11-09-媒体库维护第二批后台任务中心)。
+
+## 2026-11-09 媒体库维护第一批：疑似重复条目（Windows 验证通过）
+
+- 用户确认把媒体库维护提到当前阶段，按三批推进：第一批疑似重复条目；第二批任务中心；第三批影视资料缺口。本地数据库备份/恢复顺延。
+- 对照原版 `LibraryHealthCenterView.swift`、`AppState.resolveDuplicateGroup`、`MediaRepository.deleteItemsAsync`。健康页通过“核对”检查候选组，“保留此项”选定保留项，并要求危险确认。
+- 确认后在事务中仅移除同组其余本地公开顶层条目及其子条目索引；不删除磁盘文件、不触碰原服务器。被移除条目的播放记录、个人评级和手动合集成员关系随索引一并清理，保留项数据不变。重扫可重新导入磁盘文件，但不会恢复这些本地记录。
+- 危险确认明确提示其余条目及子剧集会被移出；重复剧集候选展示来源名称和剧集目录。被移除条目的播放记录、个人评级和手动合集成员关系随索引清理，重扫重新导入同一媒体身份也不会恢复这些本地记录。
+- 后端使用同一候选策略，在删除事务内核验组成员、根目录配置和待删除子树；活动扫描或过期确认会被拒绝，成功操作通过现有媒体变更事件通知相关视图。
+- 最终后端去重定向6项通过，包含同媒体身份重新入库后不恢复观看状态、评级和手动合集归属的断言；警示确认和同名同年剧集来源/目录定向 UI 用例各1项通过。全量 **1,374 passed / 18 skipped / 0 failed（67秒）**，analyze 无问题，522个 Dart 文件格式检查及 `git diff --check` 通过，Dart 内容哈希一致。
+- Windows Release 44.3秒，AOT 于2026-11-09 13:42:25 +08 生成；隔离便携目录 smoke 于13:42:56 +08 观察5秒，窗口响应、正常退出、exit 0，且创建独立 SQLite。
+- 上一轮数据保留为历史：后端相关6文件74项（新增6项）、`health_ui_test.dart` 全文件14项、全量1,373通过/18跳过/0失败（71秒）；Windows Release 48.1秒、AOT 10:58:13 +08、隔离目录 smoke 10:59:02 +08。当前最终状态以本段较新的 1,374 项全量与 13:42 Windows 证据为准。
+- 真实片源手动操作、原版像素对照及 macOS/Linux 原生验收仍待完成；不据此宣称原版 UI 或三端原生验收已完成。
+- 详细边界见[健康评分与媒体库维护](HEALTH_SCORE.zh-CN.md#2026-11-09-媒体库维护第一批疑似重复条目windows-验证通过)。
+
 ## 2026-11-05 智能视频合集 Windows 定向交付验证通过
 
 - 用户已授权智能视频合集开发。本批迁移合集 CRUD、规则编辑与持久化、动态结果、侧栏/媒体库入口和可选首页展示；规则定义和隔离边界见[智能合集专项](VIDEO_SMART_COLLECTIONS.zh-CN.md)。

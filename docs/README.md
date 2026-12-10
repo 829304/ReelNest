@@ -1,10 +1,22 @@
 # ReelNest 文档
 
-更新时间：2026-11-08。
+更新时间：2026-11-29。
 
 本目录保存 ReelNest 的项目约束、实施计划、模块说明、验证记录和历史试验资料。ReelNest 是 MediaLib 的 Flutter 重构版；第一阶段只开发和验收 Windows、macOS、Linux，功能、UI 与交互不自行增删改。
 
 ## 当前快照
+
+- 最新播放器补齐 Windows Profile 原生、Release/smoke 和 Flutter 全量验证通过：libmpv GPU/软件去色带两用例通过，PQ/HLG 六种模式输出 BT.709，自动与 BT.2390 一致；BT.2390 使用33³ LUT。播放专项46/46（含实际 FTPS、原生 mpv、FFmpeg 可选测试），全量1,551通过/38条件跳过/0失败（-j4，1:57）；截图并发首轮唯一失败随后独立11/11及同并发全量复跑通过，未修改截图存储。Release61.0秒及隔离 smoke通过。FTP/FTPS 详情/右键支持快速预览及外部打开，使用运行期临时 loopback URL。真实第三方播放器、远端 NAS/HDR设备和 macOS/Linux 原生仍待。旧软件渲染限制仅保留为历史状态。
+
+- Windows 本地影视缺失封面与截图设置（2026-11-17，已实现，8项定向通过）：默认截取10%视频帧并避开黑屏，可选原版样式默认封面或不生成；截图位置5%–30%每5%一档，并发1–4默认2。PNG 写入便携 `userdata/library/generated-artwork/`，索引使用 `local-cover:`；保护同目录已有海报及 TMDB 封面。设置在下次扫描/重扫生效，关闭生成后只清除自动封面引用并保留图片。全量测试与 Windows Release/smoke 待补。见[专项计划](LOCAL_VIDEO_ARTWORK_PLAN.zh-CN.md)和[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-17-windows-本地影视缺失封面与截图设置)。
+
+- Windows 网络设备来源（2026-11-16，SMB 阶段验证）：原版以 `NSWorkspace` 打开 SMB/FTP/FTPS，再选择已挂载目录。SMB Windows 实现及当时验证数字保持为该历史批次记录；FTP/FTPS 后续已获授权并完成 Windows 内置直连影视来源首批，详见[2026-12-04 阶段记录](NEXT_STAGE.zh-CN.md#2026-12-04-windows-ftpftps-直连影视来源首批)。真实用户 NAS/FTP 与 macOS/Linux 原生验收仍待。
+
+- 一键清理（2026-11-16，Windows 自动化及 Release/smoke 通过）：仅整理应用缓存和任务历史，清理可识别的无主视频缓存组，不删除任意无跟踪文件；用户媒体和备份保留。补充缓存目录联接回归后，维护任务与便携存储专项22/22通过；Flutter 全量1,404通过/18条件跳过/0失败（1分29秒），analyze clean，534个 Dart 文件格式检查无改动，diff-check通过。Windows Release 50.8秒；AOT 含一键清理代码，`data/app.so` 时间00:51:12 +08；隔离 smoke 00:51:28 +08通过（响应5秒、正常关闭、exit 0、创建独立 SQLite）。真实鼠标点击和 macOS/Linux 尚未验收。详见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-16-一键清理)。
+
+- 本地 SQLite 数据库备份与恢复（2026-11-12，实现完成）：入口位于 SettingsPage“数据、存储与诊断”分区；数据库/WAL/便携路径/关闭流程专项首轮复跑29项通过，新增 SQLite 复制失败保护专项5/5通过。全量1,396 passed / 18 conditional skipped / 0 failed（1分28秒），analyze clean，531 Dart 文件格式检查无改动，diff-check通过。Windows Release68.3秒及00:11:49 +08隔离 smoke 通过，产物含最终恢复确认与锁冲突提示；鼠标自动化未能启动（`0x8007000F`），真实点选及 macOS/Linux 原生验收待。路径和数据范围见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-12-本地-sqlite-数据库备份与恢复自动化与-windows-release-验证通过)和[数据字典](DATA_DICTIONARY.zh-CN.md#本地-sqlite-备份与恢复)。
+
+- 媒体库维护路线（2026-11-09）：第一批疑似重复条目 Windows 自动化与交付验证通过：后端相关6文件74项、`health_ui_test.dart` 全文件14项、全量1,373通过/18跳过/0失败；analyze、522 Dart 文件格式检查及 diff-check 通过；Windows Release48.1秒与隔离目录 smoke 通过。真实媒体手动操作、原版像素对照及 macOS/Linux 原生验收待完成。第二批任务中心、第三批影视资料缺口；本地数据库备份/恢复顺延。详见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-09-媒体库维护第一批疑似重复条目windows-验证通过)和[健康评分与媒体库维护](HEALTH_SCORE.zh-CN.md#2026-11-09-媒体库维护第一批疑似重复条目windows-验证通过)。
 
 - 智能视频合集（2026-11-08）：后端/前端功能接入及 Windows Release/smoke 验证通过；analyze clean、全量1,365通过/18跳过。相关四文件33项通过（智能后端13、前端4、手动合集11、公共分类5）。真实媒体源点击/播放、人工像素/实体交互和 macOS/Linux 原生验收待。详见[智能合集专项](VIDEO_SMART_COLLECTIONS.zh-CN.md)、[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-05-智能视频合集-windows-定向交付验证通过)和[数据字典](DATA_DICTIONARY.zh-CN.md#智能视频合集)。
 
@@ -92,7 +104,7 @@
 - P1-B 的 7 个相关测试文件 66 项、全量 620 项通过/2 项跳过、Windows Release 与 smoke 均为 P1-C 前的验证；迷你窗目视与 macOS/Linux 原生验收仍待。详见[P1-B 验证](PLAYER_PRECISION_BACKEND.zh-CN.md#播放器-p1-b迷你悬浮窗与窗口置顶2026-10-14)。
 - 最新播放器 P1-C 自动化验证完成：全量 643 passed / 3 skipped，分析零问题，时间轴/语义树专项及 native 抽帧通过；Windows Release 42.3 秒构建与五秒 smoke 通过。真实 Emby、人工可见窗口交互/视觉和 macOS/Linux 原生验收仍待，P1-C 详细边界见[播放器专项记录](PLAYER_PRECISION_BACKEND.zh-CN.md#播放器-p1-c时间轴预览图2026-10-15)。
 - 尚未由该记录证明：真实 Emby 完整操作、实际滚动帧率、macOS/Linux 原生运行、三桌面端原版 UI 对照。
-- 音乐后续作为独立大模块统一迁移；Jellyfin、Plex、ReelNest Server 等原有来源仍在完整范围内。
+- 独立音乐模块已完成 Windows 本地/Emby 首批、歌单/歌词/标签与音源进阶能力；最新音乐库浏览、播放交互、首页和全局搜索接入的 Windows 全量为1,517通过/3条件跳过、定向69通过，严格 Dart analyze、Release 及隔离启动/响应/正常退出通过。此前进阶批次验证及功能范围见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-29-音乐库浏览播放交互与首页搜索接入)。线上资料/歌词仍是手动查询；逐屏可见视觉、macOS/Linux原生及真实设备验收待。
 - WebDAV 设置备份是后续明确新增功能，当前不实施。
 - 用户于 2026-10-12 明确暂不实现照片模块：照片/相册、照片搜索和首页照片墙移出当前入口、计划与验收范围，恢复需重新确认；影视图片功能保留。后续调整与验证见[照片范围记录](PHOTO_SCOPE_DECISION.zh-CN.md)。
 

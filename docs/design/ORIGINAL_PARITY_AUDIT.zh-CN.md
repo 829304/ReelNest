@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：项目一致性与文档维护者
-- 最后更新：2026-11-08
+- 最后更新：2026-11-17
 - 原版基线：`64f8ee258d87389414d5e06740a89f59cd857612`
 - 权威范围：原版源码入口、模块迁移状态与一致性缺口
 
@@ -27,8 +27,8 @@
 | 音乐 | 已有远程音乐同步数据必须保留 | 本地/远程浏览、分组、队列、播放、歌词和 UI 作为独立模块待迁移 | `MusicLibraryView.swift`、`MusicPlayerView.swift` 等 |
 | 相册 | 2026-10-12 用户明确暂不实现，来源照片入口及首页照片墙已移除 | 移出当前计划与验收范围，恢复需用户重新确认；保留既有数据识别和隔离 | [项目范围](../PROJECT_SCOPE.zh-CN.md) |
 | 公共搜索与集合 | 首页已有跨来源视频搜索；公共分类 Windows 定向交付已通过；智能视频合集功能接入并完成 Windows Release/smoke，相关四文件33项、全量1,365通过/18跳过 | 真实媒体播放、人工 UI/实体交互、macOS/Linux 原生验收待；音乐/人物搜索及其他集合操作仍待 | `GlobalSearchView.swift`、集合相关 View、[公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[智能合集计划](../VIDEO_SMART_COLLECTIONS.zh-CN.md) |
-| 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复及部分任务/缓存入口已接入；2026-11-02 健康/任务中心 P0 状态与共享弹窗有73项跨平台自动化覆盖 | 网址来源检查、音乐、详情修复/重复合并、公共任务中心其余能力、通知及完整 UI 待完成；macOS/Linux 原生验收待 | [健康评分](../HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift`、下方 2026-11-02 P0 记录 |
-| 设置与引导 | 2026-11-01 设置页原版对齐 P0 已按原版顺序组织当前已实现模块，并完成 Windows 自动化/交付验证 | 音乐、缩略图、隐私、关于等未实现模块仍待迁移；引导、主题预设、语言及完整数据/存储/诊断能力仍有缺口；可见 UI、实体键鼠和 macOS/Linux 原生验收待 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift`、下方设置页 P0 记录 |
+| 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复、HTTP(S) URL 健康检查及部分任务/缓存入口已接入；疑似重复条目核对/保留/危险确认完成 Windows 自动化与 Release/smoke 验证，后端6文件74项、`health_ui_test.dart` 14项、全量1,373通过/18跳过/0失败 | HTTP(S) URL 真实公网验收、真实媒体手动操作、原版像素对照、macOS/Linux原生验收待；第二批任务中心、第三批影视资料缺口未开发，本地数据库备份/恢复顺延；音乐、详情修复/补全、公共任务中心其他能力与通知仍待 | [健康评分与媒体库维护](../HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift`、[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-09-媒体库维护第一批疑似重复条目windows-验证通过) |
+| 设置与引导 | 2026-11-01 设置页原版对齐 P0 已按原版顺序组织当前已实现模块并通过 Windows 自动化；2026-11-12 本地 SQLite 备份/恢复实现完成并接入 SettingsPage“数据、存储与诊断”分区，桌面启动由 `bootstrap` 注入；全量1,396通过/18 conditional skipped/0失败、备份复制失败保护5/5，analyze及531 Dart 文件格式检查通过；Windows Release/smoke通过；2026-11-16 一键清理接入同分区并按原版范围迁移，仅清理可识别的无主视频缓存组；后端/便携定向81项通过、1项条件跳过，补充缓存目录联接回归后维护任务与便携存储专项22/22通过，前端设置/任务中心9/9、健康及设置回归20/20，全量1,404通过/18条件跳过/0失败、analyze及534 Dart 文件格式检查通过；Windows Release 50.8秒及隔离 smoke 通过；2026-11-17 Windows 本地影视缺失封面与截图已实现，专项8项通过 | 备份鼠标自动化启动失败（`0x8007000F`），文件选择器/恢复按钮未实机点测；一键清理真实鼠标点击待验；本地封面全量测试和 Windows Release/smoke 待补，真实本地样片/可见设置 UI 待验；macOS/Linux 按用户要求后置；完整存储诊断、引导、主题预设、语言、音乐/隐私/关于仍有缺口 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift`、[本地封面与截图计划](../LOCAL_VIDEO_ARTWORK_PLAN.zh-CN.md)、[一键清理阶段](../NEXT_STAGE.zh-CN.md#2026-11-16-一键清理)、[本地备份/恢复阶段](../NEXT_STAGE.zh-CN.md#2026-11-12-本地-sqlite-数据库备份与恢复自动化与-windows-release-验证通过)、下方设置页 P0 记录 |
 | UI 一致性总验收 | 已迁移部分参数和组件，存在组件自动化 | 所有模块均未完成 Windows/macOS/Linux 的 V7 总验收 | [平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |
 
 数据身份和持久化规则见[数据字典](../DATA_DICTIONARY.zh-CN.md)。模块进入开发或重大补齐时，使用[模块规格模板](../templates/MODULE_SPEC_TEMPLATE.zh-CN.md)逐项记录原版依据、规则、状态和验收证据。
@@ -119,7 +119,7 @@ SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/�
 | 参与策略 | 自动扫描、元数据、健康、优先写回；照片/家庭视频按既有约束规范化元数据选项 | 向导第三步可选择并持久化 `autoScan`、`includeInMetadataFetch`、`includeInHealthCheck`、`preferMetadataWriteToSource`；SourceOptions 无 schema 变化。保存策略不等同于相应元数据执行服务全部验收 |
 | 本地来源设置 | 只有分类与参与策略；取消不写入，保存先关闭弹窗；空闲保存不自动扫描 | 策略可在向导设置页确认并保存；既有来源设置协调行为见实现状态文档，来源主页行视觉仍待逐项对照 |
 | 远程策略 | 远程痕迹同步，原默认双向；Emby 选库列表 | 数据模型及持久化已迁移，执行服务/向导仍未接入 |
-| 网络设备 | SMB/FTP/FTPS 先连接/挂载再选目录 | 待平台适配，不能从范围中删除 |
+| 网络设备 | 原版通过 `NSWorkspace` 打开 SMB/FTP/FTPS，再选择系统挂载目录 | Windows SMB 已接入：支持 `smb://主机/共享` 与 UNC、原版三步连接/选目录、临时无盘符 UNC 会话、DPAPI 凭据、手动重挂载/扫描重连，并复用现有扫描/索引/播放链路；目录身份变化/断线保留索引。Flutter 全量1,415通过/18条件跳过/0失败（含凭据回滚、Win32目录句柄及 SMB UI 4项），analyze、541文件格式、diff-check、Windows Release/smoke通过；真实 SMB 服务器仍未联调。Windows FTP/FTPS 未实现，方案待用户选择。详见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-16-windows-网络设备来源) |
 
 macOS 的 security-scoped bookmark 持久授权尚未完成；不能只存路径就开放为已完成的沙盒目录来源。
 

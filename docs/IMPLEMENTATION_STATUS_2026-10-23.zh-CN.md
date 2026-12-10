@@ -4,6 +4,8 @@
 
 本盘点主要记录 2026-10-23 的阶段基线；2026-10-26 TMDB 本地电影元数据最新证据以阶段表及[专项计划](TMDB_MOVIE_METADATA_PLAN.zh-CN.md)为准。
 
+2026-11-13 补记：本地 SQLite 数据库备份与恢复实现已完成。可达入口为 SettingsPage“数据、存储与诊断”分区中的 `LibraryBackupSettings`（经 `IgnoredHealthSettings` 嵌入），桌面启动时由 `bootstrap` 注入操作；专项首轮复跑29项通过，新增 SQLite 复制失败保护专项5/5通过。Flutter 全量1,396通过/18 conditional skipped/0失败，Dart analyze clean，531 Dart 文件格式检查无改动、diff-check通过。鼠标自动化受 Windows 运行时启动错误影响（`0x8007000F`），未实机点测文件选择器/恢复按钮。Windows Release68.3秒、隔离 smoke通过；macOS/Linux 原生验收待。范围和路径见[当前阶段记录](NEXT_STAGE.zh-CN.md#2026-11-12-本地-sqlite-数据库备份与恢复自动化与-windows-release-验证通过)；下列“待迁移”仍保留为本文件 2026-10-23 历史盘点状态。
+
 URL poster 封面管理已完成 Windows 定向交付：最终14文件157/157、analyze clean、14 Dart format 0 changed、diff-check通过；Windows Release 55.6秒及五秒 smoke（2026-11-02 11:12:37 +08，响应/正常关闭/ExitCode 0）通过。最后默认全量1299/18/1的失败为 home UI 加载阶段 WebSocket upgrade 异常，另有恢复组截图并发旧用例偶发失败且根因未定位；decoder deadline 最后改动后未重跑全量，不宣称全量通过。macOS/Linux、真实可见 UI 与公网验收待，详见[URL 专项计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)。
 2026-11-02 前端 P0 收口：健康中心 loading/error/empty 使用稳定高度状态面；任务中心补齐页头取消扫描、危险态清除记录、运行中优先说明、总数 badge、进度槽及窄窗/200%文字缩放响应式任务行，业务规则未变。`AppInlineNotice` 操作统一使用 `SourceSheetButton` 并支持换行，确认框危险操作统一危险按钮；来源别名和自动缓存弹窗按22px圆角、边框、透明 surface tint、窗口 inset 与高缩放可滚动内容收口。sidebar/settings/sources/health/task/dialog 自动化覆盖浅深色、Windows/macOS/Linux Flutter平台变体、200%文字缩放及高 DPI，73 tests passed；定向 analyze 11项、0 issues。Windows Release 构建成功，产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`，耗时52.1秒。平台变体不等于 macOS/Linux 真机验收。详见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-02-前端-p0-收口健康任务中心与共享弹窗自动化通过)及[原版一致性审计](design/ORIGINAL_PARITY_AUDIT.zh-CN.md#2026-11-02-前端-p0-收口健康任务中心与共享弹窗)。
 
@@ -95,7 +97,7 @@ URL poster 封面管理已完成 Windows 定向交付：最终14文件157/157、
 
 - 来源设置可选择并持久化元数据拉取/写回参与偏好；偏好保存不等同于相关执行链路的完整验收。TMDB 电影/剧集功能状态分别见[电影元数据计划](TMDB_MOVIE_METADATA_PLAN.zh-CN.md)和[剧集元数据计划](TMDB_SERIES_METADATA_PLAN.zh-CN.md)。
 - macOS 的目录持久授权未接入且相关按钮禁用；macOS 当前没有可用的稳定卷 UUID 身份，不能笼统记成“待实机验证”。
-- 内置 SMB/FTP/FTPS 网络设备连接与挂载未实现。“已挂载 NAS 路径可作为本地目录”不等于 ReelNest 内置网络设备支持。
+- Windows SMB 网络设备已接入，支持 `smb://主机/共享` 与 UNC，采用临时无盘符会话及便携 DPAPI 凭据，扫描、索引、播放复用现有文件来源；断线/目录身份变化保留索引。Flutter 全量1,415通过/18条件跳过/0失败（含凭据回滚、Win32目录句柄和 SMB UI 4项），analyze clean、541文件格式无改动、diff-check通过；Windows Release 54.0秒及隔离 smoke通过，AOT核对包含 `WNetAddConnection2W` 和网络来源类型。真实 SMB 设备未联调。Windows FTP/FTPS 未实现，待用户选择绿色直连或可选挂载依赖；已挂载目录可作为本地来源仍不等于 Windows FTP/FTPS 内置支持。详见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-16-windows-网络设备来源)。
 - Jellyfin 基础视频来源闭环已实现；真实 Jellyfin、macOS/Linux 和人工 UI 视觉验收仍待。Plex 基础视频连接器已完成本阶段实现；真实服务与跨平台验收仍待。持久 URL 封面修订后8文件52/52、最终 analyze、Windows Release39.0秒及 smoke通过；旧版189/189、修订前20/20和53.1秒Release/14:59 smoke仅作前序中间证据。HTTP(S) URL 单视频缓存本轮实现完成并通过 Windows 定向交付：11文件175/175，原生 mpv 实际执行，`dart analyze lib test integration_test` clean，12个变更新增 Dart 文件格式检查0 changed，Windows Release67.7秒及五秒 smoke通过。全量测试未运行；macOS/Linux、真实公网及人工可见 UI待验。2026-11-02 URL poster 专项代码路径存在但无完整验收结论；Windows BMP/TIFF/HEIC 原生解码探针3/3通过，不等于端到端/跨平台支持。历史 Emby browse/scroll 两项已由媒体库浏览 P0 修复；该 URL 缓存记录形成时媒体库全量基线为1283 passed / 15 conditional skipped / 0 failed，当前完整化批次更新为1287/15/0。详见[专项计划](URL_VIDEO_SOURCE_PLAN.zh-CN.md)。旧 Mlink router 仅为测试原型且 `enableLegacyMlink=false`，不构成 ReelNest Server 正式连接器或自有服务端。
 
 ### 自动监控与增量扫描（实现完成；平台/真实设备验收待）
@@ -145,7 +147,7 @@ Emby 服务端转码是服务器对视频流的转换能力，不代表 ReelNest
 - 在线补资料/修复没有实现；通用的原版后台任务、统一重试和恢复体系也不是全部完成。
 - 设置页当前已按外观、视频播放与缓存、媒体库更新、元数据与匹配、字幕下载、数据/存储/诊断顺序组织已实现模块，并完成 Windows 自动化/交付 P0。音乐、缩略图、隐私、关于等仍未实现；引导、主题预设、界面语言、完整数据/存储/诊断能力及原版视觉/跨平台验收仍有缺口。详见[阶段记录](NEXT_STAGE.zh-CN.md#2026-11-01-设置页原版对齐-p0windows-自动化与交付验证通过)及[原版一致性审计](design/ORIGINAL_PARITY_AUDIT.zh-CN.md#2026-11-01-设置页原版对齐-p0状态)。
 - 原版设置里的界面语言、`posterMinWidth`/`posterMaxWidth`、重播新手引导仍待迁移。
-- 本地数据库立即备份/从备份恢复、打开数据位置、完整存储诊断与统一空间整理仍待迁移；ReelNest 已接入图片/视频缓存清理，不等于原版全套存储管理。该缺口不代表要增加开发期间的历史 schema 迁移。
+- 本地数据库立即备份/从备份恢复、打开数据位置与统一空间整理已接入；一键清理仅清理可识别的无主视频缓存组，不删除任意无跟踪文件。后端/便携定向81项通过、1项条件跳过；补充缓存目录联接回归后，维护任务与便携存储专项22/22通过。前端设置/任务中心9/9及健康/设置回归20/20通过，Flutter 全量1,404通过/18条件跳过/0失败（1分29秒），analyze clean、534个 Dart 文件格式检查无改动、diff-check通过。Windows Release 50.8秒、隔离 smoke 通过；真实鼠标点击待验。完整存储诊断仍待迁移，macOS/Linux 按用户要求后置。该缺口不代表要增加开发期间的历史 schema 迁移。
 - 保险库/隐私锁、Trakt 等原服务尚未形成对应完整闭环；`media_type_grid_picker` 当前禁用。
 
 ## 明确范围调整与后续新增
