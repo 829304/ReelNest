@@ -200,6 +200,30 @@ void main() {
       620 / 997,
     );
   });
+  test(
+    'daily ranking matches unsigned 64-bit arithmetic after repeated overflow',
+    () {
+      final mask = (BigInt.one << 64) - BigInt.one;
+      for (final salt in [
+        'item',
+        'daily-banner',
+        'recent-series',
+        'recent-high-rated',
+      ]) {
+        for (var index = 0; index < 100; index++) {
+          final id = '来源-$index/🎬/season-${index % 12}/episode-$index';
+          var hash = BigInt.from(5381);
+          for (final rune in '$id-$salt-739901'.runes) {
+            hash = (hash * BigInt.from(33) + BigInt.from(rune)) & mask;
+          }
+          expect(
+            HomeRecommendationPolicy.dailyValue(id, 739901, salt),
+            (hash % BigInt.from(997)).toInt() / 997,
+          );
+        }
+      }
+    },
+  );
   test('original score normalization and folded genre splitting', () {
     expect(HomeRecommendationPolicy.providerScore(4.5), 9);
     expect(HomeRecommendationPolicy.providerScore(10.5), 10);

@@ -77,13 +77,21 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
     super.dispose();
   }
 
-  void _move(double offset) => _scroll.animateTo(
-    offset.clamp(0, _scroll.position.maxScrollExtent),
-    duration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 280),
-    curve: Curves.easeOut,
-  );
+  void _move(double offset) {
+    final target = offset.clamp(0.0, _scroll.position.maxScrollExtent);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scroll.jumpTo(target);
+      return;
+    }
+    unawaited(
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOut,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = SourceSheetPalette.of(context);
@@ -218,8 +226,11 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
                       padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
                       itemCount: items.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 14),
-                      itemBuilder: (_, i) =>
-                          HomeVideoCard(video: items[i], progress: progress),
+                      itemBuilder: (_, i) => HomeVideoCard(
+                        key: ValueKey(items[i].item.identity),
+                        video: items[i],
+                        progress: progress,
+                      ),
                     ),
                   ),
                 ),

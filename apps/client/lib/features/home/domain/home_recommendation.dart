@@ -36,12 +36,14 @@ abstract final class HomeRecommendationPolicy {
 
   /// Explicit UInt64 wrapping; Dart's platform integer/hashCode is not a seed.
   static double dailyValue(String id, int seed, String salt) {
-    var hash = BigInt.from(5381);
-    final mask = (BigInt.one << 64) - BigInt.one;
+    // Native Dart integers wrap at 64 bits. Reduce the upper 63 bits first
+    // so the sign bit is interpreted as unsigned even after an overflow.
+    var hash = 5381;
     for (final rune in '$id-$salt-$seed'.runes) {
-      hash = (hash * BigInt.from(33) + BigInt.from(rune)) & mask;
+      hash = hash * 33 + rune;
     }
-    return (hash % BigInt.from(997)).toInt() / 997;
+    final unsignedRemainder = ((hash >>> 1) % 997 * 2 + (hash & 1)) % 997;
+    return unsignedRemainder / 997;
   }
 
   static double providerScore(double? rating) =>
@@ -55,9 +57,12 @@ abstract final class HomeRecommendationPolicy {
       ? 0
       : math.min(rating, 5) * 2;
 
+  static final _genreSeparator = RegExp('[,，、/|;；]');
+  static final _diacritics = RegExp(r'[\u0300-\u036f]');
+
   static Map<String, String> genres(Iterable<String> values) {
     final result = <String, String>{};
-    for (final raw in values.expand((v) => v.split(RegExp('[,，、/|;；]')))) {
+    for (final raw in values.expand((v) => v.split(_genreSeparator))) {
       final display = raw.trim();
       final widthFold = String.fromCharCodes(
         display.runes.map(
@@ -70,7 +75,7 @@ abstract final class HomeRecommendationPolicy {
       );
       final key = unorm
           .nfd(widthFold)
-          .replaceAll(RegExp(r'[\u0300-\u036f]'), '')
+          .replaceAll(_diacritics, '')
           .toLowerCase();
       if (key.isNotEmpty) result.putIfAbsent(key, () => display);
     }
@@ -235,21 +240,22 @@ abstract final class HomeRecommendationPolicy {
     final qualified = visible
         .where((v) => v.provider > 8 || v.user > 8)
         .toList();
+    double bannerScore(_Video v) =>
+        v.provider * .42 +
+        v.user * .48 +
+        affinity(v) * 1.55 +
+        (v.video.item.backdropPath?.isNotEmpty == true ? 1.35 : -.45) +
+        (v.listed ? .55 : 0) +
+        (v.favorite ? .42 : 0) +
+        (v.finished(threshold) ? -.92 : 0) +
+        _recency(v.updated, 540, now) * .28 +
+        daily(v, 'daily-banner') * 3.2;
     final banner = rank(
       qualified.length >= 3
           ? qualified
           : {...qualified, ...visible.where((v) => v.high)},
       7,
-      (v) =>
-          v.provider * .42 +
-          v.user * .48 +
-          affinity(v) * 1.55 +
-          (v.video.item.backdropPath?.isNotEmpty == true ? 1.35 : -.45) +
-          (v.listed ? .55 : 0) +
-          (v.favorite ? .42 : 0) +
-          (v.finished(threshold) ? -.92 : 0) +
-          _recency(v.updated, 540, now) * .28 +
-          daily(v, 'daily-banner') * 3.2,
+      bannerScore,
     );
     // Vivid's getter fallbacks differ from the legacy board's empty content.
     final series = highSeries.isNotEmpty
@@ -259,39 +265,27 @@ abstract final class HomeRecommendationPolicy {
         : (visible.where((v) => v.series).toList()..sort(_updatedOrder))
               .take(24)
               .toList();
-    final highFallback =
-        visible.where((v) => (v.video.item.remote?.rating ?? 0) >= 8).toList()
+    late final highFallback =
+        visible.where((v) => (v.video.providerRating ?? 0) >= 8).toList()
           ..sort((a, b) {
-            final rating = b.video.item.remote!.rating!.compareTo(
-              a.video.item.remote!.rating!,
+            final rating = b.video.providerRating!.compareTo(
+              a.video.providerRating!,
             );
             return rating != 0 ? rating : _updatedOrder(a, b);
           });
+    final highRated = high.isNotEmpty
+        ? high
+        : theme.isNotEmpty
+        ? theme
+        : highFallback.take(24);
     List<HomeVideo> output(Iterable<_Video> n) =>
         List.unmodifiable(n.map((v) => v.video));
-    final fallbackHero = {
-      ...qualified,
-      ...(high.isNotEmpty
-          ? high
-          : theme.isNotEmpty
-          ? theme
-          : highFallback.take(24)),
-      ...recommended,
-    }.toList();
+    var hero = banner;
     if (banner.isEmpty) {
+      hero = {...qualified, ...highRated, ...recommended}.toList();
       // The asynchronous board is empty for an unrated library; Vivid still
       // supplies its recommendation fallback, with its original plain sort.
-      double bannerScore(_Video v) =>
-          v.provider * .42 +
-          v.user * .48 +
-          affinity(v) * 1.55 +
-          (v.video.item.backdropPath?.isNotEmpty == true ? 1.35 : -.45) +
-          (v.listed ? .55 : 0) +
-          (v.favorite ? .42 : 0) +
-          (v.finished(threshold) ? -.92 : 0) +
-          _recency(v.updated, 540, now) * .28 +
-          daily(v, 'daily-banner') * 3.2;
-      fallbackHero.sort((a, b) {
+      hero.sort((a, b) {
         final value = bannerScore(b).compareTo(bannerScore(a));
         return value != 0
             ? value
@@ -299,15 +293,9 @@ abstract final class HomeRecommendationPolicy {
       });
     }
     return HomeRecommendation(
-      hero: output(banner.isEmpty ? fallbackHero.take(7) : banner),
+      hero: output(hero.take(7)),
       series: output(series),
-      highRated: output(
-        high.isNotEmpty
-            ? high
-            : theme.isNotEmpty
-            ? theme
-            : highFallback.take(24),
-      ),
+      highRated: output(highRated),
       recentSeries: output(
         recent.isNotEmpty
             ? recent
@@ -342,15 +330,15 @@ class _Profile {
 
 class _Video {
   _Video(this.video)
-    : genres = HomeRecommendationPolicy.genres(video.item.remote?.genres ?? []),
+    : genres = HomeRecommendationPolicy.genres(
+        video.item.remote?.genres ?? video.genres,
+      ),
       type = video.item.displayType,
       seedId = jsonEncode([
         video.item.identity.sourceId,
         video.item.identity.localId,
       ]),
-      provider = HomeRecommendationPolicy.providerScore(
-        video.item.remote?.rating,
-      ),
+      provider = HomeRecommendationPolicy.providerScore(video.providerRating),
       user = HomeRecommendationPolicy.userScore(video.entry.userRating);
   final HomeVideo video;
   final Map<String, String> genres;
@@ -407,14 +395,20 @@ List<_Video> _rank(
   double Function(_Video) score,
   DateTime now,
 ) {
-  final remaining = {for (final v in candidates) v.id: v}.values
-      .map((v) => (video: v, score: score(v)))
+  final remaining = candidates
+      .map(
+        (v) => (
+          video: v,
+          score: score(v),
+          recency: _recency(v.video.entry.record.lastPlayedAt, 7, now) * .04,
+        ),
+      )
       .toList();
   final selected = <_Video>[];
   final types = <String, int>{},
       genres = <String, int>{},
       sources = <String, int>{};
-  double adjusted(({_Video video, double score}) entry) {
+  double adjusted(({_Video video, double score, double recency}) entry) {
     final v = entry.video;
     final penalty = v.genres.keys.fold(
       0.0,
@@ -424,7 +418,7 @@ List<_Video> _rank(
         (types[v.type] ?? 0) * .42 -
         math.min(penalty, 1.4) -
         (sources[v.video.source.location] ?? 0) * .16 +
-        _recency(v.video.entry.record.lastPlayedAt, 7, now) * .04;
+        entry.recency;
   }
 
   while (remaining.isNotEmpty && selected.length < limit) {

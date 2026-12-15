@@ -124,7 +124,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final layoutState = ref.watch(homeLayoutProvider);
     final layoutController = ref.read(homeLayoutProvider.notifier);
     final eligible = sources.where(HomeRepository.accepts).toList();
-    final recommendation = ref.watch(homeRecommendationProvider);
+    final recommendation = ref.watch(visibleHomeRecommendationProvider);
     final musicScope = homeMusicScope(sources);
     final music = _query.isEmpty && musicScope.isNotEmpty
         ? ref.watch(homeMusicBoardProvider(musicScope))
@@ -180,11 +180,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     if (manualPreviews.hasError) {
       errors['manual-collection-previews'] = '手动集合：首页预览读取失败。';
     }
+    final visible = ref.watch(homeVisibleCardsProvider);
     final publishedCollections = [
       for (final collection in manualCollections.value ?? const [])
-        if (collection.showOnHome &&
-            (manualPreviews.value?[collection.id]?.isNotEmpty ?? false))
-          collection,
+        if (collection.showOnHome)
+          if (visible(manualPreviews.value?[collection.id] ?? [])
+              case final cards when cards.isNotEmpty)
+            (collection, cards),
     ];
     loading |= smartCollections.isLoading || smartPreviews.isLoading;
     if (smartCollections.hasError) {
@@ -196,9 +198,10 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
     final publishedSmartCollections = [
       for (final collection in smartCollections.value ?? const [])
-        if (collection.showOnHome &&
-            (smartPreviews.value?[collection.id]?.isNotEmpty ?? false))
-          collection,
+        if (collection.showOnHome)
+          if (visible(smartPreviews.value?[collection.id] ?? [])
+              case final cards when cards.isNotEmpty)
+            (collection, cards),
     ];
     final partial = eligible.any(
       (s) => s.kind.isRemoteVideoSource && s.lastScan == null,
@@ -207,7 +210,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         modules.values.any((m) => m.items.isNotEmpty) ||
         publishedCollections.isNotEmpty ||
         publishedSmartCollections.isNotEmpty ||
-        recommendation.value?.hero.isNotEmpty == true ||
+        recommendation?.hero.isNotEmpty == true ||
         musicBoard.recommended.isNotEmpty ||
         musicBoard.recent.isNotEmpty;
     final h = DateTime.now().hour;
@@ -274,10 +277,51 @@ class _HomePageState extends ConsumerState<HomePage> {
                       message: errors.values.join('\n'),
                       actionLabel: '重试',
                       onAction: () {
-                        ref.invalidate(homeVideoPageProvider);
-                        ref.invalidate(homeSourceStatsProvider);
-                        ref.invalidate(homeSeedProvider);
-                        ref.invalidate(homeRecommendationCandidatesProvider);
+                        for (final source in eligible) {
+                          final id = source.id;
+                          if (!errors.containsKey(id)) continue;
+                          ref.invalidate(homeSourceStatsProvider(id));
+                          ref.invalidate(homeSeedProvider(id));
+                          ref.invalidate(
+                            homeRecommendationCandidatesProvider(id),
+                          );
+                          for (final entry in modules.entries) {
+                            if (entry.value.errors.containsKey(id)) {
+                              ref.invalidate(
+                                homeVideoPageProvider((
+                                  sourceId: id,
+                                  collection: entry.key,
+                                  offset: 0,
+                                )),
+                              );
+                            }
+                          }
+                        }
+                        if (errors.containsKey('recommendation')) {
+                          ref.invalidate(homeRecommendationProvider);
+                        }
+                        if (music.hasError ||
+                            (musicScope.isNotEmpty &&
+                                ref
+                                    .read(homeMusicIndexProvider(musicScope))
+                                    .errors
+                                    .isNotEmpty)) {
+                          ref.invalidate(musicLibraryProvider);
+                          ref.invalidate(homeRemoteMusicProvider);
+                          ref.invalidate(homeMusicBoardProvider(musicScope));
+                        }
+                        if (manualCollections.hasError) {
+                          ref.invalidate(manualVideoCollectionsProvider);
+                        }
+                        if (manualPreviews.hasError) {
+                          ref.invalidate(manualVideoCollectionPreviewsProvider);
+                        }
+                        if (smartCollections.hasError) {
+                          ref.invalidate(smartVideoCollectionsProvider);
+                        }
+                        if (smartPreviews.hasError) {
+                          ref.invalidate(smartVideoCollectionPreviewsProvider);
+                        }
                       },
                     ),
                   ),
@@ -286,7 +330,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 if (layoutState.editing ||
                     _hasModuleContent(
                       module,
-                      recommendation.value,
+                      recommendation,
                       modules,
                       musicBoard,
                     ))
@@ -311,7 +355,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       ),
                       child: _moduleContent(
                         module,
-                        recommendation.value,
+                        recommendation,
                         modules,
                         musicBoard,
                         stats,
@@ -321,7 +365,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     ),
                   ),
               if (!layoutState.editing)
-                for (final collection in publishedCollections)
+                for (final (collection, cards) in publishedCollections)
                   SliverPadding(
                     key: ValueKey('home-manual-collection-${collection.id}'),
                     padding: const EdgeInsets.fromLTRB(36, 22, 36, 0),
@@ -329,14 +373,12 @@ class _HomePageState extends ConsumerState<HomePage> {
                       child: HomeVideoRow.manual(
                         collectionId: collection.id,
                         title: collection.name,
-                        items: manualPreviews.value![collection.id]!
-                            .take(12)
-                            .toList(),
+                        items: cards,
                       ),
                     ),
                   ),
               if (!layoutState.editing)
-                for (final collection in publishedSmartCollections)
+                for (final (collection, cards) in publishedSmartCollections)
                   SliverPadding(
                     key: ValueKey('home-smart-collection-${collection.id}'),
                     padding: const EdgeInsets.fromLTRB(36, 22, 36, 0),
@@ -344,9 +386,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       child: HomeVideoRow.smart(
                         collectionId: collection.id,
                         title: collection.name,
-                        items: smartPreviews.value![collection.id]!
-                            .take(12)
-                            .toList(),
+                        items: cards,
                       ),
                     ),
                   ),

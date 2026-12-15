@@ -31,8 +31,23 @@ class HomeVideo {
   IndexedMedia get item => entry.item;
   DateTime get recency =>
       entry.record.lastPlayedAt ?? item.updatedAt ?? entry.createdAt;
+  double? get providerRating =>
+      item.remote?.rating ?? metadataRating ?? entry.providerRating;
+
+  bool belongsTo(MediaSource source) =>
+      item.identity.sourceId == source.id &&
+      this.source.id == source.id &&
+      this.source.kind == source.kind &&
+      this.source.location == source.location &&
+      this.source.mediaType == source.mediaType &&
+      (!source.kind.isRemoteVideoSource ||
+          source.options.selectedEmbyLibraryIDs.isEmpty ||
+          source.options.selectedEmbyLibraryIDs.contains(
+            item.remote?.libraryId,
+          ));
+
   double get score {
-    final provider = metadataRating ?? item.remote?.rating ?? 0;
+    final provider = providerRating ?? 0;
     final user = (entry.userRating ?? 0) * 2;
     return provider > user ? provider : user;
   }
@@ -94,7 +109,12 @@ abstract final class HomeVideoPolicy {
     if (collection == HomeCollection.favorites && a.score != b.score) {
       return b.score.compareTo(a.score);
     }
-    return libraryTitleCompare(a.item.title, b.item.title);
+    final title = libraryTitleCompare(a.item.title, b.item.title);
+    if (title != 0) return title;
+    final source = a.source.id.compareTo(b.source.id);
+    return source != 0
+        ? source
+        : a.item.identity.localId.compareTo(b.item.identity.localId);
   }
 
   static List<HomeVideo> merge(

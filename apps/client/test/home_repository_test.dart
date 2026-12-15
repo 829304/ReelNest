@@ -7,6 +7,8 @@ import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/domain/source_options.dart';
 import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
+import 'package:reelnest/features/home/domain/home_recommendation.dart';
+import 'package:reelnest/features/home/domain/home_search.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/library/data/video_preferences_repository.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
@@ -116,6 +118,122 @@ void main() {
   tearDown(() => sources.close());
   List<String> ids(HomeVideoPage page) =>
       page.items.map((v) => v.item.identity.localId).toList();
+
+  test(
+    'mixed home uses local metadata for recommendations, search and page cards',
+    () async {
+      await seed(local, 'same', rating: 0, listed: true);
+      await seed(remote, 'same', rating: 6, listed: true);
+      await sources.database.customStatement(
+        'INSERT INTO local_movie_metadata VALUES(?,?,?)',
+        [
+          local.id,
+          'same',
+          jsonEncode({
+            'candidate': {
+              'rating': 9.4,
+              'genres': ['科幻'],
+            },
+          }),
+        ],
+      );
+      final cards = [
+        for (final source in [remote, local])
+          ...await home.recommendationCandidates(source.id),
+      ];
+      final board = HomeRecommendationPolicy.build(
+        cards,
+        now: DateTime.utc(2026),
+      );
+      expect(board.hero.single.source.id, local.id);
+      expect(board.genre, '科幻');
+      expect(board.highRated.single.source.id, local.id);
+      final listed = (await home.page(
+        local.id,
+        HomeCollection.watchlist,
+      )).items.single;
+      expect(listed.genres, ['科幻']);
+      expect(listed.score, 9.4);
+      final matches = await home.search(
+        local.id,
+        'kehuan',
+        scope: homeSearchScope(local),
+        cancellation: ScanCancellation(),
+      );
+      expect(matches.single.item.identity, listed.item.identity);
+    },
+  );
+
+  test('a changed library hides retained pages and recommendations without dropping other sources', () async {
+    await seed(local, 'same', position: 25000);
+    await seed(remote, 'same', position: 25000);
+    final cards = [
+      for (final source in [remote, local])
+        ...(await home.page(source.id, HomeCollection.continueWatching)).items,
+    ];
+    final changed = await sources.updateSettings(
+      remote.id,
+      options: SourceOptions(selectedEmbyLibraryIDs: ['new']),
+    );
+    var selected = remote;
+    final container = ProviderContainer(
+      overrides: [
+        sidebarSourcesProvider.overrideWith((ref) async => [selected, local]),
+        homeRecommendationProvider.overrideWith(
+          (ref) async => HomeRecommendation(hero: cards, recentSeries: cards),
+        ),
+        homeVideoPageProvider.overrideWith(
+          (ref, q) async => HomeVideoPage(
+            cards.where((v) => v.source.id == q.sourceId).toList(),
+            nextOffset: 1,
+            hasMore: false,
+          ),
+        ),
+        homeRecommendationCandidatesProvider.overrideWith(
+          (ref, id) async => cards.where((v) => v.source.id == id).toList(),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final watching = homeCollectionProvider(HomeCollection.continueWatching);
+    final recent = homeCollectionProvider(HomeCollection.recentSeries);
+    final listeners = [
+      for (final provider in [watching, recent])
+        container.listen(provider, (_, _) {}),
+    ];
+    addTearDown(() {
+      for (final sub in listeners) {
+        sub.close();
+      }
+    });
+    await container.read(sidebarSourcesProvider.future);
+    await container.read(homeRecommendationProvider.future);
+    for (final source in [local, remote]) {
+      await container.read(
+        homeVideoPageProvider((
+          sourceId: source.id,
+          collection: HomeCollection.continueWatching,
+          offset: 0,
+        )).future,
+      );
+    }
+    await container.pump();
+    expect(container.read(watching).items.map((v) => v.source.id), [
+      local.id,
+      remote.id,
+    ]);
+    expect(container.read(recent).items, hasLength(2));
+    selected = changed;
+    container.invalidate(sidebarSourcesProvider);
+    await container.read(sidebarSourcesProvider.future);
+    await container.pump();
+    expect(container.read(watching).items.single.source.id, local.id);
+    expect(container.read(recent).items.single.source.id, local.id);
+    expect(
+      container.read(visibleHomeRecommendationProvider)!.hero.single.source.id,
+      local.id,
+    );
+  });
 
   test(
     'public video categories use top-level local and URL identities',

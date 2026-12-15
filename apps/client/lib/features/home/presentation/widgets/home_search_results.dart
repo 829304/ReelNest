@@ -136,9 +136,23 @@ class HomeSearchResults extends ConsumerWidget {
               message: errors.join('\n'),
               actionLabel: '重试',
               onAction: () {
-                ref.invalidate(homeSearchSourceProvider);
+                if (state.errors.containsKey('sources')) {
+                  ref.invalidate(sidebarSourcesProvider);
+                }
+                for (final source in sources.where(HomeRepository.accepts)) {
+                  if (state.errors.containsKey(source.id)) {
+                    ref.invalidate(
+                      homeSearchSourceProvider((
+                        sourceId: source.id,
+                        scope: homeSearchScope(source),
+                        query: query,
+                      )),
+                    );
+                  }
+                }
                 ref.invalidate(homeSearchProvider(key));
-                if (musicScope.isNotEmpty) {
+                if (musicIndex.errors.isNotEmpty ||
+                    musicResult?.hasError == true) {
                   ref.invalidate(musicLibraryProvider);
                   ref.invalidate(homeRemoteMusicProvider);
                   ref.invalidate(homeMusicSearchProvider(musicKey));
@@ -303,13 +317,13 @@ class _SearchRowState extends ConsumerState<_SearchRow> {
   Widget build(BuildContext context) {
     final p = SourceSheetPalette.of(context);
     final video = widget.video, item = video.item;
+    final genres = item.remote?.genres ?? video.genres;
+    final rating = video.providerRating;
     final subtitle = [
       mediaTypes[item.displayType] ?? '其他',
       if (item.year != null) '${item.year}',
-      if (item.remote?.genres.isNotEmpty == true)
-        item.remote!.genres.join(', '),
-      if ((item.remote?.rating ?? 0) > 0)
-        '★ ${item.remote!.rating!.toStringAsFixed(1)}',
+      if (genres.isNotEmpty) genres.join(', '),
+      if (rating != null && rating > 0) '★ ${rating.toStringAsFixed(1)}',
     ].join(' · ');
     final active =
         (_hover || _focused) &&

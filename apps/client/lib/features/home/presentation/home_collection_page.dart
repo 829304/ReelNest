@@ -81,12 +81,15 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
             offset: offset,
           )),
         );
-        videos.addAll(page.value?.items ?? []);
+        videos.addAll(
+          page.value?.items.where((video) => video.belongsTo(source)) ?? [],
+        );
         loading |= page.isLoading;
         if (page.hasError) {
           errors.add('${source.name}：${sourceErrorMessage(page.error!)}');
         }
-        if (offset == offsets.last && page.value?.hasMore == true) {
+        if (page.hasError || page.value?.hasMore != true) break;
+        if (offset == offsets.last && page.value!.nextOffset > offset) {
           more[source.id] = page.value!.nextOffset;
         }
       }
@@ -137,6 +140,9 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
                 if (errors.isNotEmpty)
                   TextButton(
                     onPressed: () {
+                      if (sources.hasError) {
+                        ref.invalidate(sidebarSourcesProvider);
+                      }
                       ref.invalidate(homeVideoPageProvider);
                       ref.invalidate(homeRecommendationCandidatesProvider);
                     },
@@ -156,7 +162,10 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
               childAspectRatio: 158 / 236,
             ),
             delegate: SliverChildBuilderDelegate(
-              (context, i) => HomeVideoCard(video: shown[i]),
+              (context, i) => HomeVideoCard(
+                key: ValueKey(shown[i].item.identity),
+                video: shown[i],
+              ),
               childCount: shown.length,
             ),
           ),

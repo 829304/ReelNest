@@ -427,40 +427,13 @@ class HomeRepository {
       position += rows.length;
       more = rows.length == take;
       for (final row in rows) {
-        final item = SourceRepository.decodeIndexedRow(row.data);
-        if (item.displayType == 'music') continue;
+        final video = _homeVideo(row.data, source);
+        if (video.item.displayType == 'music') continue;
         if (collection == HomeCollection.recentSeries &&
-            !HomeVideoPolicy.seriesTypes.contains(item.displayType)) {
+            !HomeVideoPolicy.seriesTypes.contains(video.item.displayType)) {
           continue;
         }
-        DateTime? date(String key) {
-          final value = row.readNullable<int>(key);
-          return value == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(value, isUtc: true);
-        }
-
-        items.add(
-          HomeVideo(
-            source: source,
-            favorite: row.read<int>('favorite') == 1,
-            metadataRating: row.readNullable<double>('metadata_rating'),
-            entry: VideoLibraryEntry(
-              item: item,
-              reportedProgress: row.readNullable<double>('reported_progress'),
-              record: PlaybackRecord(
-                identity: item.identity,
-                position: Duration(milliseconds: row.read<int>('position_ms')),
-                duration: Duration(milliseconds: row.read<int>('duration_ms')),
-                watched: row.read<int>('watched') == 1,
-                lastPlayedAt: date('last_played_at'),
-              ),
-              createdAt: date('created_at')!,
-              watchlist: row.read<int>('watchlist') == 1,
-              userRating: row.readNullable<double>('user_rating'),
-            ),
-          ),
-        );
+        items.add(video);
       }
     }
     return HomeVideoPage(
@@ -550,7 +523,7 @@ class HomeRepository {
         )
         .getSingleOrNull();
     if (row == null) throw const SourceFailure('此视频已移除或不在公开智能集合范围内。');
-    final video = _recommendationVideo(row.data, source);
+    final video = _homeVideo(row.data, source);
     if (video.item.displayType == 'music') {
       throw const SourceFailure('此视频不在公开智能集合范围内。');
     }
@@ -590,7 +563,7 @@ List<HomeVideo> _recommendationCandidates(
 ) {
   final result = <HomeVideo>[];
   for (final row in rows) {
-    final video = _recommendationVideo(row, source);
+    final video = _homeVideo(row, source);
     if (video.item.displayType != 'music') result.add(video);
   }
   return result;
@@ -608,7 +581,7 @@ Future<Map<String, List<HomeVideo>>> _decodeManualCollectionCards(
       final source = sourceById[row['source_id']]!;
       result
           .putIfAbsent(row['collection_id'] as String, () => [])
-          .add(_recommendationVideo(row, source));
+          .add(_homeVideo(row, source));
     }
     return result;
   }
@@ -616,7 +589,7 @@ Future<Map<String, List<HomeVideo>>> _decodeManualCollectionCards(
   return data.length > 180 ? Isolate.run(decode) : decode();
 }
 
-HomeVideo _recommendationVideo(Map<String, dynamic> row, MediaSource source) {
+HomeVideo _homeVideo(Map<String, dynamic> row, MediaSource source) {
   final entry = _videoLibraryEntry(row);
   return HomeVideo(
     source: source,
@@ -736,11 +709,12 @@ List<_SearchDocument> _buildSearchIndex(
   final results = <_SearchDocument>[];
   for (final row in rows) {
     if (row['type'] == 'episode') continue;
-    final video = _recommendationVideo(row, source);
+    final video = _homeVideo(row, source);
     final item = video.item;
     if (item.displayType == 'music') continue;
     final fields = [
       ...terms(item),
+      if (item.remote == null) ...video.genres,
       ...?children.remove(item.identity.localId),
     ];
     final raw = row['details'] as String?;

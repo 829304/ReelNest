@@ -24,6 +24,7 @@ import 'package:reelnest/features/home/presentation/widgets/home_search_results.
 import 'package:reelnest/features/home/presentation/widgets/home_layout_editor.dart';
 import 'package:reelnest/features/library/data/video_preferences_repository.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
+import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
@@ -68,9 +69,15 @@ class _SlowSource extends HomeRepository {
 class _CountingHome extends HomeRepository {
   _CountingHome(super.sources);
   int queries = 0;
+  String? failingSource;
+  final statsReads = <String, int>{};
   @override
   Future<HomeStats> stats(String sourceId, double threshold) {
     queries++;
+    statsReads.update(sourceId, (count) => count + 1, ifAbsent: () => 1);
+    if (sourceId == failingSource) {
+      return Future.error(const SourceFailure('暂时离线'));
+    }
     return super.stats(sourceId, threshold);
   }
 
@@ -225,6 +232,43 @@ void main() {
     );
     await settle(tester);
   }
+
+  testWidgets(
+    'reduced motion uses an immediate page jump on the favorites strip',
+    (tester) async {
+      for (var i = 0; i < 12; i++) {
+        await seed('收藏影片 $i', favorite: true);
+      }
+      tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await pump(tester);
+      final favorites = find.byKey(const ValueKey(HomeCollection.favorites));
+      await tester.ensureVisible(favorites);
+      await settle(tester);
+      final strip = find.descendant(
+        of: favorites,
+        matching: find.byType(Scrollable),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      await mouse.moveTo(tester.getCenter(strip));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(of: favorites, matching: find.byTooltip('下一页')),
+      );
+      await tester.pump();
+      expect(
+        tester.state<ScrollableState>(strip).position.pixels,
+        greaterThan(0),
+      );
+      expect(tester.takeException(), isNull);
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     'homepage editing reorders by mouse without requerying or disposing strips',
@@ -642,6 +686,55 @@ void main() {
     }),
   );
 
+  testWidgets('local genre search displays the matching metadata', (
+    tester,
+  ) async {
+    await seed('远星');
+    await sources.database.customStatement(
+      'INSERT INTO local_movie_metadata VALUES(?,?,?)',
+      [local.id, '远星', '{"candidate":{"rating":9.4,"genres":["科幻"]}}'],
+    );
+    await pump(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('home-search-field')),
+      'kehuan',
+    );
+    await settle(tester);
+    expect(find.textContaining('科幻 · ★ 9.4'), findsOneWidget);
+  });
+
+  testWidgets(
+    'returning from search detail shows updated progress on overview',
+    (tester) async {
+      await seed('远星', played: true);
+      await pump(tester);
+      final film = (sourceId: local.id, localId: '远星');
+      final field = find.byKey(const ValueKey('home-search-field'));
+      expect(find.textContaining('已看 20%'), findsWidgets);
+      await tester.enterText(field, '远星');
+      await settle(tester);
+      await tester.tap(find.byKey(ValueKey('home-search-open-$film')));
+      await settle(tester);
+      expect(find.byType(LocalMediaDetailPage), findsOneWidget);
+      await PlaybackRepository(sources.database).save(
+        film,
+        position: const Duration(seconds: 33),
+        duration: const Duration(seconds: 100),
+      );
+      ProviderScope.containerOf(
+        tester.element(find.byType(LocalMediaDetailPage)),
+        listen: false,
+      ).read(homePlaybackRevisionsProvider.notifier).refresh([local.id]);
+      await tester.tap(find.text('返回').last);
+      await settle(tester);
+      expect(tester.widget<TextField>(field).controller!.text, '远星');
+      await tester.enterText(field, '');
+      await settle(tester);
+      expect(find.textContaining('已看 33%'), findsWidgets);
+      expect(find.textContaining('已看 20%'), findsNothing);
+    },
+  );
+
   testWidgets(
     'lazy search retains query and scroll across refresh and detail return',
     (tester) async {
@@ -999,6 +1092,35 @@ void main() {
       await settle(tester);
       expect(find.byType(HomePage), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'retry refreshes the failing source without rereading healthy stats',
+    (tester) async {
+      await seed('可用影片', played: true);
+      final remote = await sources.add(
+        kind: MediaSourceKind.emby,
+        name: '远程库',
+        location: 'emby://fixture/unavailable',
+      );
+      await sources.database.customStatement(
+        'UPDATE sources SET last_scan=1 WHERE id=?',
+        [remote.id],
+      );
+      final repository = _CountingHome(sources)..failingSource = remote.id;
+      await pump(tester, home: repository);
+      expect(find.textContaining('暂时离线'), findsOneWidget);
+      expect(find.text('可用影片'), findsWidgets);
+      final reads = repository.statsReads[local.id];
+      final failed = repository.statsReads[remote.id]!;
+      repository.failingSource = null;
+      await tester.tap(find.text('重试'));
+      await settle(tester);
+      expect(find.textContaining('暂时离线'), findsNothing);
+      expect(repository.statsReads[local.id], reads);
+      expect(repository.statsReads[remote.id], greaterThan(failed));
       await tester.pumpWidget(const SizedBox());
     },
   );

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:isolate';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +8,9 @@ import '../../playback/data/player_preferences_repository.dart';
 import '../../sources/application/source_providers.dart';
 import '../../sources/application/emby_providers.dart';
 import '../data/home_repository.dart';
+import '../data/home_search_worker.dart';
 import '../domain/home_snapshot.dart';
+import '../domain/home_search.dart';
 import '../domain/home_recommendation.dart';
 
 final homeRepositoryProvider = Provider<HomeRepository>(
@@ -154,7 +155,7 @@ final homeRecommendationProvider =
         videos.addAll(
           (ref.watch(homeRecommendationCandidatesProvider(source.id)).value ??
                   [])
-              .where((v) => _matchesRecommendationSource(v, source)),
+              .where((v) => v.belongsTo(source)),
         );
         signals.addAll(
           ref
@@ -167,7 +168,7 @@ final homeRecommendationProvider =
                   )
                   .value
                   ?.items
-                  .where((v) => _matchesRecommendationSource(v, source)) ??
+                  .where((v) => v.belongsTo(source)) ??
               [],
         );
       }
@@ -192,7 +193,9 @@ final homeRecommendationProvider =
       // spawning a large scoring job. Retired providers never start that job.
       await Future<void>.delayed(const Duration(milliseconds: 80));
       if (!ref.mounted) throw const ScanCancelled();
-      return Isolate.run(
+      final cancellation = ScanCancellation();
+      ref.onDispose(cancellation.cancel);
+      return runHomeSearchWorker(
         () => HomeRecommendationPolicy.build(
           videos,
           now: now,
@@ -200,17 +203,40 @@ final homeRecommendationProvider =
           playbackSignals: signals,
           offline: offline,
         ),
+        cancellation,
       );
     });
 
-bool _matchesRecommendationSource(HomeVideo video, MediaSource source) =>
-    video.source.kind == source.kind &&
-    video.source.location == source.location &&
-    (!source.kind.isRemoteVideoSource ||
-        source.options.selectedEmbyLibraryIDs.isEmpty ||
-        source.options.selectedEmbyLibraryIDs.contains(
-          video.item.remote?.libraryId,
-        ));
+final homeVisibleCardsProvider = Provider.autoDispose((ref) {
+  final sources = {
+    for (final source
+        in ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[])
+      if (HomeRepository.accepts(source)) source.id: source,
+  };
+  return (List<HomeVideo> items) => items
+      .where((video) {
+        final source = sources[video.source.id];
+        return source != null && video.belongsTo(source);
+      })
+      .toList(growable: false);
+});
+
+// AsyncValue may retain the old board while a changed library is rescored.
+// Only keep cards that are still public in the current source selection.
+final visibleHomeRecommendationProvider = Provider.autoDispose((ref) {
+  final board = ref.watch(homeRecommendationProvider).value;
+  if (board == null) return null;
+  final visible = ref.watch(homeVisibleCardsProvider);
+  return HomeRecommendation(
+    hero: visible(board.hero),
+    series: visible(board.series),
+    highRated: visible(board.highRated),
+    recentSeries: visible(board.recentSeries),
+    theme: visible(board.theme),
+    offline: visible(board.offline),
+    genre: board.genre,
+  );
+});
 
 /// One bounded foreground page only if an unsynchronized source has no cache.
 /// This never starts a complete scan, and cancellation belongs to this view.
@@ -218,8 +244,24 @@ final homeSeedProvider = FutureProvider.autoDispose.family<void, String>((
   ref,
   id,
 ) async {
+  // A selection change can expose a library with no local rows. Re-evaluate
+  // the one-page seed without subscribing to writes made by the seed itself.
+  MediaSource? selected(AsyncValue<List<MediaSource>> state) =>
+      state.value?.where((source) => source.id == id).firstOrNull;
+  final scope = ref.watch(
+    sidebarSourcesProvider.select((state) {
+      final source = selected(state);
+      return source != null &&
+              source.kind.isRemoteVideoSource &&
+              source.lastScan == null
+          ? homeSearchScope(source)
+          : null;
+    }),
+  );
+  if (scope == null) return;
   final repository = ref.watch(homeRepositoryProvider);
   final source = await repository.sources.source(id, includeCounts: false);
+  if (homeSearchScope(source) != scope) return;
   if (!ref.mounted) return;
   if (!await repository.needsSeed(source) || !ref.mounted) return;
   final token = ScanCancellation();
@@ -249,6 +291,7 @@ final homeCollectionProvider = Provider.autoDispose
           collection == HomeCollection.highRated ||
           collection == HomeCollection.recentSeries) {
         final board = ref.watch(homeRecommendationProvider);
+        final visible = ref.watch(visibleHomeRecommendationProvider);
         final sources = ref.watch(sidebarSourcesProvider);
         final errors = <String, String>{};
         var loading = board.isLoading || sources.isLoading;
@@ -269,10 +312,10 @@ final homeCollectionProvider = Provider.autoDispose
         }
         return HomeCollectionState(
           items: collection == HomeCollection.seriesRecommendations
-              ? board.value?.series ?? []
+              ? visible?.series ?? []
               : collection == HomeCollection.highRated
-              ? board.value?.highRated ?? []
-              : board.value?.recentSeries ?? [],
+              ? visible?.highRated ?? []
+              : visible?.recentSeries ?? [],
           loading: loading,
           errors: errors,
         );
@@ -292,7 +335,9 @@ final homeCollectionProvider = Provider.autoDispose
             offset: 0,
           )),
         );
-        items.addAll(page.value?.items ?? []);
+        items.addAll(
+          page.value?.items.where((video) => video.belongsTo(source)) ?? [],
+        );
         loading |= page.isLoading;
         if (page.hasError) {
           errors[source.id] =
