@@ -523,11 +523,24 @@ void main(List<String> entryArguments) {
                 request.uri.queryParameters['StartTimeTicks'],
                 '120000000',
               );
+              await switching.refreshServerSubtitles();
+              await switching.selectServerSubtitle('native-resource:2');
+              final selectedPath = switching.serverSubtitlePaths.values.single;
               await driveSwitch(
                 'restore',
                 switching.selectQuality(EmbyVideoQuality.source),
               );
               expect(switching.quality.original, isTrue);
+              expect(switching.subtitleError, isNull);
+              final restoredTracks = switching.engine!.tracks;
+              expect(
+                restoredTracks.subtitles
+                    .singleWhere(
+                      (track) => track.id == restoredTracks.subtitleId,
+                    )
+                    .externalFilename,
+                selectedPath,
+              );
               expect(switching.clock.playing, isFalse);
               expect(
                 switching.clock.position.inMilliseconds,
@@ -551,8 +564,12 @@ void main(List<String> entryArguments) {
             // The second engine must independently recover the session and
             // refresh it before decoding. Only test storage coordinates cross IPC.
             final mainWindow = await WindowController.fromCurrentEngine();
+            final policyNotices = <String>[];
             final notices = <List<String>>[];
             await mainWindow.setWindowMethodHandler((call) async {
+              if (call.method == 'remotePolicyChanged') {
+                policyNotices.add(call.arguments as String);
+              }
               if (call.method == 'playbackChanged') {
                 notices.add(
                   List<String>.from(
@@ -618,6 +635,7 @@ void main(List<String> entryArguments) {
               ),
               isFalse,
             );
+            expect(policyNotices, contains(source.id));
             expect(notices.length, greaterThanOrEqualTo(2));
             expect(notices.every((ids) => ids.contains(source.id)), isTrue);
             final reports = fixture.requests

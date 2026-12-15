@@ -718,11 +718,14 @@ List<_SearchDocument> _buildSearchIndex(
     item.remote?.audioCodec,
     item.remote?.resolution,
   ];
-  final decoded = rows.map(SourceRepository.decodeIndexedRow).toList();
-  final children = <String, List<String?>>{};
-  for (final child in decoded) {
-    if (child.parentId != null && child.type == 'episode') {
-      (children[child.parentId!] ??= []).addAll([
+  // Keep one copy of shared series fields and release each decoded episode
+  // after extracting its search terms. Root rows are decoded below only once.
+  final children = <String, Set<String?>>{};
+  for (final row in rows) {
+    if (row['type'] != 'episode') continue;
+    final child = SourceRepository.decodeIndexedRow(row);
+    if (child.parentId != null) {
+      (children[child.parentId!] ??= {}).addAll([
         ...terms(child),
         child.episodeLabel,
         if (child.seasonNumber != null) '第 ${child.seasonNumber} 季',
@@ -731,11 +734,16 @@ List<_SearchDocument> _buildSearchIndex(
     }
   }
   final results = <_SearchDocument>[];
-  for (var n = 0; n < rows.length; n++) {
-    final item = decoded[n];
-    if (item.type == 'episode' || item.displayType == 'music') continue;
-    final fields = [...terms(item), ...?children[item.identity.localId]];
-    final raw = rows[n]['details'] as String?;
+  for (final row in rows) {
+    if (row['type'] == 'episode') continue;
+    final video = _recommendationVideo(row, source);
+    final item = video.item;
+    if (item.displayType == 'music') continue;
+    final fields = [
+      ...terms(item),
+      ...?children.remove(item.identity.localId),
+    ];
+    final raw = row['details'] as String?;
     if (raw != null) {
       final extra = EmbyDetail.fromJson(
         jsonDecode(raw) as Map<String, dynamic>,
@@ -762,8 +770,10 @@ List<_SearchDocument> _buildSearchIndex(
       ]);
     }
     results.add((
-      video: _recommendationVideo(rows[n], source),
-      fields: List.unmodifiable(fields),
+      video: video,
+      fields: List.unmodifiable(
+        fields.whereType<String>().where((field) => field.isNotEmpty),
+      ),
     ));
   }
   return List.unmodifiable(results);

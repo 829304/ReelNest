@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_detail.dart';
+import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/application/home_search_providers.dart';
@@ -274,6 +275,39 @@ void main() {
       );
       expect(await query('Before'), isEmpty);
       expect(await query('After'), hasLength(1));
+    },
+  );
+
+  test(
+    'visible search results follow the changed playback source only',
+    () async {
+      await seed(local, 'film', title: '测试电影');
+      final container = ProviderContainer(
+        overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+      );
+      addTearDown(container.dispose);
+      final provider = homeSearchSourceProvider((
+        sourceId: local.id,
+        scope: homeSearchScope(local),
+        query: 'csdy',
+      ));
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final first = await container.read(provider.future);
+      expect(first.single.entry.record.position, Duration.zero);
+      await PlaybackRepository(sources.database).save(
+        first.single.item.identity,
+        position: const Duration(seconds: 33),
+        duration: const Duration(seconds: 100),
+      );
+      final revisions = container.read(homePlaybackRevisionsProvider.notifier);
+      revisions.refresh([remote.id]);
+      expect(await container.read(provider.future), same(first));
+      revisions.refresh([local.id]);
+      expect(
+        (await container.read(provider.future)).single.entry.record.position,
+        const Duration(seconds: 33),
+      );
     },
   );
 

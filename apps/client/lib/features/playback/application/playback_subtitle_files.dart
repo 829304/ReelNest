@@ -16,9 +16,12 @@ class PlaybackSubtitleFiles {
 
   void cancelServerRequest() => _subtitleCancellation?.cancel();
 
-  void clearPaths() {
-    serverPaths.clear();
-    onlinePaths.clear();
+  String? selectedExternal(VideoEngine engine) {
+    final tracks = engine.tracks;
+    return tracks.subtitles
+        .where((track) => track.id == tracks.subtitleId)
+        .firstOrNull
+        ?.externalFilename;
   }
 
   Future<String> temporaryPath(String filename) async {
@@ -71,7 +74,8 @@ class PlaybackSubtitleFiles {
   Future<void> release() async {
     final directory = _subtitleDirectory;
     _subtitleDirectory = null;
-    clearPaths();
+    serverPaths.clear();
+    onlinePaths.clear();
     if (directory != null &&
         p.isWithin(
           p.normalize(

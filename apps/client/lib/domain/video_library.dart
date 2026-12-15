@@ -174,6 +174,8 @@ class VideoLibraryEntry {
 /// per-keystroke library enumeration. Keep the same bounded source-form cache.
 class LibrarySearchMatcher {
   static final _cache = <String, ({String joined, String initials})>{};
+  static final _han = RegExp(r'[\u3400-\u9fff]+');
+  static final _syllables = <String, String>{};
   static final _latin = RegExp(r'^[a-z0-9 ]+$');
   static final _words = RegExp(r'[\p{L}\p{N}]+', unicode: true);
   static bool matches(String raw, Iterable<String?> fields) {
@@ -186,11 +188,16 @@ class LibrarySearchMatcher {
       if (!_latin.hasMatch(query)) continue;
       if (_cache.length >= 40000) _cache.clear();
       final forms = _cache.putIfAbsent(lower, () {
-        final converted = lower.replaceAllMapped(
-          RegExp(r'[\u3400-\u9fff]+'),
-          (m) =>
-              ' ${PinyinHelper.getPinyinE(m[0]!, separator: ' ', format: PinyinFormat.WITHOUT_TONE, defPinyin: ' ')} ',
-        );
+        final converted = lower.replaceAllMapped(_han, (match) {
+          // Preserve phrase boundaries for polyphonic words in numbered titles.
+          final text = match[0]!;
+          if (text.length > 32) return ' ${PinyinHelper.getPinyinE(text)} ';
+          if (_syllables.length >= 4096) _syllables.clear();
+          return _syllables.putIfAbsent(
+            text,
+            () => ' ${PinyinHelper.getPinyinE(text)} ',
+          );
+        });
         final words = _words.allMatches(converted).map((m) => m[0]!).toList();
         return (joined: words.join(), initials: words.map((w) => w[0]).join());
       });

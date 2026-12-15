@@ -845,16 +845,33 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Future<void> _serialize(Future<void> Function() operation) =>
       _operations.run(operation);
 
-  Future<void> open(MediaIdentity identity) => _serialize(
-    () => _open(
+  bool get _onlineRemote => item?.remote != null && filePath == null;
+
+  Future<void> open(MediaIdentity identity) => _serialize(() {
+    if (_onlineRemote &&
+        error != null &&
+        engine != null &&
+        _hasClock &&
+        item?.identity == identity) {
+      return _open(
+        identity,
+        at: clock.position,
+        force: true,
+        targetQuality: emby?.policyFor(identity.sourceId).canTranscode == false
+            ? EmbyVideoQuality.source
+            : quality,
+        autoplay: clock.playing,
+      );
+    }
+    return _open(
       identity,
       transientTarget:
           _failedTransientTarget?.identity == identity ||
               (engine == null && error != null && item?.identity == identity)
           ? _failedTransientTarget
           : null,
-    ),
-  );
+    );
+  });
   Future<void> openTransient(TransientPlaybackTarget target) =>
       _serialize(() => _open(target.identity, transientTarget: target));
 
@@ -1036,6 +1053,15 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
             remember: nextOptions.rememberPosition,
             rewindSeconds: nextOptions.rewindSeconds,
           );
+      final sameStream =
+          force &&
+          previous != null &&
+          _onlineRemote &&
+          item?.identity == identity &&
+          item?.remote?.mediaSourceId == selected.remote?.mediaSourceId;
+      final externalSubtitle = sameStream
+          ? _subtitleFiles.selectedExternal(previous)
+          : null;
       var streamOffset = Duration.zero;
       String? playSessionId;
       if (target != null) {
@@ -1085,6 +1111,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
           final resourceStart =
               !targetQuality.original &&
                   (fullTimeline ||
+                      externalSubtitle != null ||
                       loopCurrentItem ||
                       previousLoop.start != null)
               ? Duration.zero
@@ -1280,6 +1307,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       trace?.stage('previous_release');
       await _release(
         save: false,
+        preserveSubtitles: sameStream,
         preserveTransient:
             isTransientPlayback(selected.identity) &&
             item?.identity == selected.identity,
@@ -1329,8 +1357,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         trace: trace,
       );
       sidecarSubtitles = sidecars;
-      serverSubtitles = const [];
-      _subtitleFiles.clearPaths();
+      if (!sameStream) serverSubtitles = const [];
       subtitleError = null;
       queue = nextQueue;
       endAction = action;
@@ -1373,6 +1400,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
           if (engine == current) _observe(value);
         },
         onError: (Object e) {
+          if (_closed || engine != current) return;
           trace?.failure('clock_stream_failed', e, StackTrace.current);
           error = '视频播放失败，请检查文件或重新打开。';
           loading = false;
@@ -1408,6 +1436,15 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       } catch (error, stack) {
         trace?.failure('track_preferences_failed', error, stack);
         controlError = '音轨或字幕偏好未能应用，可以重新选择。';
+      }
+      if (externalSubtitle != null) {
+        try {
+          await _subtitleFiles.loadExternal(current, externalSubtitle);
+          _didApplyTrackPreference = true;
+          tracks.value = current.tracks;
+        } catch (_) {
+          subtitleError = '外挂字幕恢复失败，请重新选择。';
+        }
       }
       // open() leaves the candidate paused, including while the old session
       // flushes its stop report. Wait for the committed surface to be rendered
@@ -1447,7 +1484,10 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       if (previous != null && engine == previous) {
         _trace = previousTrace;
         transitionMessage = message;
-        if (wasPlaying && !clock.completed && _closing == null) {
+        if (error == null &&
+            wasPlaying &&
+            !clock.completed &&
+            _closing == null) {
           try {
             await previous.play();
           } catch (_) {
@@ -1550,7 +1590,11 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   });
 
   Future<void> _handleEnd(VideoEngine? finished) => _serialize(() async {
-    if (_closed || _closing != null || engine != finished || !clock.completed) {
+    if (_closed ||
+        _closing != null ||
+        error != null ||
+        engine != finished ||
+        !clock.completed) {
       return;
     }
     await save(completed: true);
@@ -1586,6 +1630,18 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   void _observe(VideoClock value) {
     if (_closed) return;
+    // A failed remote decoder may emit a zero position or EOF during teardown.
+    // Keep the last good absolute clock for retry, stop and progress writes.
+    if (_onlineRemote && error != null) return;
+    if (value.error != null) {
+      if (error == null) _trace?.event('playback_failed', code: 'engine_error');
+      error = item?.remote == null && !(transient && filePath == null)
+          ? '视频播放失败：${value.error}'
+          : '远程视频播放失败，请检查连接或重新打开。';
+      loading = false;
+      notifyListeners();
+      if (_onlineRemote) return;
+    }
     if (!quality.original && filePath == null) {
       value = VideoClock(
         position: value.position + _streamOffset,
@@ -1614,21 +1670,13 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       if (value.warning != null) controlError = value.warning;
       notifyListeners();
     }
-    if (value.error != null) {
-      if (error == null) _trace?.event('playback_failed', code: 'engine_error');
-      error = item?.remote == null && !(transient && filePath == null)
-          ? '视频播放失败：${value.error}'
-          : '远程视频播放失败，请检查连接或重新打开。';
-      loading = false;
-      notifyListeners();
-    }
     if (!loading && value.duration > Duration.zero) _hasClock = true;
     _updateMarkerSkip();
     if (_hasClock && !loading && error == null) {
       _progress.observe(value);
     }
     if (!value.completed) _completedSaved = false;
-    if (value.completed && !_completedSaved && !loading) {
+    if (value.completed && !_completedSaved && !loading && error == null) {
       _completedSaved = true;
       _hasClock = true;
       unawaited(
@@ -2193,6 +2241,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   Future<void> _release({
     bool save = true,
+    bool preserveSubtitles = false,
     bool preserveTransient = false,
   }) async {
     _previewResource = null;
@@ -2200,7 +2249,10 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     _checkpoint?.cancel();
     _checkpoint = null;
     final current = engine;
-    if (current == null) return;
+    if (current == null) {
+      await _subtitleFiles.release();
+      return;
+    }
     _keyboardHoldRate = null;
     _keyboardHoldEngine = null;
     try {
@@ -2242,7 +2294,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
           /* Lease expires if storage is unavailable. */
         }
       }
-      await _subtitleFiles.release();
+      if (!preserveSubtitles) await _subtitleFiles.release();
     }
   }
 

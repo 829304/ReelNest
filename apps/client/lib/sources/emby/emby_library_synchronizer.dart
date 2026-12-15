@@ -62,10 +62,13 @@ class EmbyLibrarySynchronizer {
           if (seen.add(dto.id)) added++;
           final mapped = mapper.map(dto, library);
           if (mapped != null) items.putIfAbsent(dto.id, () => mapped);
+          // A real parent supersedes the fallback and releases the retained DTO.
+          if (mapped?.isSeries == true) candidates.remove(dto.id);
           if (dto.type == 'episode') {
             final id = dto.text('SeriesId'), name = dto.text('SeriesName');
             if (id != null &&
                 id.isNotEmpty &&
+                !items.containsKey(id) &&
                 name != null &&
                 name.isNotEmpty) {
               candidates[id] = (episode: dto, library: library);

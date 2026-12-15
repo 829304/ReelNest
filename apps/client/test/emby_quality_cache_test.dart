@@ -1627,6 +1627,27 @@ void main() {
     };
     await download();
     expect(await sidecar.readAsString(), subtitle);
+    final requestCount = server.requests.length;
+    final engine = FakeVideoEngine();
+    final player = PlaybackSession(
+      sources: sources,
+      records: PlaybackRepository(sources.database),
+      emby: connections,
+      cache: cache,
+      createEngine: () => engine,
+    );
+    try {
+      await player.open(film.identity);
+      await player.refreshTracks();
+      expect(player.sidecarSubtitles.single.path, sidecar.path);
+      await player.addSubtitle(sidecar.path);
+      expect(engine.addedSubtitles, [sidecar.path]);
+      expect(player.serverSubtitles, isEmpty);
+      expect(server.requests, hasLength(requestCount));
+    } finally {
+      await player.close();
+      player.dispose();
+    }
   });
 
   test('一键清理报告实际回收字节，并保留活动缓存与外部文件', () async {

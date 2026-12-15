@@ -41,6 +41,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   final _page = GlobalKey<VideoPlayerPageState>();
   final _diagnostics = PlaybackDiagnostics();
   late final PlaybackSession _session;
+  late final StreamSubscription<String> _policyChanges;
   late final PlayerWindowCoordinator _windowCoordinator;
   late final MediaIdentity _initial;
   TransientPlaybackTarget? _initialTransient;
@@ -63,11 +64,15 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         Map<String, dynamic>.from(widget.arguments['transient'] as Map),
       );
     }
+    final connections = ref.read(embyConnectionProvider);
+    _policyChanges = connections.policyChanges.listen((sourceId) {
+      if (!_destroyed) unawaited(_sendToMain('remotePolicyChanged', sourceId));
+    });
     _session = PlaybackSession(
       sources: ref.read(sourceRepositoryProvider),
       records: ref.read(playbackRepositoryProvider),
       createEngine: MediaKitVideoEngine.new,
-      emby: ref.read(embyConnectionProvider),
+      emby: connections,
       cache: ref.read(embyCacheProvider),
       diagnostics: _diagnostics,
       authorizeVault: _authorizeVault,
@@ -339,15 +344,17 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
 
   Future<void> _notifyMain() async {
     if (_playedSourceIds.isEmpty) return;
+    // Include previous sources when reusing the player across libraries.
+    await _sendToMain('playbackChanged', {
+      'sourceIds': _playedSourceIds.toList(),
+    });
+  }
+
+  Future<void> _sendToMain(String method, Object arguments) async {
     try {
       await WindowController.fromWindowId(
-            widget.arguments['mainWindowId'] as String,
-          )
-          .invokeMethod('playbackChanged', {
-            // Include previous sources when reusing the player across libraries.
-            'sourceIds': _playedSourceIds.toList(),
-          })
-          .timeout(const Duration(seconds: 3));
+        widget.arguments['mainWindowId'] as String,
+      ).invokeMethod(method, arguments).timeout(const Duration(seconds: 3));
     } catch (_) {
       /* Main may already be closing. Progress is on disk. */
     }
@@ -390,6 +397,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     windowManager.removeListener(this);
     _session.removeListener(_onPlaybackChanged);
     _session.timeline.removeListener(_onTimelineChanged);
+    unawaited(_policyChanges.cancel());
     _windowCoordinator.dispose();
     _session.dispose();
     unawaited(_diagnostics.close());

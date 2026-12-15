@@ -389,6 +389,26 @@ void main() {
       await connections.remove(source.id);
       expect((await library.snapshot(other.id)).libraries, hasLength(2));
     });
+    test(
+      'main window reloads changed permissions from the player database',
+      () async {
+        final main = ProviderContainer(
+          overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+        );
+        addTearDown(main.dispose);
+        final provider = remotePolicyProvider(source.id);
+        final listener = main.listen(provider, (_, _) {});
+        addTearDown(listener.close);
+        expect((await main.read(provider.future)).canDownload, isTrue);
+        server.policy = {'EnableContentDownloading': false};
+        await connections.session(source.id);
+        final requests = server.requests.length;
+        refreshPlaybackViews(main, [source.id]);
+        expect((await main.read(provider.future)).canDownload, isFalse);
+        expect(server.requests, hasLength(requests));
+      },
+    );
+
     test('player notification refreshes watch filters and progress sorting only for affected sources', () async {
       server.catalog['movies'] = [_movie('a', 'A'), _movie('b', 'B')];
       await sync.synchronize(source.id);

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/api/emby/emby_subtitle.dart';
+import 'package:reelnest/player/video_tracks.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_options.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
@@ -352,6 +353,52 @@ void main() {
       player.dispose();
     }
   });
+  test('reopening a failed stream reuses its selected server subtitle and cleans up on close', () async {
+    final engines = <FakeVideoEngine>[];
+    final player = PlaybackSession(
+      sources: sources,
+      records: records,
+      emby: connections,
+      createEngine: () {
+        final engine = FakeVideoEngine();
+        engines.add(engine);
+        return engine;
+      },
+    );
+    try {
+      await player.open(id('film'));
+      await player.refreshServerSubtitles();
+      await player.selectServerSubtitle('resource:3');
+      final first = engines.single;
+      final path = first.addedSubtitles.single;
+      first.emitTracks(
+        subtitleId: 7,
+        subtitles: [
+          VideoTrack(
+            id: 7,
+            type: 'sub',
+            external: true,
+            externalFilename: path,
+          ),
+        ],
+      );
+      first.emit(error: 'connection lost');
+      await player.open(id('film'));
+      expect(player.error, isNull);
+      expect(engines.last.addedSubtitles, [path]);
+      expect(
+        server.requests.where((r) => r.uri.path.contains('/Subtitles/')),
+        hasLength(1),
+      );
+      expect(await File(path).exists(), isTrue);
+      await player.close();
+      expect(await File(path).exists(), isFalse);
+    } finally {
+      await player.close(discardProgress: true);
+      player.dispose();
+    }
+  });
+
   test('subtitle failure does not stop playback and can be retried', () async {
     final engine = FakeVideoEngine();
     final player = PlaybackSession(

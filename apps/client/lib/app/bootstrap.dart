@@ -118,6 +118,12 @@ Future<void> bootstrap(List<String> arguments) async {
         );
       }
     }
+    if (call.method == 'remotePolicyChanged') {
+      if (container != null && !runtime.restoring.value) {
+        container.invalidate(remotePolicyProvider(call.arguments as String));
+      }
+      return null;
+    }
     if (call.method == 'playbackChanged') {
       if (container == null || runtime.restoring.value) return null;
       refreshPlaybackViews(
@@ -197,6 +203,7 @@ void refreshPlaybackViews(
   container.read(embyOfflineProvider).request();
   for (final id in sourceIds.toSet()) {
     container.invalidate(embyVideoContentProvider(id));
+    container.invalidate(remotePolicyProvider(id));
   }
 }
 

@@ -136,6 +136,42 @@ void main() {
     await server.close();
   });
 
+  for (final paused in [false, true]) {
+    test(
+      'disconnect and late EOF retain a retryable checkpoint (paused=$paused)',
+      () async {
+        final film = id('film');
+        await player.open(film);
+        final engine = engines.single;
+        const position = Duration(seconds: 47);
+        engine.emit(position: position, playing: !paused);
+        engine.emit(
+          position: Duration.zero,
+          playing: false,
+          completed: true,
+          error: 'network',
+        );
+        engine.emit(position: const Duration(seconds: 100), completed: true);
+        await waitFor(() => player.error != null);
+        expect(player.clock.position, position);
+        expect(player.clock.completed, isFalse);
+        failNextOpen = true;
+        await player.open(film);
+        expect(player.error, isNotNull);
+        expect((await records.read(film)).position, position);
+        expect((await records.read(film)).watched, isFalse);
+        failNextOpen = false;
+        server.validToken = 'expired';
+        await player.open(film);
+        expect(player.error, isNull);
+        expect(engines.last.openedAt, position);
+        expect(player.clock.playing, !paused);
+        expect(server.loginCount, 2);
+        expect(reports('Stopped').single['PositionTicks'], 470000000);
+      },
+    );
+  }
+
   test('prepares fresh proxy stream, refreshes expired auth, keeps URL out of SQLite', () async {
     server.validToken = 'expired';
     await player.open(id('film'));

@@ -15,6 +15,9 @@ final homeSearchSourceProvider = FutureProvider.autoDispose
     .family<List<HomeVideo>, HomeSearchQuery>((ref, key) {
       final sources = ref.watch(sourceRepositoryProvider);
       ref.watch(
+        homePlaybackRevisionsProvider.select((values) => values[key.sourceId]),
+      );
+      ref.watch(
         sourceChangesProvider.select(
           (_) => sources.sourceViewRevision(key.sourceId),
         ),
