@@ -34,12 +34,13 @@ def permissions(app):
 
 
 def check_signature(app, repair):
-    # Level 1 reports the modified nested path used by the repair guard.
     args = ["codesign", "--verify", "--deep", "--strict", "--verbose=1", app]
     result = subprocess.run(args, capture_output=True, text=True)
     if result.returncode:
-        errors = [line for line in result.stderr.splitlines() if not line.startswith("--")]
-        print(result.stderr, file=sys.stderr)
+        # codesign can write the failure to stderr and the modified path to stdout.
+        lines = result.stderr.splitlines() + result.stdout.splitlines()
+        errors = [line for line in lines if not line.startswith("--")]
+        print("\n".join(errors), file=sys.stderr)
         expected = [f"{app}: nested code is modified or invalid",
                     f"file modified: {app / FRAMEWORK}"]
         if not repair or errors != expected:
