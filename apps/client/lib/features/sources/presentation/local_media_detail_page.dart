@@ -43,10 +43,12 @@ import '../../library/presentation/local_video_actions.dart';
 class LocalMediaDetailPage extends ConsumerStatefulWidget {
   const LocalMediaDetailPage({
     required this.identity,
+    this.seriesTarget,
     this.manualCollectionId,
     super.key,
   });
   final MediaIdentity identity;
+  final Future<MediaIdentity> Function()? seriesTarget;
   final String? manualCollectionId;
   @override
   ConsumerState<LocalMediaDetailPage> createState() =>
@@ -248,6 +250,7 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
                       _inset(
                         _DetailHero(
                           source: source,
+                          seriesTarget: widget.seriesTarget,
                           item: item,
                           detail: extras?.asData?.value.detail,
                           tmdb: tmdbValue,
@@ -860,6 +863,7 @@ class _DetailSkeletonBlock extends StatelessWidget {
 class _DetailHero extends ConsumerWidget {
   const _DetailHero({
     required this.source,
+    this.seriesTarget,
     required this.item,
     this.detail,
     this.tmdb,
@@ -867,6 +871,7 @@ class _DetailHero extends ConsumerWidget {
     this.manualCollectionId,
   });
   final MediaSource source;
+  final Future<MediaIdentity> Function()? seriesTarget;
   final IndexedMedia item;
   final EmbyDetail? detail;
   final TmdbMetadata? tmdb;
@@ -1103,6 +1108,7 @@ class _DetailHero extends ConsumerWidget {
             children: [
               _PlaybackButton(
                 item: item,
+                seriesTarget: seriesTarget,
                 enabled:
                     source.kind.isDirectorySource ||
                     source.kind.isRemoteVideoSource ||
@@ -1745,7 +1751,12 @@ class _EpisodeRow extends ConsumerWidget {
 }
 
 class _PlaybackButton extends ConsumerStatefulWidget {
-  const _PlaybackButton({required this.item, required this.enabled});
+  const _PlaybackButton({
+    required this.item,
+    required this.enabled,
+    this.seriesTarget,
+  });
+  final Future<MediaIdentity> Function()? seriesTarget;
   final IndexedMedia item;
   final bool enabled;
   @override
@@ -1761,17 +1772,24 @@ class _PlaybackButtonState extends ConsumerState<_PlaybackButton> {
       var identity = widget.item.identity;
       if (widget.item.isSeries) {
         await prepareEmbySeries(ref, [identity]);
-        final repository = ref.read(sourceRepositoryProvider);
-        final seasons = await repository.seasons(identity);
-        if (seasons.isEmpty) throw const SourceFailure('此媒体没有可播放文件。');
-        final episodes = await repository.episodes(
-          identity,
-          seasonNumber: seasons.first.number,
-          limit: 1,
-        );
-        if (episodes.items.isEmpty) throw const SourceFailure('此媒体没有可播放文件。');
-        identity = episodes.items.first.identity;
+        if (!mounted) return;
+        final resolve = widget.seriesTarget;
+        if (resolve != null) {
+          identity = await resolve();
+        } else {
+          final repository = ref.read(sourceRepositoryProvider);
+          final seasons = await repository.seasons(identity);
+          if (seasons.isEmpty) throw const SourceFailure('此媒体没有可播放文件。');
+          final episodes = await repository.episodes(
+            identity,
+            seasonNumber: seasons.first.number,
+            limit: 1,
+          );
+          if (episodes.items.isEmpty) throw const SourceFailure('此媒体没有可播放文件。');
+          identity = episodes.items.first.identity;
+        }
       }
+      if (!mounted) return;
       await ref.read(playbackLauncherProvider).open(identity);
     } catch (error) {
       if (mounted) {

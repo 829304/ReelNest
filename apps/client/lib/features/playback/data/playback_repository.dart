@@ -138,7 +138,7 @@ class PlaybackRepository {
     }
     await markWatched(ids, false, publishTrakt: publishTrakt);
   });
-  Future<void> save(
+  Future<bool> save(
     MediaIdentity identity, {
     required Duration position,
     required Duration duration,
@@ -148,16 +148,16 @@ class PlaybackRepository {
     double watchedThreshold = .9,
   }) async {
     // Unknown clocks must not erase a previously saved resume point.
-    if (duration <= Duration.zero || position < Duration.zero) return;
+    if (duration.inMilliseconds <= 0 || position < Duration.zero) return false;
     final progress = position.inMilliseconds / duration.inMilliseconds;
-    await database.transaction(() async {
+    return database.transaction(() async {
       if (historyEpoch != null &&
           historyEpoch != await this.historyEpoch(identity)) {
-        return;
+        return false;
       }
       final updatedAt =
           (playedAt ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
-      await database.customStatement(
+      final changed = await database.customUpdate(
         '''
       INSERT INTO playback_states(source_id, local_id, position_ms, duration_ms, watched, last_played_at)
       SELECT source_id, local_id, ?, ?, ?, ? FROM media
@@ -167,21 +167,24 @@ class PlaybackRepository {
         watched = MAX(playback_states.watched, excluded.watched),
         last_played_at = excluded.last_played_at
     ''',
-        [
-          position.inMilliseconds,
-          duration.inMilliseconds,
-          autoMarkWatched &&
-                  progress >=
-                      (watchedThreshold.isFinite
-                          ? watchedThreshold.clamp(0, 1)
-                          : .9)
-              ? 1
-              : 0,
-          updatedAt,
-          identity.sourceId,
-          identity.localId,
+        variables: [
+          Variable(position.inMilliseconds),
+          Variable(duration.inMilliseconds),
+          Variable(
+            autoMarkWatched &&
+                    progress >=
+                        (watchedThreshold.isFinite
+                            ? watchedThreshold.clamp(0, 1)
+                            : .9)
+                ? 1
+                : 0,
+          ),
+          Variable(updatedAt),
+          Variable(identity.sourceId),
+          Variable(identity.localId),
         ],
       );
+      if (changed == 0) return false;
       await database.customStatement(
         '''INSERT INTO media_activity(source_id, local_id, updated_at)
          SELECT source_id, local_id, ? FROM media
@@ -190,6 +193,7 @@ class PlaybackRepository {
         [updatedAt, identity.sourceId, identity.localId],
       );
       await _markLocalTrace(identity);
+      return true;
     });
   }
 }

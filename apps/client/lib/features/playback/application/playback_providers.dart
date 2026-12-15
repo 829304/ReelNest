@@ -25,6 +25,22 @@ final playbackRecordProvider = FutureProvider.autoDispose
       return ref.watch(playbackRepositoryProvider).read(id);
     });
 
+// Only cards for the currently playing item need a separate SQLite read.
+final playbackCheckpointProvider =
+    NotifierProvider<PlaybackCheckpoint, MediaIdentity?>(
+      PlaybackCheckpoint.new,
+    );
+
+class PlaybackCheckpoint extends Notifier<MediaIdentity?> {
+  @override
+  MediaIdentity? build() => null;
+
+  void refresh(MediaIdentity id) {
+    ref.invalidate(playbackRecordProvider(id));
+    state = id;
+  }
+}
+
 abstract interface class PlaybackLauncher {
   Future<void> open(MediaIdentity identity);
 }

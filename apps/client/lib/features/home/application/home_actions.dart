@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../ui/widgets/app_feedback.dart';
+import '../../../domain/media_source.dart';
 
 import '../../playback/application/playback_providers.dart';
 import '../../playback/application/marker_analysis_providers.dart';
@@ -22,6 +23,13 @@ String homeDetailLocation(HomeVideo video) => Uri(
     base64Url.encode(utf8.encode(video.item.identity.localId)),
   ],
 ).toString();
+
+Future<MediaIdentity> homeSeriesTarget(WidgetRef ref, MediaIdentity id) async {
+  final home = ref.read(homeRepositoryProvider);
+  final threshold = await ref.read(homeThresholdProvider.future);
+  await home.ensurePublic(id);
+  return home.playbackTarget(id, threshold);
+}
 
 Future<void> homeVideoAction(
   BuildContext context,
@@ -44,14 +52,7 @@ Future<void> homeVideoAction(
           await prepareEmbySeries(ref, [id]);
           if (!context.mounted) return;
         }
-        var target = id;
-        if (item.isSeries) {
-          final threshold = await ref.read(homeThresholdProvider.future);
-          if (!context.mounted) return;
-          target = await ref
-              .read(homeRepositoryProvider)
-              .playbackTarget(id, threshold);
-        }
+        final target = item.isSeries ? await homeSeriesTarget(ref, id) : id;
         if (context.mounted) {
           await ref.read(playbackLauncherProvider).open(target);
         }

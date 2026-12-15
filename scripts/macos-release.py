@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import platform
 import plistlib
 import subprocess
 import sys
@@ -63,12 +64,12 @@ def check_signature(app, repair):
     return values
 
 
-def smoke(entitlements):
+def smoke(app, entitlements):
     # Reuse only this dedicated smoke-test container. Never open the user's app.
     identifier = BUNDLE + ".qa.releasesmoke"
     with tempfile.TemporaryDirectory(prefix="reelnest-smoke-") as tmp:
         copy = Path(tmp).resolve() / "ReelNestSmoke.app"
-        run("ditto", APP, copy)
+        run("ditto", app, copy)
         plist = copy / "Contents/Info.plist"
         info = plistlib.loads(plist.read_bytes())
         info["CFBundleIdentifier"] = identifier
@@ -79,15 +80,45 @@ def smoke(entitlements):
             "--entitlements", grants, copy)
         if check_signature(copy, False) != entitlements:
             raise SystemExit("Smoke copy has different entitlements.")
-        if digest(copy / FRAMEWORK / "App") != digest(APP / FRAMEWORK / "App"):
+        if digest(copy / FRAMEWORK / "App") != digest(app / FRAMEWORK / "App"):
             raise SystemExit("Smoke copy has different AOT code.")
         run("swift", ROOT / "scripts/macos-smoke.swift", copy, identifier, timeout=90)
+
+
+def package(arch, grants, launch):
+    output = CLIENT / "build/macos/packages"
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        archive = Path(tmp) / f"ReelNest-macos-{arch}.zip"
+        # ditto preserves framework symlinks and the original signed slices.
+        run("ditto", "--arch", arch, "-c", "-k", "--keepParent", APP, archive)
+        extracted = Path(tmp) / APP.name
+        run("ditto", "-x", "-k", archive, tmp)
+        if check_signature(extracted, False) != grants:
+            raise SystemExit("Package has different entitlements.")
+        size = 0
+        for path in extracted.rglob("*"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            size += path.stat().st_size
+            with path.open("rb") as binary:
+                if binary.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                    continue
+            if run("lipo", "-archs", path, capture_output=True, text=True).stdout.strip() != arch:
+                raise SystemExit(f"Unexpected architecture in {path}")
+        if launch and arch == platform.machine():
+            smoke(extracted, grants)
+        target = output / archive.name
+        archive.replace(target)
+        print(f"{target}  ZIP {target.stat().st_size / 1e6:.2f} MB  app {size / 1e6:.2f} MB")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Use cached pub packages")
     parser.add_argument("--smoke", action="store_true", help="Launch an isolated copy")
+    parser.add_argument("--package", nargs="+", choices=("arm64", "x86_64"),
+                        help="Export verified single-architecture ZIPs from the universal build")
     parser.add_argument("--repair-adhoc", action="store_true",
                         help="Repair only a stale local App.framework seal")
     args = parser.parse_args()
@@ -108,7 +139,9 @@ def main():
     for file in [APP / "Contents/MacOS/ReelNest", APP / FRAMEWORK / "App"]:
         print("SHA256", digest(file), file.relative_to(APP), flush=True)
     if args.smoke:
-        smoke(grants)
+        smoke(APP, grants)
+    for arch in dict.fromkeys(args.package or []):
+        package(arch, grants, args.smoke)
 
 
 if __name__ == "__main__":

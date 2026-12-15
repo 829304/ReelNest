@@ -18,6 +18,7 @@ class PlaybackProgress {
     this.emby, {
     required this.remoteReportInterval,
     required this.onChange,
+    this.onCheckpoint,
   });
 
   final PlaybackRepository records;
@@ -25,6 +26,8 @@ class PlaybackProgress {
   final EmbyConnectionRepository? emby;
   final Duration remoteReportInterval;
   final void Function() onChange;
+  final void Function(MediaIdentity)? onCheckpoint;
+  (Duration, Duration)? _lastCheckpoint;
   IndexedMedia? _item;
   PlaybackTrace? _trace;
   bool _transcoding = false;
@@ -47,6 +50,7 @@ class PlaybackProgress {
     PlaybackTrace? trace,
   }) {
     _item = item;
+    _lastCheckpoint = null;
     _trace = trace;
     _historyEpoch = historyEpoch;
     _playSessionId = playSessionId;
@@ -178,22 +182,30 @@ class PlaybackProgress {
       return Future.value();
     }
     final next = _writes.then((_) async {
+      final position = completed || value.completed
+          ? value.duration
+          : value.position;
       try {
-        await records.save(
+        final committed = await records.save(
           identity,
-          position: completed || value.completed
-              ? value.duration
-              : value.position,
+          position: position,
           duration: value.duration,
           historyEpoch: epoch,
           autoMarkWatched: autoMarkWatched,
           watchedThreshold: await preferences.watchedThreshold,
         );
         saveError = null;
+        if (!committed) return;
       } catch (error, stack) {
         trace?.failure('checkpoint_failed', error, stack);
         saveError = '播放进度保存失败，请检查本地索引。';
         onChange();
+        return;
+      }
+      final checkpoint = (position, value.duration);
+      if (checkpoint != _lastCheckpoint) {
+        _lastCheckpoint = checkpoint;
+        onCheckpoint?.call(identity);
       }
     });
     _writes = next;

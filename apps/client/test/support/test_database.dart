@@ -9,7 +9,7 @@ import 'package:reelnest/storage/library_database.dart';
 
 /// Each caller owns a fresh database. Close the repository after its consumers.
 LibraryDatabase memoryLibraryDatabase({QueryInterceptor? interceptor}) {
-  final executor = NativeDatabase.memory();
+  final executor = NativeDatabase.memory(setup: LibraryDatabase.setup);
   return LibraryDatabase(
     interceptor == null ? executor : executor.interceptWith(interceptor),
   );

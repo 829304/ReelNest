@@ -124,12 +124,11 @@ Future<void> bootstrap(List<String> arguments) async {
       }
       return null;
     }
-    if (call.method == 'playbackChanged') {
-      if (container == null || runtime.restoring.value) return null;
-      refreshPlaybackViews(
-        container,
-        List<String>.from((call.arguments as Map)['sourceIds'] as List),
-      );
+    if (call.method == 'playbackCheckpoint' ||
+        call.method == 'playbackChanged') {
+      if (container != null && !runtime.restoring.value) {
+        handlePlaybackChange(container, call);
+      }
       return null;
     }
     throw UnsupportedError('Unknown main window method');
@@ -191,12 +190,28 @@ class _MainWindowView extends StatelessWidget {
   );
 }
 
+void handlePlaybackChange(ProviderContainer container, MethodCall call) {
+  final payload = call.arguments as Map;
+  if (call.method == 'playbackCheckpoint') {
+    container.read(playbackCheckpointProvider.notifier).refresh((
+      sourceId: payload['sourceId'] as String,
+      localId: payload['localId'] as String,
+    ));
+  } else if (call.method == 'playbackChanged') {
+    refreshPlaybackViews(
+      container,
+      List<String>.from(payload['sourceIds'] as List),
+    );
+  }
+}
+
 /// Player windows commit to the shared database through their own engine.
 /// Reload the affected source snapshots as well as individual resume records.
 void refreshPlaybackViews(
   ProviderContainer container,
   Iterable<String> sourceIds,
 ) {
+  container.invalidate(playbackCheckpointProvider);
   container.invalidate(playbackRecordProvider);
   container.invalidate(markerAnalysisEligibilityProvider);
   container.read(homePlaybackRevisionsProvider.notifier).refresh(sourceIds);

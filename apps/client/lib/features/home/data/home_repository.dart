@@ -21,26 +21,18 @@ class HomeRepository {
   // Only decoded search documents are retained, never database/worker handles.
   final _searchIndexes = <String, _CachedSearchIndex>{};
   static const _maxSearchDocuments = 50000;
-  static const _maxSearchCharacters = 8 * 1024 * 1024;
+  static const _maxDocumentCharacters = 8 * 1024 * 1024;
+  static const _maxSearchCharacters = 24 * 1024 * 1024;
+  static const _maxFormCharacters = 64 * 1024 * 1024;
 
-  Future<(int, int)> _searchRevision() async {
-    final row = await sources.database
-        .customSelect(
-          'SELECT total_changes() AS local_revision, data_version AS external_revision FROM pragma_data_version',
-        )
-        .getSingle();
-    return (
-      row.read<int>('local_revision'),
-      row.read<int>('external_revision'),
-    );
-  }
+  Future<int> _searchRevision() => sources.database
+      .customSelect('SELECT revision FROM home_search_revision WHERE id=1')
+      .map((row) => row.read<int>('revision'))
+      .getSingle();
 
   void _retainSearchIndex(String id, _CachedSearchIndex index) {
     _searchIndexes.remove(id);
-    if (index.documents.length > _maxSearchDocuments ||
-        index.characters > _maxSearchCharacters) {
-      return;
-    }
+    if (!index.cacheable) return;
     _searchIndexes[id] = index;
     while (_searchIndexes.length > 4 ||
         _searchIndexes.values.fold(0, (n, e) => n + e.documents.length) >
@@ -48,6 +40,15 @@ class HomeRepository {
         _searchIndexes.values.fold(0, (n, e) => n + e.characters) >
             _maxSearchCharacters) {
       _searchIndexes.remove(_searchIndexes.keys.first);
+    }
+    var remaining = _maxFormCharacters;
+    for (final cached in _searchIndexes.values.toList().reversed) {
+      final size = cached.forms?.characters ?? 0;
+      if (size > remaining) {
+        cached.forms = null;
+      } else {
+        remaining -= size;
+      }
     }
   }
 
@@ -65,16 +66,21 @@ class HomeRepository {
 
   // Do not join details or read a complete connector snapshot. This projection
   // stays in SQLite; only bounded card rows/grouped counts cross to Dart.
-  String get _scope =>
-      '''WITH RECURSIVE blocked(local_id) AS (
+  static const _blocked = '''WITH RECURSIVE blocked(local_id) AS (
     SELECT local_id FROM media WHERE source_id = ? AND type IN ('private','privateCollection','photo')
     UNION SELECT child.local_id FROM media child INDEXED BY media_parent JOIN blocked parent
       ON child.parent_id = parent.local_id WHERE child.source_id = ?
-  ), scope AS NOT MATERIALIZED (
-    SELECT $_videoColumns FROM media m $_videoJoins
-    WHERE m.source_id = ? AND m.type NOT IN ('music','photo','private','privateCollection')
+  )''';
+
+  // Reuse bindings across narrow projections of the same source.
+  static const _visible = '''m.source_id = ?3 AND m.type NOT IN ('music','photo','private','privateCollection')
       AND m.local_id NOT IN (SELECT local_id FROM blocked)
-      AND (? = '[]' OR json_extract(r.value,'\$.libraryId') IN (SELECT value FROM json_each(?)))
+      AND (?4 = '[]' OR json_extract(r.value,'\$.libraryId') IN (SELECT value FROM json_each(?5)))''';
+  static const _remoteJoin =
+      'LEFT JOIN remote_media_metadata r USING(source_id,local_id)';
+  static const _scope =
+      '''$_blocked, scope AS NOT MATERIALIZED (
+    SELECT $_videoColumns FROM media m $_videoJoins WHERE $_visible
   )''';
 
   static const _videoColumns =
@@ -85,7 +91,8 @@ class HomeRepository {
       COALESCE(json_extract(r.value,'\$.favorite'), f.value = 'true',0) AS favorite,
       COALESCE(json_extract(r.value,'\$.rating'),json_extract(lm.value,'\$.candidate.rating'),json_extract(lt.value,'\$.candidate.rating')) AS metadata_rating,
       MAX(COALESCE(json_extract(r.value,'\$.rating'),json_extract(lm.value,'\$.candidate.rating'),json_extract(lt.value,'\$.candidate.rating'),0),COALESCE(p.user_rating * 2,0)) AS score,
-      COALESCE(s.position_ms,json_extract(r.value,'\$.positionMs'),0) AS position_ms,
+      $_playbackColumns''';
+  static const _playbackColumns = '''COALESCE(s.position_ms,json_extract(r.value,'\$.positionMs'),0) AS position_ms,
       COALESCE(s.duration_ms,json_extract(r.value,'\$.durationMs'),0) AS duration_ms,
       CASE WHEN t.key IS NULL THEN json_extract(r.value,'\$.playedPercentage') / 100.0 END AS reported_progress,
       COALESCE(s.watched,json_extract(r.value,'\$.watched'),0) AS watched,
@@ -94,14 +101,17 @@ class HomeRepository {
 
   static const _videoJoins =
       '''
-    LEFT JOIN remote_media_metadata r USING(source_id,local_id)
+    $_remoteJoin
     LEFT JOIN local_movie_metadata lm USING(source_id,local_id)
     LEFT JOIN local_series_metadata lt USING(source_id,local_id)
     LEFT JOIN media_activity a USING(source_id,local_id)
     LEFT JOIN media_library_preferences p USING(source_id,local_id)
-    LEFT JOIN playback_states s USING(source_id,local_id)
-    LEFT JOIN player_preferences t ON t.key = '${PlaybackRepository.localTracePrefix}' || json_array(m.source_id,m.local_id)
+    $_playbackJoins
     LEFT JOIN player_preferences f ON f.key = 'library.favorite.' || json_array(m.source_id,m.local_id)''';
+  static const _playbackJoins =
+      '''LEFT JOIN playback_states s USING(source_id,local_id)
+    LEFT JOIN player_preferences t ON t.key = '${PlaybackRepository.localTracePrefix}' || json_array(m.source_id,m.local_id)
+    ''';
 
   static const _publicVideoFrom = '''FROM sources src
     CROSS JOIN media m INDEXED BY media_parent ON m.source_id = src.id''';
@@ -213,7 +223,7 @@ class HomeRepository {
   static const _progress =
       'CASE WHEN duration_ms > 0 THEN 1.0 * position_ms / duration_ms ELSE COALESCE(reported_progress,0) END';
   static const _recency =
-      'COALESCE(last_played_at,activity_updated_at,modified)';
+      'COALESCE(last_played_at,activity_updated_at,created_at)';
 
   /// Recommendation scoring needs all public top-level candidates, never all
   /// episodes/details. Transfer and decode this projection off the UI isolate.
@@ -247,48 +257,66 @@ class HomeRepository {
       final source = await sources.source(sourceId, includeCounts: false);
       cancellation.check();
       if (!accepts(source) || homeSearchScope(source) != scope) return [];
-      // total_changes observes this connection's writes, data_version observes
-      // other connections (including the player window). Do not rely only on
-      // UI notifications: detail caching and direct writes must expire the index.
+      // Rolled-back revisions can be reused by a later commit. Keep
+      // uncommitted snapshots out of the shared cache in both directions.
+      final cacheable = !sources.database.inTransaction;
       final revision = await _searchRevision();
-      _searchIndexes.removeWhere((_, value) => value.revision != revision);
-      var index = _searchIndexes[sourceId];
+      if (cacheable) {
+        _searchIndexes.removeWhere((_, value) => value.revision != revision);
+      }
+      var index = cacheable ? _searchIndexes[sourceId] : null;
       if (index == null || index.scope != scope) {
-        final rows = await sources.database.customSelect('''$_scope
-        SELECT scope.*, d.value AS details FROM scope
+        // Keep public episodes in the same SQLite snapshot as their parent.
+        // Only transfer searchable fields, not a full card per episode.
+        final rows = await sources.database.customSelect('''$_scope,
+        episodes AS (
+          SELECT m.parent_id, COUNT(*) AS episode_count, json_group_array(json_array(
+            m.season_number,m.episode_number,m.title,m.original_title,m.overview,m.year,
+            json_extract(r.value,'\$.artist'),json_extract(r.value,'\$.album'),
+            json_extract(r.value,'\$.externalId'),json_extract(r.value,'\$.videoCodec'),
+            json_extract(r.value,'\$.audioCodec'),json_extract(r.value,'\$.resolution'),
+            json_extract(r.value,'\$.genres')
+          )) AS fields
+          FROM media m $_remoteJoin
+          WHERE m.type='episode' AND m.parent_id IS NOT NULL AND $_visible
+          GROUP BY m.parent_id
+        )
+        SELECT scope.*, d.value AS details, episodes.fields AS episode_fields, episodes.episode_count FROM scope
         LEFT JOIN remote_media_details d USING(source_id,local_id)
-        ORDER BY local_id
+        LEFT JOIN episodes ON episodes.parent_id=scope.local_id
+        WHERE scope.type!='episode' ORDER BY scope.local_id
       ''', variables: _variables(source)).get();
         cancellation.check();
         final data = rows.map((r) => r.data).toList();
-        final documents = data.length > 180
+        final useWorker =
+            data.length > 180 ||
+            data.fold<int>(
+                  data.length,
+                  (n, row) => n + (row['episode_count'] as int? ?? 0),
+                ) >
+                180;
+        final documents = useWorker
             ? await runHomeSearchWorker(_indexWork(data, source), cancellation)
             : _buildSearchIndex(data, source);
-        index = _CachedSearchIndex(
-          scope,
-          revision,
-          documents,
-          data.length > 180,
-        );
+        index = _CachedSearchIndex(scope, revision, documents, useWorker);
       }
       cancellation.check();
-      final documents = index.documents;
-      // A single series can contain thousands of episode search fields. Preserve
-      // the original row-based worker threshold after projecting to root items.
-      final results = index.useWorker
-          ? await runHomeSearchWorker(
-              _filterWork(documents, query),
-              cancellation,
-            )
-          : _filterSearchIndex(documents, query);
+      final result = await index.filter(
+        query.trim().toLowerCase(),
+        cancellation,
+      );
       cancellation.check();
       final current = await sources.source(sourceId, includeCounts: false);
       final latest = await _searchRevision();
       cancellation.check();
       if (!accepts(current) || homeSearchScope(current) != scope) return [];
       if (latest != revision) continue;
-      _retainSearchIndex(sourceId, index);
-      return results;
+      if (result.builtForms) {
+        index.forms = result.forms;
+        index.formsTooLarge = result.forms == null;
+      }
+      if (cacheable) _retainSearchIndex(sourceId, index);
+      return result.videos;
     }
     throw const SourceFailure('媒体索引正在更新，请稍后重试搜索。');
   }
@@ -325,12 +353,15 @@ class HomeRepository {
     final rows = await sources.database
         .customSelect(
           '''$_scope
-      SELECT type, parent_id IS NOT NULL AS child,
+      SELECT type, 0 AS child,
         json_extract(remote_metadata,'\$.libraryName') AS library_name,
         json_extract(remote_metadata,'\$.collectionType') AS collection_type,
         json_extract(remote_metadata,'\$.genres') AS genres,
         watched = 1 OR $_progress >= ? AS finished, COUNT(*) AS count
-      FROM scope GROUP BY type,child,library_name,collection_type,genres,finished
+      FROM scope WHERE parent_id IS NULL GROUP BY type,library_name,collection_type,genres,finished
+      UNION ALL
+      SELECT NULL,1,NULL,NULL,NULL,NULL,COUNT(*) FROM media m $_remoteJoin
+      WHERE m.parent_id IS NOT NULL AND $_visible
     ''',
           variables: [..._variables(source), Variable(threshold)],
         )
@@ -339,8 +370,12 @@ class HomeRepository {
     return data.length > 180 ? Isolate.run(() => _stats(data)) : _stats(data);
   }
 
-  /// Offsets advance through classified exclusions as well as visible cards.
+  static const _titleOrder = 'title COLLATE library_title,local_id';
+  static const _episodeOrder =
+      'COALESCE(season_number,0),COALESCE(episode_number,0),$_titleOrder';
+
   /// View-more uses the same query/order, never a truncated cached snapshot.
+  /// Offsets advance through classified exclusions as well as visible cards.
   Future<HomeVideoPage> page(
     String sourceId,
     HomeCollection collection, {
@@ -349,7 +384,7 @@ class HomeRepository {
     double threshold = .9,
   }) async {
     final source = await sources.source(sourceId, includeCounts: false);
-    if (!accepts(source)) {
+    if (limit <= 0 || !accepts(source)) {
       return HomeVideoPage(const [], nextOffset: offset, hasMore: false);
     }
     final seriesKeys =
@@ -358,9 +393,10 @@ class HomeRepository {
         ? await _seriesKeys(source)
         : null;
     final items = <HomeVideo>[];
-    var position = offset, more = true;
-    while (items.length < limit && more) {
-      final take = (limit - items.length).clamp(1, 64);
+    var position = offset;
+    // Look ahead to the next visible card, keeping its offset for the next page.
+    final take = (limit + 1).clamp(1, 64);
+    while (true) {
       final predicate = switch (collection) {
         HomeCollection.seriesRecommendations || HomeCollection.highRated =>
           throw ArgumentError('Recommendations use the daily board projection'),
@@ -378,19 +414,23 @@ class HomeRepository {
         HomeCollection.continueWatching => 'COALESCE(last_played_at,0) DESC',
         HomeCollection.recentlyPlayed => '$_recency DESC',
         HomeCollection.watchlist =>
-          'score DESC, COALESCE(activity_updated_at,modified) DESC',
+          'score DESC, COALESCE(activity_updated_at,created_at) DESC',
         HomeCollection.favorites => '$_recency DESC, score DESC',
         HomeCollection.recentSeries =>
-          'COALESCE(activity_updated_at,modified) DESC',
+          'COALESCE(activity_updated_at,created_at) DESC',
       };
       // Window rank follows MediaHierarchyPolicy, including special/missing
       // seasons. Next up is after the *last* finished episode, never episode+1.
       final next = collection == HomeCollection.continueWatching
-          ? ''', ordered AS (
+          ? ''', episode_state AS NOT MATERIALIZED (
+        SELECT m.local_id,m.parent_id,m.season_number,m.episode_number,m.title,$_playbackColumns
+        FROM media m $_remoteJoin $_playbackJoins
+        WHERE m.parent_id IS NOT NULL AND m.type='episode' AND $_visible
+      ), ordered AS (
         SELECT local_id, parent_id,
-          ROW_NUMBER() OVER (PARTITION BY parent_id ORDER BY COALESCE(season_number,0),COALESCE(episode_number,0),title COLLATE NOCASE,local_id) AS n,
+          ROW_NUMBER() OVER (PARTITION BY parent_id ORDER BY $_episodeOrder) AS n,
           watched = 1 OR $_progress >= ? AS finished
-        FROM scope WHERE parent_id IS NOT NULL AND type = 'episode'
+        FROM episode_state
       ), last_finished AS (SELECT parent_id, MAX(n) AS n FROM ordered WHERE finished GROUP BY parent_id),
       next_ids AS (SELECT o.local_id FROM ordered o JOIN last_finished l ON o.parent_id=l.parent_id AND o.n=l.n+1 WHERE NOT o.finished)
       '''
@@ -401,7 +441,8 @@ class HomeRepository {
       final candidates = next.isEmpty
           ? ''
           : ''', candidates AS (
-        SELECT * FROM scope WHERE ($predicate) OR local_id IN (SELECT local_id FROM next_ids)
+        SELECT * FROM scope WHERE $predicate
+        UNION ALL SELECT * FROM scope WHERE local_id IN (SELECT local_id FROM next_ids)
       ), preferred AS (
         SELECT local_id FROM candidates WHERE type = 'episode' OR
           json_array(type,json_extract(remote_metadata,'\$.libraryName'),json_extract(remote_metadata,'\$.collectionType'),json_extract(remote_metadata,'\$.genres')) IN (SELECT value FROM json_each(?))
@@ -413,7 +454,7 @@ class HomeRepository {
           .customSelect(
             '''$_scope $next $candidates
         SELECT * FROM $from WHERE ($filter)
-        ORDER BY $order, title COLLATE NOCASE,local_id LIMIT ? OFFSET ?
+        ORDER BY $order, $_titleOrder LIMIT ? OFFSET ?
       ''',
             variables: [
               ..._variables(source),
@@ -424,22 +465,29 @@ class HomeRepository {
             ],
           )
           .get();
-      position += rows.length;
-      more = rows.length == take;
       for (final row in rows) {
+        position++;
         final video = _homeVideo(row.data, source);
         if (video.item.displayType == 'music') continue;
         if (collection == HomeCollection.recentSeries &&
             !HomeVideoPolicy.seriesTypes.contains(video.item.displayType)) {
           continue;
         }
+        if (items.length == limit) {
+          return HomeVideoPage(
+            List.unmodifiable(items),
+            nextOffset: position - 1,
+            hasMore: true,
+          );
+        }
         items.add(video);
       }
+      if (rows.length < take) break;
     }
     return HomeVideoPage(
       List.unmodifiable(items),
       nextOffset: position,
-      hasMore: more,
+      hasMore: false,
     );
   }
 
@@ -481,7 +529,7 @@ class HomeRepository {
           '''$_scope
       SELECT local_id,watched,position_ms,duration_ms,last_played_at,$_progress AS progress FROM scope
       WHERE parent_id = ? AND type = 'episode'
-      ORDER BY COALESCE(season_number,0),COALESCE(episode_number,0),title COLLATE NOCASE,local_id
+      ORDER BY $_episodeOrder
     ''',
           variables: [..._variables(source), Variable(series.localId)],
         )
@@ -691,32 +739,29 @@ List<_SearchDocument> _buildSearchIndex(
     item.remote?.audioCodec,
     item.remote?.resolution,
   ];
-  // Keep one copy of shared series fields and release each decoded episode
-  // after extracting its search terms. Root rows are decoded below only once.
-  final children = <String, Set<String?>>{};
-  for (final row in rows) {
-    if (row['type'] != 'episode') continue;
-    final child = SourceRepository.decodeIndexedRow(row);
-    if (child.parentId != null) {
-      (children[child.parentId!] ??= {}).addAll([
-        ...terms(child),
-        child.episodeLabel,
-        if (child.seasonNumber != null) '第 ${child.seasonNumber} 季',
-        if (child.episodeNumber != null) '第 ${child.episodeNumber} 集',
-      ]);
-    }
-  }
   final results = <_SearchDocument>[];
   for (final row in rows) {
-    if (row['type'] == 'episode') continue;
     final video = _homeVideo(row, source);
     final item = video.item;
     if (item.displayType == 'music') continue;
-    final fields = [
-      ...terms(item),
-      if (item.remote == null) ...video.genres,
-      ...?children.remove(item.identity.localId),
-    ];
+    final fields = [...terms(item), if (item.remote == null) ...video.genres];
+    if (row['episode_fields'] case final String raw) {
+      final children = <String>{};
+      for (final episode in (jsonDecode(raw) as List).cast<List>()) {
+        final season = episode[0] as int?, number = episode[1] as int?;
+        children.add(IndexedMedia.formatEpisodeLabel(season, number));
+        if (season != null) children.add('第 $season 季');
+        if (number != null) children.add('第 $number 集');
+        for (final field in episode.skip(2)) {
+          if (field is List) {
+            children.addAll(field.cast<String>());
+          } else if (field != null) {
+            children.add(field.toString());
+          }
+        }
+      }
+      fields.addAll(children);
+    }
     final raw = row['details'] as String?;
     if (raw != null) {
       final extra = EmbyDetail.fromJson(
@@ -754,22 +799,113 @@ List<_SearchDocument> _buildSearchIndex(
 }
 
 typedef _SearchDocument = ({HomeVideo video, List<String?> fields});
+typedef _SearchFormsIndex = ({List<String> values, int characters});
 
 class _CachedSearchIndex {
-  _CachedSearchIndex(this.scope, this.revision, this.documents, this.useWorker)
-    : characters = documents.fold(
+  _CachedSearchIndex(
+    this.scope,
+    this.revision,
+    this.documents,
+    this.useWorker,
+  ) {
+    for (final document in documents) {
+      final length = document.fields.fold<int>(
         0,
-        (n, document) =>
-            n + document.fields.fold(0, (n, field) => n + (field?.length ?? 0)),
+        (n, field) => n + (field?.length ?? 0),
       );
+      characters += length;
+      if (length > largestDocument) largestDocument = length;
+    }
+  }
   final String scope;
-  final (int, int) revision;
+  final int revision;
   final List<_SearchDocument> documents;
   final bool useWorker;
-  final int characters;
+  int characters = 0, largestDocument = 0;
+  _SearchFormsIndex? forms;
+  bool formsTooLarge = false;
+  bool get cacheable =>
+      largestDocument <= HomeRepository._maxDocumentCharacters &&
+      characters <= HomeRepository._maxSearchCharacters &&
+      documents.length <= HomeRepository._maxSearchDocuments;
+
+  Future<({List<HomeVideo> videos, bool builtForms, _SearchFormsIndex? forms})>
+  filter(String query, ScanCancellation cancellation) async {
+    if (!useWorker ||
+        !cacheable ||
+        formsTooLarge ||
+        !LibrarySearchMatcher.usesSearchForms(query)) {
+      final videos = useWorker
+          ? await runHomeSearchWorker(
+              _filterWork(documents, query),
+              cancellation,
+            )
+          : _filterSearchIndex(documents, query);
+      return (videos: videos, builtForms: false, forms: null);
+    }
+    final values = forms?.values;
+    final List<int> matches;
+    _SearchFormsIndex? built;
+    if (values == null) {
+      final result = await runHomeSearchWorker(
+        _buildFormsWork(documents, query),
+        cancellation,
+      );
+      built = result.forms;
+      matches = result.matches;
+    } else {
+      matches = await runHomeSearchWorker(
+        _matchFormsWork(values, query),
+        cancellation,
+      );
+    }
+    return (
+      videos: List<HomeVideo>.unmodifiable(
+        matches.map((i) => documents[i].video),
+      ),
+      builtForms: values == null,
+      forms: built,
+    );
+  }
 }
 
 // Factories keep repository, cancellation tokens and cache maps out of workers.
+({_SearchFormsIndex? forms, List<int> matches}) Function() _buildFormsWork(
+  List<_SearchDocument> documents,
+  String query,
+) => () {
+  final values = <String>[];
+  final matches = <int>[];
+  var characters = 0;
+  for (var i = 0; i < documents.length; i++) {
+    final fields = documents[i].fields;
+    if (characters > HomeRepository._maxFormCharacters) {
+      if (LibrarySearchMatcher.matches(query, fields)) matches.add(i);
+      continue;
+    }
+    final text = LibrarySearchMatcher.searchForms(fields);
+    if (text.contains(query)) matches.add(i);
+    characters += text.length;
+    if (characters <= HomeRepository._maxFormCharacters) {
+      values.add(text);
+    } else {
+      values.clear();
+    }
+  }
+  return (
+    matches: matches,
+    forms: values.length == documents.length
+        ? (values: values, characters: characters)
+        : null,
+  );
+};
+
+List<int> Function() _matchFormsWork(List<String> values, String query) =>
+    () => [
+      for (var i = 0; i < values.length; i++)
+        if (values[i].contains(query)) i,
+    ];
+
 List<_SearchDocument> Function() _indexWork(
   List<Map<String, dynamic>> rows,
   MediaSource source,

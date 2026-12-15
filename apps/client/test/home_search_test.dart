@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lpinyin/lpinyin.dart';
+import 'package:reelnest/domain/video_library.dart';
 import 'package:reelnest/api/emby/emby_detail.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -269,12 +271,57 @@ void main() {
         scope: homeSearchScope(source),
         cancellation: ScanCancellation(),
       );
-      expect(await query('Before'), hasLength(1));
+      final before = (await query('Before')).single;
+      await otherDb.customStatement(
+        "INSERT INTO artwork_disk_cache VALUES('poster','external','poster.jpg',1024,1)",
+      );
+      expect((await query('Before')).single, same(before));
       await otherDb.customStatement(
         "UPDATE media SET title='After' WHERE local_id='film'",
       );
       expect(await query('Before'), isEmpty);
       expect(await query('After'), hasLength(1));
+    },
+  );
+
+  test(
+    'poster cache churn preserves spellings across queries and rollback',
+    () async {
+      final db = sources.database;
+      await db.customStatement('''WITH RECURSIVE n(i) AS
+      (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<181)
+      INSERT INTO media(source_id,local_id,title,type,bytes,modified,identity_kind)
+      SELECT 'local','m'||i,'故事'||i,'movie',0,1,'fixture' FROM n''');
+      counter.reads.clear();
+      final first = await search(local, 'gushi');
+      expect(first, hasLength(181));
+      for (final sql in [
+        "INSERT INTO artwork_disk_cache VALUES('p','local','p.jpg',32,1)",
+        "UPDATE artwork_disk_cache SET accessed_at=2 WHERE cache_key='p'",
+        "DELETE FROM artwork_disk_cache WHERE cache_key='p'",
+      ]) {
+        await db.customStatement(sql);
+        expect((await search(local, 'gs')).first, same(first.first));
+      }
+      expect(
+        counter.reads.where((r) => r.sql.contains('d.value AS details')),
+        hasLength(1),
+      );
+      await expectLater(
+        db.transaction(() async {
+          await db.customStatement(
+            "UPDATE media SET title='重庆' WHERE local_id='m1'",
+          );
+          expect(await search(local, 'chongqing'), hasLength(1));
+          throw StateError('rollback');
+        }),
+        throwsStateError,
+      );
+      await db.customStatement(
+        "UPDATE media SET title='北京' WHERE local_id='m1'",
+      );
+      expect(await search(local, 'chongqing'), isEmpty);
+      expect(await search(local, 'beijing'), hasLength(1));
     },
   );
 
@@ -342,6 +389,47 @@ void main() {
       hasLength(2),
     );
   });
+
+  test(
+    'worker spellings preserve field boundaries, order and revisions',
+    () async {
+      await sources.database.customStatement('''WITH RECURSIVE n(i) AS
+      (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<181)
+      INSERT INTO media(source_id,local_id,title,type,bytes,modified,identity_kind)
+      SELECT 'local','f'||i,'Other','movie',0,1,'fixture' FROM n''');
+      for (final id in ['b', 'a']) {
+        await seed(
+          local,
+          id,
+          title: '重慶',
+          original: 'River Delta',
+          overview: '海岸',
+        );
+      }
+      for (final query in [
+        'chongqing',
+        'CQ',
+        'rd',
+        'river delta',
+        '海岸',
+        'haian',
+      ]) {
+        final hits = await search(local, query);
+        expect(hits.map((v) => v.item.identity.localId), [
+          'a',
+          'b',
+        ], reason: query);
+      }
+      for (final query in ['qingriver', 'qingcq', 'deltahai']) {
+        expect(await search(local, query), isEmpty, reason: query);
+      }
+      await sources.database.customStatement(
+        "UPDATE media SET title='北京' WHERE local_id='a'",
+      );
+      expect((await search(local, 'cq')).single.item.identity.localId, 'b');
+      expect((await search(local, 'bj')).single.item.identity.localId, 'a');
+    },
+  );
 
   test(
     'Chinese, original title, English initials, pinyin, year and overview',
@@ -451,6 +539,72 @@ void main() {
       );
     }
   });
+
+  test('long traditional and polyphonic fields follow the dictionary', () {
+    for (final field in ['重慶銀行行長', '朝陽區長安街', '音樂會與快樂的旅行', '南京市長江大橋']) {
+      final text = field * 10;
+      final words = PinyinHelper.getPinyinE(text)
+          .split(' ')
+          .where((s) => s.isNotEmpty);
+      expect(LibrarySearchMatcher.matches(words.join(), [text]), isTrue);
+      expect(
+        LibrarySearchMatcher.matches(words.map((word) => word[0]).join(), [
+          text,
+        ]),
+        isTrue,
+      );
+    }
+  });
+
+  test(
+    'episode search projects only selected children onto a single parent',
+    () async {
+      await seed(remote, 'show', type: 'tvShow', library: 'a');
+      await seed(
+        remote,
+        'selected',
+        type: 'episode',
+        library: 'a',
+        parent: 'show',
+        original: 'Hidden river',
+        overview: '冬日的长夜',
+        year: 1998,
+      );
+      await seed(
+        remote,
+        'excluded',
+        type: 'episode',
+        library: 'b',
+        parent: 'show',
+        overview: '未选中的剧情',
+      );
+      await sources.database.customStatement(
+        'UPDATE sources SET options=? WHERE id=?',
+        [
+          jsonEncode({
+            'selectedEmbyLibraryIDs': ['a'],
+          }),
+          remote.id,
+        ],
+      );
+      final selected = await sources.source(remote.id, includeCounts: false);
+      counter.reads.clear();
+      for (final query in ['Hidden river', '冬日', '1998', 'selected']) {
+        expect(
+          (await search(selected, query)).single.item.identity.localId,
+          'show',
+        );
+      }
+      expect(await search(selected, '未选中的剧情'), isEmpty);
+      expect(
+        counter.reads
+            .where((r) => r.sql.contains('d.value AS details'))
+            .single
+            .rows,
+        1,
+      );
+    },
+  );
 
   test('scope excludes private descendants, photos, music and unselected libraries', () async {
     await seed(remote, 'allowed', title: '同名', library: 'a');

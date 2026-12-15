@@ -183,6 +183,19 @@ void main() {
     (tester) async {
       final queue = ArtworkDecodeQueue();
       final pipeline = _TransitionPipeline(queue);
+      Future<void> waitForPoster(int expectedVariants) async {
+        final timeout = Stopwatch()..start();
+        while (pipeline.cache.currentSize < expectedVariants &&
+            timeout.elapsed < const Duration(seconds: 5)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(pipeline.cache.currentSize, expectedVariants);
+        await tester.pump();
+      }
+
       final navigator = GlobalKey<NavigatorState>();
       final item = _entry('poster').item;
       addTearDown(() {
@@ -204,10 +217,7 @@ void main() {
           child: MaterialApp(navigatorKey: navigator, home: poster(100)),
         ),
       );
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 40)),
-      );
-      await tester.pump();
+      await waitForPoster(1);
       expect(find.byType(LocalPosterPlaceholder), findsNothing);
       pipeline.hold = true;
       navigator.currentState!.push(
@@ -223,10 +233,7 @@ void main() {
         isTrue,
       );
       pipeline.ready.complete();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 40)),
-      );
-      await tester.pump();
+      await waitForPoster(2);
       expect(find.byType(LocalPosterPlaceholder), findsNothing);
       await tester.pumpWidget(const SizedBox());
       expect(tester.takeException(), isNull);

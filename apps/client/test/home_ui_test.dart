@@ -71,6 +71,7 @@ class _CountingHome extends HomeRepository {
   int queries = 0;
   String? failingSource;
   final statsReads = <String, int>{};
+  final laterPages = <HomeQuery>[];
   @override
   Future<HomeStats> stats(String sourceId, double threshold) {
     queries++;
@@ -90,6 +91,13 @@ class _CountingHome extends HomeRepository {
     double threshold = .9,
   }) {
     queries++;
+    if (offset > 0) {
+      laterPages.add((
+        sourceId: sourceId,
+        collection: collection,
+        offset: offset,
+      ));
+    }
     return super.page(
       sourceId,
       collection,
@@ -712,6 +720,7 @@ void main() {
       final field = find.byKey(const ValueKey('home-search-field'));
       expect(find.textContaining('已看 20%'), findsWidgets);
       await tester.enterText(field, '远星');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
       await settle(tester);
       await tester.tap(find.byKey(ValueKey('home-search-open-$film')));
       await settle(tester);
@@ -728,12 +737,82 @@ void main() {
       await tester.tap(find.text('返回').last);
       await settle(tester);
       expect(tester.widget<TextField>(field).controller!.text, '远星');
+      final editor = tester.widget<EditableText>(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      expect(editor.focusNode.hasFocus, isFalse);
       await tester.enterText(field, '');
       await settle(tester);
       expect(find.textContaining('已看 33%'), findsWidgets);
       expect(find.textContaining('已看 20%'), findsNothing);
     },
   );
+
+  testWidgets('checkpoint updates visible cards without reloading home lists', (
+    tester,
+  ) async {
+    await seed('远星', played: true);
+    final home = _CountingHome(sources);
+    await pump(tester, home: home);
+    final queries = home.queries;
+    final film = (sourceId: local.id, localId: '远星');
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(HomePage)),
+      listen: false,
+    );
+    await PlaybackRepository(sources.database).save(
+      film,
+      position: const Duration(seconds: 42),
+      duration: const Duration(seconds: 100),
+    );
+    final notifier = container.read(playbackCheckpointProvider.notifier);
+    notifier.refresh((sourceId: 'other', localId: film.localId));
+    await settle(tester);
+    expect(find.textContaining('已看 20%'), findsWidgets);
+    notifier.refresh(film);
+    await settle(tester);
+    expect(find.textContaining('已看 42%'), findsWidgets);
+    expect(home.queries, queries);
+  });
+
+  testWidgets('home search series detail resumes the unfinished episode', (
+    tester,
+  ) async {
+    await seed('远星', series: true);
+    for (final number in [1, 2]) {
+      await sources.database.customStatement(
+        '''INSERT INTO media(source_id,local_id,title,type,bytes,modified,identity_kind,parent_id,season_number,episode_number)
+           VALUES (?,?,?,'episode',0,1000,'video','远星',1,?)''',
+        [local.id, 'ep$number', '第$number集', number],
+      );
+    }
+    await PlaybackRepository(sources.database).save(
+      (sourceId: local.id, localId: 'ep2'),
+      position: const Duration(seconds: 42),
+      duration: const Duration(seconds: 100),
+    );
+    final launcher = _Launcher();
+    await pump(tester, launcher: launcher);
+    await tester.enterText(
+      find.byKey(const ValueKey('home-search-field')),
+      '远星',
+    );
+    await settle(tester);
+    await tester.tap(
+      find.byKey(
+        ValueKey('home-search-open-${(sourceId: local.id, localId: '远星')}'),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('media-detail-actions')),
+        matching: find.text('播放'),
+      ),
+    );
+    await settle(tester);
+    expect(launcher.opened, [(sourceId: local.id, localId: 'ep2')]);
+  });
 
   testWidgets(
     'lazy search retains query and scroll across refresh and detail return',
@@ -968,6 +1047,47 @@ void main() {
       TargetPlatform.linux,
     }),
   );
+
+  testWidgets('next-up view skips later pages of a movie-only source', (
+    tester,
+  ) async {
+    for (var n = 1; n <= 37; n++) {
+      await seed('影片$n', played: true);
+    }
+    final remote = await sources.add(
+      kind: MediaSourceKind.emby,
+      name: '剧集库',
+      location: 'emby://fixture/next',
+    );
+    await sources.database.customStatement(
+      'UPDATE sources SET last_scan=1 WHERE id=?',
+      [remote.id],
+    );
+    await sources.database.customStatement(
+      '''INSERT INTO media(source_id,local_id,title,type,bytes,modified,identity_kind,parent_id,episode_number,is_series)
+         VALUES (?1,'show','系列','tvShow',0,1000,'video',NULL,NULL,1),
+                (?1,'ep1','第一集','episode',0,1000,'video','show',1,0),
+                (?1,'ep2','第二集','episode',0,1000,'video','show',2,0)''',
+      [remote.id],
+    );
+    await PlaybackRepository(sources.database)
+        .markWatched([(sourceId: remote.id, localId: 'ep1')], true);
+    final home = _CountingHome(sources);
+    await pump(tester, home: home);
+    final more = find.byKey(const ValueKey('home-more-continueWatching'));
+    await tester.ensureVisible(more);
+    await settle(tester);
+    await tester.tap(more);
+    await settle(tester);
+    expect(find.text('已载入 1 项'), findsOneWidget);
+    expect(
+      find.byKey(
+        ValueKey('home-open-${(sourceId: remote.id, localId: 'ep2')}'),
+      ),
+      findsOneWidget,
+    );
+    expect(home.laterPages, isEmpty);
+  });
 
   testWidgets(
     'view-more reads beyond 36 and detail return restores the collection',

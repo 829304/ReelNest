@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:lpinyin/lpinyin.dart';
 
 import 'media_order.dart';
@@ -170,37 +172,134 @@ class VideoLibraryEntry {
       );
 }
 
-/// PinyinSearchMatcher's substring/full-pinyin/initial matching. No network or
-/// per-keystroke library enumeration. Keep the same bounded source-form cache.
+typedef _SearchForms = ({String joined, String initials});
+
+/// PinyinSearchMatcher's substring, full-pinyin and initials matching.
 class LibrarySearchMatcher {
-  static final _cache = <String, ({String joined, String initials})>{};
+  static final _cache = <String, _SearchForms>{};
   static final _han = RegExp(r'[\u3400-\u9fff]+');
-  static final _syllables = <String, String>{};
   static final _latin = RegExp(r'^[a-z0-9 ]+$');
   static final _words = RegExp(r'[\p{L}\p{N}]+', unicode: true);
+  static final _characters = List<_SearchForms?>.filled(65536, null);
+  static final _simplified = _simplifiedCodes();
+  static final _phraseLengths = _phrasePrefixLengths();
+
+  static Uint16List _simplifiedCodes() {
+    final codes = Uint16List(65536);
+    for (var i = 0; i < codes.length; i++) {
+      codes[i] = i;
+    }
+    for (final entry in ChineseHelper.chineseMap.entries) {
+      if (entry.key.length == 1 && entry.value.length == 1) {
+        codes[entry.key.codeUnitAt(0)] = entry.value.codeUnitAt(0);
+      }
+    }
+    return codes;
+  }
+
+  static Map<int, int> _phrasePrefixLengths() {
+    final lengths = <int, int>{};
+    for (final word in PinyinHelper.multiPinyinMap.keys) {
+      if (word.length < 2) continue;
+      final key = word.codeUnitAt(0) << 16 | word.codeUnitAt(1);
+      if (word.length > (lengths[key] ?? 0)) lengths[key] = word.length;
+    }
+    return lengths;
+  }
+
+  static _SearchForms _characterForms(int code) {
+    final character = String.fromCharCode(code);
+    if (!ChineseHelper.isChinese(character)) return _wordForms(character);
+    final readings = PinyinHelper.convertToPinyinArray(
+      character,
+      PinyinFormat.WITHOUT_TONE,
+    );
+    return _wordForms(readings.firstOrNull ?? '');
+  }
+
+  static _SearchForms _wordForms(String text) {
+    final words = _words.allMatches(text).map((m) => m[0]!).toList();
+    return (joined: words.join(), initials: words.map((w) => w[0]).join());
+  }
+
+  // Tokenize each syllable once per isolate. Dictionary phrases still take
+  // priority over single characters, including in long episode descriptions.
+  static _SearchForms _forms(String text) {
+    final joined = StringBuffer(), initials = StringBuffer();
+    void append(_SearchForms forms) {
+      joined.write(forms.joined);
+      initials.write(forms.initials);
+    }
+
+    final lengths = _phraseLengths;
+    var start = 0;
+    for (final match in _han.allMatches(text)) {
+      if (match.start > start) {
+        append(_wordForms(text.substring(start, match.start)));
+      }
+      start = match.end;
+      var i = match.start;
+      while (i < match.end) {
+        final code = _simplified[text.codeUnitAt(i)];
+        final length = i + 1 < match.end
+            ? lengths[code << 16 | _simplified[text.codeUnitAt(i + 1)]]
+            : null;
+        if (length != null) {
+          final phrase = PinyinHelper.convertToMultiPinyin(
+            ChineseHelper.convertToSimplifiedChinese(
+              text.substring(i, (i + length).clamp(i, match.end)),
+            ),
+            ' ',
+            PinyinFormat.WITHOUT_TONE,
+          );
+          if (phrase != null) {
+            append(_wordForms(phrase.pinyin!));
+            i += phrase.word!.length;
+            continue;
+          }
+        }
+        i++;
+        append(_characters[code] ??= _characterForms(code));
+      }
+    }
+    if (start < text.length) append(_wordForms(text.substring(start)));
+    return (joined: joined.toString(), initials: initials.toString());
+  }
+
+  static _SearchForms _cachedForms(String lower) {
+    if (_cache.length >= 40000) _cache.clear();
+    return _cache.putIfAbsent(lower, () => _forms(lower));
+  }
+
+  static bool usesSearchForms(String query) =>
+      _latin.hasMatch(query) && !query.contains(' ');
+
+  // Every contiguous ASCII word survives tokenization. NUL keeps matches
+  // inside a single field and separates initials from full spellings.
+  static String searchForms(Iterable<String?> fields) {
+    final buffer = StringBuffer();
+    for (final field in fields) {
+      if (field == null || field.isEmpty) continue;
+      final forms = _cachedForms(field.toLowerCase());
+      buffer
+        ..write(forms.joined)
+        ..writeCharCode(0)
+        ..write(forms.initials)
+        ..writeCharCode(0);
+    }
+    return buffer.toString();
+  }
+
   static bool matches(String raw, Iterable<String?> fields) {
     final query = raw.trim().toLowerCase();
     if (query.isEmpty) return true;
+    final latin = usesSearchForms(query);
     for (final field in fields) {
       if (field == null || field.isEmpty) continue;
       final lower = field.toLowerCase();
       if (lower.contains(query)) return true;
-      if (!_latin.hasMatch(query)) continue;
-      if (_cache.length >= 40000) _cache.clear();
-      final forms = _cache.putIfAbsent(lower, () {
-        final converted = lower.replaceAllMapped(_han, (match) {
-          // Preserve phrase boundaries for polyphonic words in numbered titles.
-          final text = match[0]!;
-          if (text.length > 32) return ' ${PinyinHelper.getPinyinE(text)} ';
-          if (_syllables.length >= 4096) _syllables.clear();
-          return _syllables.putIfAbsent(
-            text,
-            () => ' ${PinyinHelper.getPinyinE(text)} ',
-          );
-        });
-        final words = _words.allMatches(converted).map((m) => m[0]!).toList();
-        return (joined: words.join(), initials: words.map((w) => w[0]).join());
-      });
+      if (!latin) continue;
+      final forms = _cachedForms(lower);
       if (forms.joined.contains(query) || forms.initials.contains(query)) {
         return true;
       }

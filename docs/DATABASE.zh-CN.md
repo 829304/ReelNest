@@ -116,6 +116,7 @@ Plex 账号归属修正（2026-10-27）：连接与重新认证可读取固定 P
 |---|---|---|---|
 | `sources` | 持久 | 媒体源配置与扫描版本 | `id` |
 | `media` | 持久 | 来源隔离的媒体索引 | `(source_id, local_id)` |
+| `home_search_revision` | 持久 | 首页搜索依赖的全库写入版本 | `id=1` |
 | `media_activity` | 持久 | 媒体最近发生有效活动的时间 | `(source_id, local_id)` |
 | `playback_states` | 持久 | 播放位置、时长、已看和最后播放时间 | `(source_id, local_id)` |
 | `playback_markers` | 持久 | 内嵌章节、手动章节和书签等播放标记 | `(source_id, local_id, id)` |
@@ -291,6 +292,13 @@ Windows 本地影视自动生成 PNG 存于便携 `userdata/library/generated-ar
 
 - `media_title(source_id, title COLLATE NOCASE, local_id)`：来源内标题查询。
 - `media_parent(source_id, parent_id, season_number, episode_number)`：系列、季集排序和子项查询。
+- `media_blocked_roots(source_id, local_id)` 仅索引 `type IN ('private','privateCollection','photo')` 的记录。首页以这些记录为起点递归排除其子项。打开数据库时幂等创建。
+
+### `home_search_revision`
+
+单行表的 `id` 固定为 1，`revision` 为整数，初始值为 0。打开数据库时幂等建立表和触发器。`sources`、`media`、`remote_media_metadata`、`remote_media_details`、`local_movie_metadata`、`local_series_metadata`、`media_activity`、`media_library_preferences`、`playback_states`、`player_preferences` 每次插入、更新、删除均在原事务内递增版本。所有连接共享已提交版本。变更搜索投影依赖时需同步检查 `LibraryDatabase._installSearchRevision`。
+
+海报缓存读写、视频缓存维护和扫描暂存表写入不增加版本。搜索文档与拼音索引只存于内存。
 
 ## 播放与用户状态
 
@@ -341,6 +349,8 @@ Windows 本地影视自动生成 PNG 存于便携 `userdata/library/generated-ar
 ### `player_preferences`
 
 通用键值表，`value` 由拥有该键的模块解释。当前用于播放器全局/媒体偏好、清理代次、来源连接非敏感配置、库视图状态、侧栏折叠、缓存目录和容量设置等。
+
+`emby.deviceId` 为同一数据库的窗口共享的设备标识。存在时直接读取。并发首次初始化按唯一键插入，发生冲突时保留先写入的值，各窗口回读同一标识。已有搜索版本行同样直接读取，避免播放器启动时为初始化申请写锁。
 
 播放器手势设置嵌在 `global.playbackOptions` 的 `gestures` 字段中，沿用既有偏好 JSON，不独立新增键或 schema；作用范围限于播放器画面输入路由。视频降噪使用全局偏好键 `global.videoDenoiseMode`，raw name 为 `off`、`light`、`medium`、`strong`，默认 `off`。
 

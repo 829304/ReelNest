@@ -49,6 +49,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   final _vaultChannelReady = Completer<void>();
   int _vaultGeneration = 0;
   MediaIdentity? _notifiedIdentity;
+  Future<void>? _identityRefresh;
   final _playedSourceIds = <String>{};
   Timer? _rememberWindowTimer;
   Future<void> _windowGeometry = Future.value();
@@ -75,6 +76,15 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       emby: connections,
       cache: ref.read(embyCacheProvider),
       diagnostics: _diagnostics,
+      onCheckpoint: (id) {
+        if (_destroyed || _session.hasPrivateMedia) return;
+        unawaited(
+          _sendToMain('playbackCheckpoint', {
+            'sourceId': id.sourceId,
+            'localId': id.localId,
+          }),
+        );
+      },
       authorizeVault: _authorizeVault,
     );
     _windowCoordinator = PlayerWindowCoordinator(
@@ -112,7 +122,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         identity != null &&
         identity != _notifiedIdentity) {
       _notifiedIdentity = identity;
-      unawaited(_notifyMain());
+      _identityRefresh = _notifyMain();
     }
     _syncWindowGeometry();
   }
@@ -225,8 +235,16 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
           return null;
         }
         if (_session.item?.identity != id || _session.error != null) {
+          final previousRefresh = _identityRefresh;
           await _session.open(id);
-          await _notifyMain();
+          // A successful switch already notified the main window through the
+          // session listener. Failed opens and same-item retries may not do so.
+          final refresh = _identityRefresh;
+          if (refresh == null || identical(refresh, previousRefresh)) {
+            await _notifyMain();
+          } else {
+            await refresh;
+          }
           if (_session.item?.identity != id || _session.error != null) {
             throw PlatformException(
               code: 'playback_open_failed',

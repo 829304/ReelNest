@@ -704,6 +704,114 @@ void main() {
     );
   });
 
+  test(
+    'tied pages keep natural order and stop on an exact page boundary',
+    () async {
+      for (var n = 72; n > 0; n--) {
+        await seed(
+          remote,
+          '影片$n',
+          favorite: true,
+          listed: true,
+          position: 21000,
+        );
+      }
+      for (final collection in [
+        HomeCollection.continueWatching,
+        HomeCollection.recentlyPlayed,
+        HomeCollection.favorites,
+        HomeCollection.watchlist,
+      ]) {
+        final first = await home.page(remote.id, collection);
+        final second = await home.page(
+          remote.id,
+          collection,
+          offset: first.nextOffset,
+        );
+        expect(first.hasMore, isTrue);
+        expect(first.nextOffset, 36);
+        expect(second.hasMore, isFalse);
+        expect(second.nextOffset, 72);
+        expect(
+          [...ids(first), ...ids(second)],
+          [for (var n = 1; n <= 72; n++) '影片$n'],
+        );
+      }
+    },
+  );
+
+  test(
+    'mixed next-up applies the limit after source isolation and natural order',
+    () async {
+      for (final source in [remote, local]) {
+        for (var n = 1; n <= 20; n++) {
+          await seed(source, '剧$n', type: 'tvShow', series: true);
+          await seed(
+            source,
+            '已看$n',
+            type: 'episode',
+            parent: '剧$n',
+            season: 1,
+            episode: 9,
+            position: 80000,
+          );
+          await seed(
+            source,
+            '下集$n',
+            type: 'episode',
+            parent: '剧$n',
+            season: 2,
+            episode: 3,
+          );
+        }
+      }
+      final pages = [
+        for (final source in [remote, local])
+          ...(await home.page(
+            source.id,
+            HomeCollection.continueWatching,
+            threshold: .8,
+          )).items,
+      ];
+      final merged = HomeVideoPolicy.merge(
+        HomeCollection.continueWatching,
+        pages,
+        limit: 36,
+      );
+      expect(merged.map((v) => v.item.identity), [
+        for (var n = 1; n <= 18; n++)
+          for (final source in [local, remote])
+            (sourceId: source.id, localId: '下集$n'),
+      ]);
+    },
+  );
+
+  test(
+    'missing episode numbers follow the same order for cards and playback',
+    () async {
+      await seed(local, 'series', type: 'tvShow', series: true);
+      for (final n in [10, 1, 2]) {
+        await seed(
+          local,
+          '单集$n',
+          type: 'episode',
+          parent: 'series',
+          watched: n == 1,
+        );
+      }
+      expect(ids(await home.page(local.id, HomeCollection.continueWatching)), [
+        '单集2',
+      ]);
+      expect(
+        (await home.playbackTarget((
+          sourceId: local.id,
+          localId: 'series',
+        ), .9)).localId,
+        '单集2',
+      );
+    },
+  );
+
   test('view-more pages extend beyond initial 36 without details or whole connector snapshot', () async {
     for (var n = 0; n < 75; n++) {
       await seed(

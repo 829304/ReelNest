@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:sqlite3/sqlite3.dart' show Database;
 // Local background connections wrap initialization errors in this public type.
 // Drift marks its wire protocol experimental; both peers use our locked version.
 // ignore: experimental_member_use
 import 'package:drift/remote.dart';
 
+import '../domain/media_order.dart';
 import 'runtime_storage_paths.dart';
 
 class LibrarySchemaMismatch implements Exception {
@@ -27,6 +29,14 @@ class _TransactionLifetime {
 /// Explicit SQL schema, owned solely by ReelNest. No old MediaLib DB is opened.
 class LibraryDatabase extends GeneratedDatabase {
   LibraryDatabase(super.executor);
+
+  // SQLite collations are connection-local, including in the background isolate.
+  static void setup(Database database) {
+    database.createCollation(
+      name: 'library_title',
+      function: (a, b) => libraryTitleCompare(a ?? '', b ?? ''),
+    );
+  }
 
   static const currentSchemaVersion = 1;
 
@@ -87,7 +97,7 @@ class LibraryDatabase extends GeneratedDatabase {
     return LibraryDatabase(
       LazyDatabase(() async {
         final file = await paths.databaseFile();
-        return NativeDatabase.createInBackground(file);
+        return NativeDatabase.createInBackground(file, setup: setup);
       }),
     );
   }
@@ -100,6 +110,47 @@ class LibraryDatabase extends GeneratedDatabase {
 
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => const [];
+
+  // Persistent triggers observe direct SQL and other windows. The counter
+  // commits or rolls back with the rows used by the home search projection.
+  Future<void> _installSearchRevision() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS home_search_revision (
+        id INTEGER PRIMARY KEY CHECK (id=1), revision INTEGER NOT NULL
+      )
+    ''');
+    // Even INSERT OR IGNORE needs the writer lock. A player opening an
+    // initialized library should be able to read while the main window writes.
+    final existing = await customSelect(
+      'SELECT 1 FROM home_search_revision WHERE id=1',
+    ).getSingleOrNull();
+    if (existing == null) {
+      await customStatement(
+        'INSERT OR IGNORE INTO home_search_revision VALUES(1,0)',
+      );
+    }
+    for (final table in const [
+      'sources',
+      'media',
+      'remote_media_metadata',
+      'remote_media_details',
+      'local_movie_metadata',
+      'local_series_metadata',
+      'media_activity',
+      'media_library_preferences',
+      'playback_states',
+      'player_preferences',
+    ]) {
+      for (final event in const ['INSERT', 'UPDATE', 'DELETE']) {
+        await customStatement('''
+          CREATE TRIGGER IF NOT EXISTS search_${table}_$event
+          AFTER $event ON $table BEGIN
+            UPDATE home_search_revision SET revision=revision+1 WHERE id=1;
+          END
+        ''');
+      }
+    }
+  }
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -161,6 +212,10 @@ class LibraryDatabase extends GeneratedDatabase {
       }
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA busy_timeout = 5000');
+      await customStatement('''
+        CREATE INDEX IF NOT EXISTS media_blocked_roots ON media(source_id, local_id)
+        WHERE type IN ('private','privateCollection','photo')
+      ''');
       await customStatement('''
         CREATE TABLE IF NOT EXISTS video_smart_collections (
           id TEXT PRIMARY KEY, name TEXT NOT NULL, media_scope TEXT NOT NULL,
@@ -436,6 +491,7 @@ class LibraryDatabase extends GeneratedDatabase {
           FOREIGN KEY(source_id,series_id) REFERENCES media(source_id,local_id) ON DELETE CASCADE
         )
       ''');
+      await _installSearchRevision();
       // Imported media are committed per file, as in the original scanner.
       await customStatement('''
         CREATE TEMP TABLE scan_stage (

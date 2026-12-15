@@ -74,6 +74,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     required this.records,
     required this.createEngine,
     this.checkpointInterval = const Duration(seconds: 5),
+    this.onCheckpoint,
     PlayerPreferencesRepository? preferences,
     this.emby,
     this.cache,
@@ -754,6 +755,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   ValueListenable<PlaybackTimelineState> get precision => _precision;
   final VideoEngine Function() createEngine;
   final Duration checkpointInterval;
+  final void Function(MediaIdentity)? onCheckpoint;
   @override
   final PlayerPreferencesRepository preferences;
   final EmbyConnectionRepository? emby;
@@ -770,6 +772,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     preferences,
     emby,
     remoteReportInterval: remoteReportInterval,
+    onCheckpoint: onCheckpoint,
     onChange: () {
       if (!_closed && !_disposed) notifyListeners();
     },

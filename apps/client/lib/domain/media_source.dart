@@ -130,7 +130,9 @@ class IndexedMedia {
 
   String? get filePath => isSeries ? null : identity.localId;
 
-  String get episodeLabel {
+  String get episodeLabel => formatEpisodeLabel(seasonNumber, episodeNumber);
+
+  static String formatEpisodeLabel(int? seasonNumber, int? episodeNumber) {
     if (seasonNumber != null && episodeNumber != null) {
       return 'S${seasonNumber.toString().padLeft(2, '0')}E${episodeNumber.toString().padLeft(2, '0')}';
     }

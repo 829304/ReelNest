@@ -28,7 +28,7 @@ class _Records extends PlaybackRepository {
   _Records(super.database);
   bool fail = false;
   @override
-  Future<void> save(
+  Future<bool> save(
     MediaIdentity id, {
     required Duration position,
     required Duration duration,
@@ -60,6 +60,7 @@ void main() {
   late PlaybackSession player;
   late _Records records;
   final engines = <FakeVideoEngine>[];
+  final checkpoints = <MediaIdentity>[];
   final stores = <String, MemoryCredentialStore>{};
   bool failNextOpen = false;
   Map<String, dynamic> movie(String id) => {
@@ -95,6 +96,7 @@ void main() {
 
   setUp(() async {
     engines.clear();
+    checkpoints.clear();
     stores.clear();
     failNextOpen = false;
     server = EmbyServerFixture();
@@ -117,6 +119,7 @@ void main() {
     records = _Records(sources.database);
     player = PlaybackSession(
       sources: sources,
+      onCheckpoint: checkpoints.add,
       records: records,
       emby: connections,
       createEngine: () {
@@ -252,6 +255,22 @@ void main() {
     },
   );
 
+  test('only changed committed positions notify the main window', () async {
+    await player.open(id('film'));
+    engines.single.emit(position: const Duration(seconds: 37));
+    records.fail = true;
+    await player.save();
+    expect(checkpoints, isEmpty);
+    records.fail = false;
+    await player.save();
+    await player.save();
+    expect(checkpoints, [id('film')]);
+    expect(
+      (await records.read(id('film'))).position,
+      const Duration(seconds: 37),
+    );
+  });
+
   test(
     'clearing history during playback blocks stale local and remote progress',
     () async {
@@ -264,6 +283,7 @@ void main() {
 
       expect(reports('Progress'), isEmpty);
       expect(reports('Stopped').single['PositionTicks'], 0);
+      expect(checkpoints, isEmpty);
       final record = await records.read(id('film'));
       expect(record.position, Duration.zero);
       expect(record.lastPlayedAt, isNull);

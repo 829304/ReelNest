@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../sources/data/artwork_image_pipeline.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
 import '../../../playback/application/marker_analysis_providers.dart';
+import '../../../playback/application/playback_providers.dart';
 import '../../../../domain/media.dart';
 import '../../../../domain/media_source.dart';
 import '../../domain/home_snapshot.dart';
@@ -50,6 +51,13 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
   Widget build(BuildContext context) {
     final video = widget.video;
     final item = video.item;
+    final activeItem = ref.watch(
+      playbackCheckpointProvider.select((id) => id == item.identity),
+    );
+    final progress = activeItem
+        ? ref.watch(playbackRecordProvider(item.identity)).value?.progress ??
+              video.entry.progress
+        : video.entry.progress;
     final palette = SourceSheetPalette.of(context);
     final width = widget.progress ? 236.0 : 158.0;
     final height = widget.progress ? 138.0 : 236.0;
@@ -220,9 +228,8 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
                                 ? item.episodeLabel
                                 : (mediaTypes[item.displayType] ?? '媒体'),
                             if (item.year != null) '${item.year}',
-                            if (video.entry.progress > 0 &&
-                                video.entry.progress < .98)
-                              '已看 ${(video.entry.progress * 100).round()}%',
+                            if (progress > 0 && progress < .98)
+                              '已看 ${(progress * 100).round()}%',
                           ].join(' · '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -233,13 +240,13 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
                           ),
                         ),
                         if (widget.progress &&
-                            video.entry.progress > 0 &&
-                            video.entry.progress < .98) ...[
+                            progress > 0 &&
+                            progress < .98) ...[
                           const SizedBox(height: 7),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(3),
                             child: LinearProgressIndicator(
-                              value: video.entry.progress,
+                              value: progress,
                               minHeight: 4,
                               backgroundColor: const Color(0x4DFFFFFF),
                               color: Colors.white,

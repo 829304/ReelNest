@@ -31,21 +31,23 @@ String newEmbyIdentity() {
   return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
-Future<String> embyDeviceIdentity(LibraryDatabase database) =>
-    database.transaction(() async {
-      final row = await database
-          .customSelect(
-            "SELECT value FROM player_preferences WHERE key = 'emby.deviceId'",
-          )
-          .getSingleOrNull();
-      if (row != null) return row.read<String>('value');
-      final value = newEmbyIdentity();
-      await database.customStatement(
-        "INSERT INTO player_preferences(key, value) VALUES('emby.deviceId', ?)",
-        [value],
-      );
-      return value;
-    });
+Future<String> embyDeviceIdentity(LibraryDatabase database) async {
+  final device = database
+      .customSelect(
+        "SELECT value FROM player_preferences WHERE key = 'emby.deviceId'",
+      )
+      .map((row) => row.read<String>('value'));
+  final existing = await device.getSingleOrNull();
+  if (existing != null) return existing;
+
+  // Concurrent first opens must use whichever identity was stored first.
+  await database.customStatement(
+    "INSERT INTO player_preferences(key, value) VALUES('emby.deviceId', ?) "
+    'ON CONFLICT(key) DO NOTHING',
+    [newEmbyIdentity()],
+  );
+  return device.getSingle();
+}
 
 typedef EmbyCredentialStores = CredentialStore Function(String sourceId);
 

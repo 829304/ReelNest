@@ -97,6 +97,7 @@ class RemoteIndexWriter {
             '''
             INSERT INTO remote_media_metadata(source_id, local_id, value) VALUES (?, ?, ?)
               ON CONFLICT(source_id, local_id) DO UPDATE SET value = excluded.value
+              WHERE remote_media_metadata.value IS NOT excluded.value
           ''',
             [sourceId, id, jsonEncode(metadata)],
           );
@@ -109,6 +110,8 @@ class RemoteIndexWriter {
                 position_ms = excluded.position_ms, duration_ms = excluded.duration_ms,
                 watched = excluded.watched, last_played_at = excluded.last_played_at
               WHERE ? != 'disabled'
+                AND (position_ms, duration_ms, watched, last_played_at) IS NOT
+                    (excluded.position_ms, excluded.duration_ms, excluded.watched, excluded.last_played_at)
             ''',
               [
                 sourceId,

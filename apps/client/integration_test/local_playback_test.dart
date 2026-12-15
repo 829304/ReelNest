@@ -18,6 +18,11 @@ import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/app/router.dart';
+import 'package:reelnest/app/bootstrap.dart' show handlePlaybackChange;
+import 'package:reelnest/features/home/application/home_providers.dart';
+import 'package:reelnest/features/home/domain/home_snapshot.dart';
+import 'package:reelnest/features/home/presentation/widgets/home_video_card.dart';
+import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/presentation/player_window_app.dart';
@@ -47,7 +52,9 @@ import '../test/support/track_video_fixture.dart';
 import '../test/support/emby_server_fixture.dart';
 
 SourceRepository repository(String path) => SourceRepository(
-  database: LibraryDatabase(NativeDatabase.createInBackground(File(path))),
+  database: LibraryDatabase(
+    NativeDatabase.createInBackground(File(path), setup: LibraryDatabase.setup),
+  ),
   adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
 );
 
@@ -101,6 +108,232 @@ Future<Map<dynamic, dynamic>> ready(
   fail(
     'Native playback did not become ready: status=$lastStatus, error=$lastError',
   );
+}
+
+class _IsolatedPlayer implements PlaybackLauncher {
+  _IsolatedPlayer(this.database, this.prefix, this.main);
+  final String database, prefix;
+  final WindowController main;
+  WindowController? child;
+
+  @override
+  Future<void> open(MediaIdentity identity) async {
+    child = await WindowController.create(
+      WindowConfiguration(
+        hiddenAtLaunch: true,
+        arguments: jsonEncode({
+          'type': 'player',
+          'sourceId': identity.sourceId,
+          'localId': identity.localId,
+          'mainWindowId': main.windowId,
+          'testDatabase': database,
+          'testStorePrefix': prefix,
+        }),
+      ),
+    );
+  }
+
+  Future<void> close() async {
+    final window = child;
+    if (window == null) return;
+    try {
+      await window.invokeMethod('close').timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Native destruction may disconnect IPC before its reply.
+    }
+    for (var i = 0; i < 50; i++) {
+      if (!(await WindowController.getAll()).any(
+        (w) => w.windowId == window.windowId,
+      )) {
+        child = null;
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    fail('Player window did not close');
+  }
+}
+
+Future<void> verifyMixedHome(
+  WidgetTester tester,
+  String database,
+  String prefix,
+  MediaIdentity remote,
+  MediaIdentity local,
+) async {
+  final main = await WindowController.fromCurrentEngine();
+  tester.testTextInput.register();
+  addTearDown(tester.testTextInput.unregister);
+  await windowManager.setSize(const Size(1150, 800));
+  final launcher = _IsolatedPlayer(database, prefix, main);
+  Future<void> waitFor(bool Function() condition, String stage) async {
+    for (var i = 0; i < 180; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+      if (condition()) return;
+    }
+    final labels = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data)
+        .take(25);
+    fail('Mixed home timed out at $stage: $labels');
+  }
+
+  final targets = [remote, local, remote];
+  for (final (index, target) in targets.indexed) {
+    final sources = repository(database);
+    final records = PlaybackRepository(sources.database);
+    final router = createRouter();
+    final container = ProviderContainer(
+      overrides: [
+        sourceRepositoryProvider.overrideWithValue(sources),
+        embyCredentialStoresProvider.overrideWithValue(
+          (id) => SecureCredentialStore(key: '$prefix.$id'),
+        ),
+        playbackLauncherProvider.overrideWithValue(launcher),
+      ],
+    );
+    var checkpoints = 0;
+    final refreshes = <Set<String>>[];
+    await main.setWindowMethodHandler((call) async {
+      if (call.method == 'playbackChanged' ||
+          call.method == 'playbackCheckpoint') {
+        handlePlaybackChange(container, call);
+        if (call.method == 'playbackChanged') {
+          refreshes.add(
+            Set<String>.from((call.arguments as Map)['sourceIds'] as List),
+          );
+        }
+        if (call.method == 'playbackCheckpoint' &&
+            container.read(playbackCheckpointProvider) == target) {
+          checkpoints++;
+        }
+      }
+      return null;
+    });
+    try {
+      final previous = await records.read(target);
+      final other = target == local ? remote : local;
+      final otherPosition = (await records.read(other)).position;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      final field = find.byKey(const ValueKey('home-search-field'));
+      await waitFor(() => field.evaluate().isNotEmpty, 'overview');
+      await tester.enterText(field, 'Native');
+      Finder row(MediaIdentity id) =>
+          find.byKey(ValueKey('home-search-open-$id'));
+      await waitFor(
+        () =>
+            row(local).evaluate().isNotEmpty &&
+            row(remote).evaluate().isNotEmpty,
+        'both sources',
+      );
+      await tester.tap(row(target));
+      final play = find.descendant(
+        of: find.byKey(const ValueKey('media-detail-actions')),
+        matching: find.text('播放'),
+      );
+      await waitFor(() => play.hitTestable().evaluate().isNotEmpty, 'detail');
+      await tester.tap(play);
+      await waitFor(() => launcher.child != null, 'launch');
+      final status = await ready(launcher.child!);
+      expect(
+        status['positionMs'],
+        closeTo(previous.resumePosition.inMilliseconds, 2000),
+      );
+      await waitFor(() => checkpoints > 0, 'committed checkpoint');
+      final stored = await records.read(target);
+      expect(stored.position, greaterThan(previous.resumePosition));
+      final detailProgress = find.text(
+        '观看至 ${formatVideoTime(stored.position)}',
+      );
+      await waitFor(
+        () => detailProgress.evaluate().isNotEmpty,
+        'detail progress',
+      );
+      await ready(
+        launcher.child!,
+        minimumPosition: previous.position.inMilliseconds + 1250,
+      );
+      await launcher.close();
+      await windowManager.focus();
+      final saved = await records.read(target);
+      expect(saved.position, greaterThan(previous.position));
+      expect((await records.read(other)).position, otherPosition);
+      await tester.tap(find.text('返回').last);
+      await waitFor(
+        () => field.hitTestable().evaluate().isNotEmpty,
+        'return to search',
+      );
+      expect(tester.widget<TextField>(field).controller!.text, 'Native');
+      await tester.enterText(field, '');
+      // Verify saved positions, even when rounding hides a small advance.
+      for (final collection in [
+        HomeCollection.recentlyPlayed,
+        HomeCollection.continueWatching,
+      ]) {
+        await waitFor(() {
+          final state = container.read(homeCollectionProvider(collection));
+          return !state.loading &&
+              state.items.any(
+                (v) =>
+                    v.item.identity == target &&
+                    v.entry.record.position == saved.position,
+              );
+        }, collection.name);
+      }
+      final card = find.byWidgetPredicate(
+        (widget) =>
+            widget is HomeVideoCard &&
+            widget.progress &&
+            widget.video.item.identity == target,
+      );
+      final percent = '已看 ${(saved.progress * 100).round()}%';
+      await waitFor(
+        () => find
+            .descendant(of: card, matching: find.textContaining(percent))
+            .evaluate()
+            .isNotEmpty,
+        'overview progress',
+      );
+      if (index == targets.length - 1) {
+        refreshes.clear();
+        await launcher.open(local);
+        await ready(launcher.child!);
+        await waitFor(() => refreshes.isNotEmpty, 'initial local refresh');
+        expect(refreshes.single, {local.sourceId});
+        final childId = launcher.child!.windowId;
+        refreshes.clear();
+        await DesktopPlaybackLauncher().open(remote);
+        expect(refreshes.single, {local.sourceId, remote.sourceId});
+        final players = (await WindowController.getAll()).where(
+          (w) =>
+              w.arguments.isNotEmpty &&
+              jsonDecode(w.arguments)['type'] == 'player',
+        );
+        expect(players.single.windowId, childId);
+        await ready(launcher.child!);
+        await launcher.close();
+        expect(refreshes, [
+          {local.sourceId, remote.sourceId},
+          {local.sourceId, remote.sourceId},
+        ]);
+      }
+      debugPrint(
+        'Mixed home ${target == local ? "local" : "Emby"} resumed=${status["positionMs"]} saved=${saved.position.inMilliseconds}',
+      );
+    } finally {
+      await launcher.close();
+      await main.setWindowMethodHandler(null);
+      await tester.pumpWidget(const SizedBox());
+      router.dispose();
+      container.dispose();
+      await sources.close();
+    }
+  }
 }
 
 // Run with flutter drive: flutter test's generated listener waits for a suite
@@ -588,18 +821,9 @@ void main(List<String> entryArguments) {
             final logins = fixture.loginCount;
             final beforeOpen = fixture.requests.length;
             fixture.validToken = 'expired';
-            final child = await WindowController.create(
-              WindowConfiguration(
-                arguments: jsonEncode({
-                  'type': 'player',
-                  'sourceId': source.id,
-                  'localId': imported.identity.localId,
-                  'mainWindowId': mainWindow.windowId,
-                  'testDatabase': databasePath,
-                  'testStorePrefix': prefix,
-                }),
-              ),
-            );
+            final launcher = _IsolatedPlayer(databasePath, prefix, mainWindow);
+            await launcher.open(imported.identity);
+            final child = launcher.child!;
             try {
               final status = await ready(child, minimumPosition: 7000);
               expect(status['playing'], isTrue);
@@ -612,29 +836,9 @@ void main(List<String> entryArguments) {
                 minimumPosition: (status['positionMs'] as int) + 500,
               );
             } finally {
-              try {
-                await child
-                    .invokeMethod('close')
-                    .timeout(const Duration(seconds: 10));
-              } catch (_) {
-                // Native destruction may disconnect IPC before its reply.
-              }
-              for (var i = 0; i < 50; i++) {
-                if (!(await WindowController.getAll()).any(
-                  (w) => w.windowId == child.windowId,
-                )) {
-                  break;
-                }
-                await Future<void>.delayed(const Duration(milliseconds: 100));
-              }
+              await launcher.close();
               await mainWindow.setWindowMethodHandler(null);
             }
-            expect(
-              (await WindowController.getAll()).any(
-                (w) => w.windowId == child.windowId,
-              ),
-              isFalse,
-            );
             expect(policyNotices, contains(source.id));
             expect(notices.length, greaterThanOrEqualTo(2));
             expect(notices.every((ids) => ids.contains(source.id)), isTrue);
@@ -730,6 +934,39 @@ void main(List<String> entryArguments) {
               offline.dispose();
               await cache.dispose();
             }
+            final folder = await Directory(p.join(sandbox.path, 'mixed'))
+                .create();
+            await video.copy(p.join(folder.path, 'Native.avi'));
+            final local = await sources.add(
+              kind: MediaSourceKind.localFolder,
+              name: 'Local',
+              location: folder.path,
+              minimumFileSize: 0,
+            );
+            await sources.scan(local.id);
+            final localFilm = (sourceId: local.id, localId: 'Native.avi');
+            // The earlier mark-played scenario intentionally preserves watched.
+            // Exercise the time label here with an unfinished movie.
+            await records.markWatched(
+              [imported.identity],
+              false,
+              publishTrakt: false,
+            );
+            for (final id in [localFilm, imported.identity]) {
+              await records.save(
+                id,
+                position: Duration(seconds: id == localFilm ? 6 : 8),
+                duration: const Duration(seconds: 24),
+              );
+            }
+            await verifyMixedHome(
+              tester,
+              databasePath,
+              prefix,
+              imported.identity,
+              localFilm,
+            );
+            await sources.remove(local.id);
             await restored.remove(source.id);
             expect(await store(source.id).read(), isNull);
             expect(await sources.sources(), isEmpty);

@@ -17,9 +17,9 @@ class HomeCollectionPage extends ConsumerStatefulWidget {
 
 class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
   int _visible = 36;
-  final _offsets = <String, List<int>>{};
+  final _pageCounts = <String, int>{};
   final _scroll = ScrollController();
-  Map<String, int> _more = {};
+  Set<String> _more = {};
   bool _loading = true;
   int _loaded = 0;
 
@@ -39,8 +39,8 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
     }
     setState(() {
       _visible += 36;
-      for (final source in _more.entries) {
-        _offsets[source.key]!.add(source.value);
+      for (final id in _more) {
+        _pageCounts[id] = (_pageCounts[id] ?? 1) + 1;
       }
       _loading = true;
     });
@@ -56,7 +56,7 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
   Widget build(BuildContext context) {
     final sources = ref.watch(sidebarSourcesProvider);
     final videos = <HomeVideo>[], errors = <String>[];
-    final more = <String, int>{};
+    final more = <String>{};
     var loading = sources.isLoading;
     final recommended =
         widget.collection == HomeCollection.seriesRecommendations ||
@@ -72,8 +72,10 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
         in (sources.value ?? [])
             .where(HomeRepository.accepts)
             .where((_) => !recommended)) {
-      final offsets = _offsets.putIfAbsent(source.id, () => [0]);
-      for (final offset in offsets) {
+      // A refresh may change how many excluded rows precede the next card.
+      final count = _pageCounts[source.id] ?? 1;
+      var offset = 0;
+      for (var index = 0; index < count; index++) {
         final page = ref.watch(
           homeVideoPageProvider((
             sourceId: source.id,
@@ -89,15 +91,22 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
           errors.add('${source.name}：${sourceErrorMessage(page.error!)}');
         }
         if (page.hasError || page.value?.hasMore != true) break;
-        if (offset == offsets.last && page.value!.nextOffset > offset) {
-          more[source.id] = page.value!.nextOffset;
-        }
+        if (page.value!.nextOffset <= offset) break;
+        offset = page.value!.nextOffset;
+        if (index == count - 1) more.add(source.id);
       }
     }
     if (sources.hasError) errors.add(sourceErrorMessage(sources.error!));
     final items = recommended
         ? videos
         : HomeVideoPolicy.merge(widget.collection, videos);
+    // Each source applies the series preference before paging. Once the merged
+    // list contains a series, a movie-only source cannot contribute later pages.
+    if (widget.collection == HomeCollection.continueWatching &&
+        items.any(HomeVideoPolicy.isSeries)) {
+      final activeSources = items.map((video) => video.source.id).toSet();
+      more.removeWhere((id) => !activeSources.contains(id));
+    }
     final shown = items.take(_visible).toList();
     _more = more;
     _loading = loading;

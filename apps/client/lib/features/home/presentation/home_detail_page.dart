@@ -6,6 +6,7 @@ import '../../../domain/media_source.dart';
 import '../../sources/application/source_providers.dart';
 import '../../sources/presentation/local_media_detail_page.dart';
 import '../application/home_providers.dart';
+import '../application/home_actions.dart';
 
 final _publicMediaProvider = FutureProvider.autoDispose
     .family<void, MediaIdentity>((ref, id) {
@@ -22,7 +23,10 @@ class HomeDetailPage extends ConsumerWidget {
       .when(
         skipLoadingOnReload: true,
         loading: () => const Center(child: Text('正在读取…')),
-        data: (_) => LocalMediaDetailPage(identity: identity),
+        data: (_) => LocalMediaDetailPage(
+          identity: identity,
+          seriesTarget: () => homeSeriesTarget(ref, identity),
+        ),
         error: (error, _) => Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,

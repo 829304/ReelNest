@@ -150,28 +150,17 @@ final homeRecommendationProvider =
       final sources =
           ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[];
       final videos = <HomeVideo>[];
-      final signals = <HomeVideo>[];
+
       for (final source in sources.where(HomeRepository.accepts)) {
         videos.addAll(
           (ref.watch(homeRecommendationCandidatesProvider(source.id)).value ??
                   [])
               .where((v) => v.belongsTo(source)),
         );
-        signals.addAll(
-          ref
-                  .watch(
-                    homeVideoPageProvider((
-                      sourceId: source.id,
-                      collection: HomeCollection.continueWatching,
-                      offset: 0,
-                    )),
-                  )
-                  .value
-                  ?.items
-                  .where((v) => v.belongsTo(source)) ??
-              [],
-        );
       }
+      final signals = ref
+          .watch(_pagedCollectionProvider(HomeCollection.continueWatching))
+          .items;
       // File validation is an independent dependency; a disconnected cache disk
       // does not suppress online recommendations or block their first result.
       final Set<MediaIdentity> offline =
@@ -320,6 +309,11 @@ final homeCollectionProvider = Provider.autoDispose
           errors: errors,
         );
       }
+      return ref.watch(_pagedCollectionProvider(collection));
+    });
+
+final _pagedCollectionProvider = Provider.autoDispose
+    .family<HomeCollectionState, HomeCollection>((ref, collection) {
       final sources = ref.watch(sidebarSourcesProvider);
       final values = sources.value ?? const <MediaSource>[];
       final items = <HomeVideo>[];

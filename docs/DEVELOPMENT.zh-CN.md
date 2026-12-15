@@ -138,8 +138,11 @@ Windows 原生开发应把工程和 Flutter SDK 缓存放在 NTFS，并启用所
 python3 scripts/macos-release.py
 # 本机已缓存所有 Dart 依赖时可用，包含独立启动检查
 python3 scripts/macos-release.py --offline --repair-adhoc --smoke
+# 同时导出 Apple Silicon 与 Intel 单架构 ZIP，也可只指定其中一种架构
+python3 scripts/macos-release.py --offline --repair-adhoc --smoke --package arm64 x86_64
 ```
 
+- `--package` 从通用版 `ReelNest.app` 生成 `apps/client/build/macos/packages/ReelNest-macos-{arm64,x86_64}.zip`。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。每个 ZIP 解压并核对签名、沙盒权限和二进制架构后才替换对应产物。带 `--smoke` 时额外启动与当前 Python 进程架构匹配的解压副本。生成的包沿用本机签名，正式分发仍需签名与公证。
 - `--offline` 仅对 pub 生效。首次运行先按下文准备 Xcode、CocoaPods 及原生依赖。
 - `--repair-adhoc` 仅允许修复下文的本机增量签名问题。其他签名错误会中止构建。不得用于分发签名。
 - `--smoke` 使用临时副本及独立的 `io.github.user829304.reelnest.qa.releasesmoke` 沙盒。启动 7 秒后检查状态并请求正常退出，保留独立测试容器。此项不覆盖可见交互、播放、签名公证或安装包。

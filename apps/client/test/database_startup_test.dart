@@ -5,7 +5,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/storage/library_database.dart';
+import 'package:reelnest/storage/runtime_storage_paths.dart';
 
 void main() {
   late Directory sandbox;
@@ -18,6 +20,64 @@ void main() {
     expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
     expect(p.basename(sandbox.path), startsWith('reelnest-startup-test-'));
     await sandbox.delete(recursive: true);
+  });
+
+  test('each background connection registers natural title order', () async {
+    final paths = RuntimeStoragePaths(root: sandbox, portable: true);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final database = runZoned(
+        LibraryDatabase.open,
+        zoneValues: {RuntimeStoragePaths.zoneKey: paths},
+      );
+      try {
+        final rows = await database.customSelect('''
+          WITH titles(title) AS (VALUES ('第10集'), ('第2集'), ('第1集'))
+          SELECT title FROM titles ORDER BY title COLLATE library_title LIMIT 2
+        ''').get();
+        expect(rows.map((row) => row.read<String>('title')), ['第1集', '第2集']);
+      } finally {
+        await database.close();
+      }
+    }
+  });
+
+  test(
+    'player reads saved device identity during a main window write',
+    () async {
+      final main = LibraryDatabase(NativeDatabase.createInBackground(file));
+      final player = LibraryDatabase(NativeDatabase.createInBackground(file));
+      try {
+        final device = await embyDeviceIdentity(main);
+        await main.transaction(() async {
+          await main.customStatement(
+            "INSERT INTO player_preferences VALUES('fixture', 'pending')",
+          );
+          expect(await embyDeviceIdentity(player), device);
+        });
+      } finally {
+        await player.close();
+        await main.close();
+      }
+    },
+  );
+
+  test('two windows agree on a newly created device identity', () async {
+    final main = LibraryDatabase(NativeDatabase.createInBackground(file));
+    final player = LibraryDatabase(NativeDatabase.createInBackground(file));
+    try {
+      await main.customSelect('SELECT 1').get();
+      await player.customSelect('SELECT 1').get();
+      final devices = await Future.wait([
+        embyDeviceIdentity(main),
+        embyDeviceIdentity(player),
+      ]);
+      expect(devices.first, isNotEmpty);
+      expect(devices.last, devices.first);
+      expect(await embyDeviceIdentity(main), devices.first);
+    } finally {
+      await player.close();
+      await main.close();
+    }
   });
 
   for (final rollback in [false, true]) {

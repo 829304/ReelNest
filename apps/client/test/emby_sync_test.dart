@@ -94,6 +94,30 @@ void main() {
           .map((i) => i.identity.localId)
           .toList();
 
+  test('resync only rewrites changed metadata and playback rows', () async {
+    server.catalog['movies'] = [movie('stable'), movie('changed')];
+    await sync.synchronize(source.id);
+    final db = sources.database;
+    await db.customStatement('CREATE TEMP TABLE rewritten(name TEXT, id TEXT)');
+    for (final table in ['remote_media_metadata', 'playback_states']) {
+      await db.customStatement('''
+        CREATE TEMP TRIGGER count_$table AFTER UPDATE ON $table BEGIN
+          INSERT INTO rewritten VALUES('$table', NEW.local_id);
+        END
+      ''');
+    }
+    final changed = movie('changed');
+    changed['UserData']['PlaybackPositionTicks'] = 200000000;
+    server.catalog['movies'] = [movie('stable'), changed];
+    await sync.synchronize(source.id);
+    final rows = await db.customSelect('SELECT * FROM rewritten').get();
+    expect(rows.map((r) => r.read<String>('id')), ['changed', 'changed']);
+    expect(
+      rows.map((r) => r.read<String>('name')),
+      unorderedEquals(['remote_media_metadata', 'playback_states']),
+    );
+  });
+
   Future<LibraryHealthSnapshot> health() async => VideoHealthEvaluator(
     LocalHealthEvaluator(
       paths: p.context,
