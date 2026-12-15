@@ -60,9 +60,7 @@ class _AppMenuControlState<T> extends State<AppMenuControl<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final highlighted = _enabled && (_hovered || _focused || _open);
     return Shortcuts(

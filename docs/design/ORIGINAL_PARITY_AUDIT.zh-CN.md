@@ -8,36 +8,36 @@
 
 原仓库只读；不采用此前新增的系列摘要服务端接口。本表区分“找到入口”“读过规则”“已迁移”“已验证”“已完成原版对照”，文件存在、测试通过或构建成功均不代表功能/UI 完成。
 
-命名约定：用户已明确新项目的自有服务端及来源入口为 **ReelNest Server**。原代码中的 MediaLIB Server 是其迁移出处，原路径、历史记录及兼容标识保留原名；产品文案采用新品牌。
+范围更新（2026-12-05）。ReelNest Server 及其来源入口已移出产品与验收范围。原 MediaLIB Server 对照仅用于历史追溯。
 
-2026-11-02 URL poster：Windows 定向交付通过（14文件157/157，analyze/format/diff-check、Release 55.6秒及五秒 smoke通过）。完整测试仍有限制：默认全量最后1299/18/1，失败发生于 home UI 加载阶段；恢复组截图并发保存旧用例偶发且未定位根因，decoder deadline 最后改动后未重跑全量。macOS/Linux 原生、真实可见 UI、公网验收待，详见[专项计划](../URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)。
+2026-11-02 URL poster：Windows 定向交付通过（14文件157/157，analyze/format/diff-check、Release 55.6秒及五秒 smoke通过）。完整测试仍有限制：默认全量最后1299/18/1，失败发生于 home UI 加载阶段；恢复组截图并发保存旧用例偶发且未定位根因，decoder deadline 最后改动后未重跑全量。macOS/Linux 原生、真实可见 UI、公网验收待，详见[专项计划](../modules/sources/URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)。
 ## 当前模块摘要
 
 | 模块 | 当前实现状态 | 主要一致性缺口 | 详细依据 |
 |---|---|---|---|
-| 桌面外壳与导航 | 首页、媒体源、仪表盘、设置及 Emby 来源树已接入；2026-11-01 桌面外壳/侧边栏 P0 已完成自动化与 Windows 交付验证 | 真实可见视觉、实体键鼠、高 DPI 实机及 macOS/Linux 原生验收待；音乐迷你控制、应用更新、保险库快捷锁定、赞赏和任务重试/取消等原版侧栏能力仍有缺口 | [项目结构](../PROJECT_STRUCTURE.zh-CN.md)、下方 2026-11-01 桌面外壳与侧边栏 P0 记录 |
-| 首页视频 | H1 基础闭环、H2 推荐/搜索/状态、视频健康评分及 H3 布局编排已接入；照片墙按用户决定移除 | 音乐/网址/详情补全依赖、手动集合模块及三端原生/原版对照待完成 | [首页计划](../HOME_IMPLEMENTATION_PLAN.zh-CN.md)、[健康评分](../HEALTH_SCORE.zh-CN.md)、[编排](../HOME_LAYOUT_EDITOR.zh-CN.md)、[运行状态](../HOME_RUNTIME_STATUS.zh-CN.md)、[搜索记录](../HOME_SEARCH.zh-CN.md) |
-| 公共视频分类 | 2026-11-04 授权批次功能已实现，Windows 定向交付验证通过：七类本地/URL 公共顶层视频入口；远程、隐私和子条目隔离 | 全量未覆盖最后 UI 路由/retry 调整；人工 UI/鼠标、真实媒体播放、macOS/Linux 原生验收待；智能/手动集合为独立批次 | [公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过) |
-| 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入；URL poster 于2026-11-02完成 Windows 定向交付（14文件157/157、analyze/format、Release/smoke通过） | decoder deadline 最后业务改动后未重跑全量；最后全量不全绿，专项恢复组的截图并发旧用例仍有未定位的偶发失败。真实可见UI、公网及 macOS/Linux 原生验收待；来源策略执行服务、macOS持久授权、移动盘/NAS也仍待 | [本地来源](../LOCAL_SOURCES.zh-CN.md)、[URL 视频来源计划](../URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)、下方 2026-11-01 来源行 P0 记录 |
-| 本地视频播放器 | 播放、续播、字幕/音轨、队列和基础设置已接入；章节/书签、循环及逐帧底层与首批 UI 已接入 | 在线字幕、时间轴预览、片头片尾策略、剩余原版控制/窗口能力、macOS/Linux 原生及完整视觉待完成 | [播放器盘点](../PLAYER_STATUS.zh-CN.md)、[高级播放首批](../PLAYER_PRECISION_BACKEND.zh-CN.md) |
-| Emby 视频 | 登录/选库、同步/浏览、详情、播放/状态、字幕、缓存/离线及批量操作已接入 | 真实 Emby 完整 V6、公共集合依赖、三端原生和 UI 对照待完成；公共本地/URL 视频分类为独立开发批次 | [Emby 导航](../EMBY_NAVIGATION.zh-CN.md)、[平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md)、[公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md) |
+| 桌面外壳与导航 | 首页、媒体源、仪表盘、设置及 Emby 来源树已接入；2026-11-01 桌面外壳/侧边栏 P0 已完成自动化与 Windows 交付验证 | 真实可见视觉、实体键鼠、高 DPI 实机及 macOS/Linux 原生验收待；音乐迷你控制、应用更新、保险库快捷锁定、赞赏和任务重试/取消等原版侧栏能力仍有缺口 | [项目结构](../ARCHITECTURE.zh-CN.md)、下方 2026-11-01 桌面外壳与侧边栏 P0 记录 |
+| 首页视频 | H1 基础闭环、H2 推荐/搜索/状态、视频健康评分及 H3 布局编排已接入；照片墙按用户决定移除 | 音乐/网址/详情补全依赖、手动集合模块及三端原生/原版对照待完成 | [首页计划](../modules/home/HOME_IMPLEMENTATION_PLAN.zh-CN.md)、[健康评分](../modules/system/HEALTH_SCORE.zh-CN.md)、[编排](../modules/home/HOME_LAYOUT_EDITOR.zh-CN.md)、[运行状态](../modules/home/HOME_RUNTIME_STATUS.zh-CN.md)、[搜索记录](../modules/home/HOME_SEARCH.zh-CN.md) |
+| 公共视频分类 | 2026-11-04 授权批次功能已实现，Windows 定向交付验证通过：七类本地/URL 公共顶层视频入口；远程、隐私和子条目隔离 | 全量未覆盖最后 UI 路由/retry 调整；人工 UI/鼠标、真实媒体播放、macOS/Linux 原生验收待；智能/手动集合为独立批次 | [公共分类计划](../modules/collections/PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过) |
+| 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入；URL poster 于2026-11-02完成 Windows 定向交付（14文件157/157、analyze/format、Release/smoke通过） | decoder deadline 最后业务改动后未重跑全量；最后全量不全绿，专项恢复组的截图并发旧用例仍有未定位的偶发失败。真实可见UI、公网及 macOS/Linux 原生验收待；来源策略执行服务、macOS持久授权、移动盘/NAS也仍待 | [本地来源](../platforms/macos/LOCAL_SOURCES.zh-CN.md)、[URL 视频来源计划](../modules/sources/URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)、下方 2026-11-01 来源行 P0 记录 |
+| 本地视频播放器 | 播放、续播、字幕/音轨、队列和基础设置已接入；章节/书签、循环及逐帧底层与首批 UI 已接入 | 在线字幕、时间轴预览、片头片尾策略、剩余原版控制/窗口能力、macOS/Linux 原生及完整视觉待完成 | [播放器盘点](../modules/playback/PLAYER_STATUS.zh-CN.md)、[高级播放首批](../modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md) |
+| Emby 视频 | 登录/选库、同步/浏览、详情、播放/状态、字幕、缓存/离线及批量操作已接入 | 真实 Emby 完整 V6、公共集合依赖、三端原生和 UI 对照待完成；公共本地/URL 视频分类为独立开发批次 | [Emby 导航](../modules/emby/EMBY_NAVIGATION.zh-CN.md)、[平台矩阵](../VERIFICATION.zh-CN.md)、[公共分类计划](../modules/collections/PUBLIC_VIDEO_CATEGORIES.zh-CN.md) |
 | Jellyfin | 原版入口和范围已确认 | 独立协议差异、连接/浏览/播放/状态及 UI 尚未迁移 | `EmbyService.swift` 及调用链 |
 | Plex | 原版入口和范围已确认 | 地址/Token 认证、选库、浏览、播放和状态尚未迁移 | `PlexService.swift` |
-| ReelNest Server | 品牌和可选来源边界已确认；旧 Mlink 试验隔离保留 | 正式服务端迁移、连接入口和完整原行为尚未迁移 | [Mlink 历史记录](../MLINK_CONNECTION.zh-CN.md) |
+| ReelNest Server | 已取消，保留入口隔离测试 | 无迁移任务 | [Mlink 历史记录](../archive/MLINK_CONNECTION.zh-CN.md) |
 | 音乐 | 已有远程音乐同步数据必须保留 | 本地/远程浏览、分组、队列、播放、歌词和 UI 作为独立模块待迁移 | `MusicLibraryView.swift`、`MusicPlayerView.swift` 等 |
 | 相册 | 2026-10-12 用户明确暂不实现，来源照片入口及首页照片墙已移除 | 移出当前计划与验收范围，恢复需用户重新确认；保留既有数据识别和隔离 | [项目范围](../PROJECT_SCOPE.zh-CN.md) |
-| 公共搜索与集合 | 首页已有跨来源视频搜索；公共分类 Windows 定向交付已通过；智能视频合集功能接入并完成 Windows Release/smoke，相关四文件33项、全量1,365通过/18跳过 | 真实媒体播放、人工 UI/实体交互、macOS/Linux 原生验收待；音乐/人物搜索及其他集合操作仍待 | `GlobalSearchView.swift`、集合相关 View、[公共分类计划](../PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[智能合集计划](../VIDEO_SMART_COLLECTIONS.zh-CN.md) |
-| 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复、HTTP(S) URL 健康检查及部分任务/缓存入口已接入；疑似重复条目核对/保留/危险确认完成 Windows 自动化与 Release/smoke 验证，后端6文件74项、`health_ui_test.dart` 14项、全量1,373通过/18跳过/0失败 | HTTP(S) URL 真实公网验收、真实媒体手动操作、原版像素对照、macOS/Linux原生验收待；第二批任务中心、第三批影视资料缺口未开发，本地数据库备份/恢复顺延；音乐、详情修复/补全、公共任务中心其他能力与通知仍待 | [健康评分与媒体库维护](../HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift`、[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-09-媒体库维护第一批疑似重复条目windows-验证通过) |
-| 设置与引导 | 2026-11-01 设置页原版对齐 P0 已按原版顺序组织当前已实现模块并通过 Windows 自动化；2026-11-12 本地 SQLite 备份/恢复实现完成并接入 SettingsPage“数据、存储与诊断”分区，桌面启动由 `bootstrap` 注入；全量1,396通过/18 conditional skipped/0失败、备份复制失败保护5/5，analyze及531 Dart 文件格式检查通过；Windows Release/smoke通过；2026-11-16 一键清理接入同分区并按原版范围迁移，仅清理可识别的无主视频缓存组；后端/便携定向81项通过、1项条件跳过，补充缓存目录联接回归后维护任务与便携存储专项22/22通过，前端设置/任务中心9/9、健康及设置回归20/20，全量1,404通过/18条件跳过/0失败、analyze及534 Dart 文件格式检查通过；Windows Release 50.8秒及隔离 smoke 通过；2026-11-17 Windows 本地影视缺失封面与截图已实现，专项8项通过 | 备份鼠标自动化启动失败（`0x8007000F`），文件选择器/恢复按钮未实机点测；一键清理真实鼠标点击待验；本地封面全量测试和 Windows Release/smoke 待补，真实本地样片/可见设置 UI 待验；macOS/Linux 按用户要求后置；完整存储诊断、引导、主题预设、语言、音乐/隐私/关于仍有缺口 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift`、[本地封面与截图计划](../LOCAL_VIDEO_ARTWORK_PLAN.zh-CN.md)、[一键清理阶段](../NEXT_STAGE.zh-CN.md#2026-11-16-一键清理)、[本地备份/恢复阶段](../NEXT_STAGE.zh-CN.md#2026-11-12-本地-sqlite-数据库备份与恢复自动化与-windows-release-验证通过)、下方设置页 P0 记录 |
-| UI 一致性总验收 | 已迁移部分参数和组件，存在组件自动化 | 所有模块均未完成 Windows/macOS/Linux 的 V7 总验收 | [平台矩阵](../PLATFORM_VERIFICATION_MATRIX.zh-CN.md) |
+| 公共搜索与集合 | 首页已有跨来源视频搜索；公共分类 Windows 定向交付已通过；智能视频合集功能接入并完成 Windows Release/smoke，相关四文件33项、全量1,365通过/18跳过 | 真实媒体播放、人工 UI/实体交互、macOS/Linux 原生验收待；音乐/人物搜索及其他集合操作仍待 | `GlobalSearchView.swift`、集合相关 View、[公共分类计划](../modules/collections/PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[智能合集计划](../modules/collections/VIDEO_SMART_COLLECTIONS.zh-CN.md) |
+| 健康与任务 | 视频评分公式、概览、本地/Emby 核心检查、本地重复/详情缺口、忽略恢复、HTTP(S) URL 健康检查及部分任务/缓存入口已接入；疑似重复条目核对/保留/危险确认完成 Windows 自动化与 Release/smoke 验证，后端6文件74项、`health_ui_test.dart` 14项、全量1,373通过/18跳过/0失败 | HTTP(S) URL 真实公网验收、真实媒体手动操作、原版像素对照、macOS/Linux原生验收待；第二批任务中心、第三批影视资料缺口未开发，本地数据库备份/恢复顺延；音乐、详情修复/补全、公共任务中心其他能力与通知仍待 | [健康评分与媒体库维护](../modules/system/HEALTH_SCORE.zh-CN.md)、`LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift`、[阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-09-媒体库维护第一批疑似重复条目windows-验证通过) |
+| 设置与引导 | 2026-11-01 设置页原版对齐 P0 已按原版顺序组织当前已实现模块并通过 Windows 自动化；2026-11-12 本地 SQLite 备份/恢复实现完成并接入 SettingsPage“数据、存储与诊断”分区，桌面启动由 `bootstrap` 注入；全量1,396通过/18 conditional skipped/0失败、备份复制失败保护5/5，analyze及531 Dart 文件格式检查通过；Windows Release/smoke通过；2026-11-16 一键清理接入同分区并按原版范围迁移，仅清理可识别的无主视频缓存组；后端/便携定向81项通过、1项条件跳过，补充缓存目录联接回归后维护任务与便携存储专项22/22通过，前端设置/任务中心9/9、健康及设置回归20/20，全量1,404通过/18条件跳过/0失败、analyze及534 Dart 文件格式检查通过；Windows Release 50.8秒及隔离 smoke 通过；2026-11-17 Windows 本地影视缺失封面与截图已实现，专项8项通过 | 备份鼠标自动化启动失败（`0x8007000F`），文件选择器/恢复按钮未实机点测；一键清理真实鼠标点击待验；本地封面全量测试和 Windows Release/smoke 待补，真实本地样片/可见设置 UI 待验；macOS/Linux 按用户要求后置；完整存储诊断、引导、主题预设、语言、音乐/隐私/关于仍有缺口 | `SettingsView.swift`、`PrivacyLockView.swift`、`OnboardingView.swift`、[本地封面与截图计划](../modules/metadata/LOCAL_VIDEO_ARTWORK_PLAN.zh-CN.md)、[一键清理阶段](../archive/NEXT_STAGE.zh-CN.md#2026-11-16-一键清理)、[本地备份/恢复阶段](../archive/NEXT_STAGE.zh-CN.md#2026-11-12-本地-sqlite-数据库备份与恢复自动化与-windows-release-验证通过)、下方设置页 P0 记录 |
+| UI 一致性总验收 | 已迁移部分参数和组件，存在组件自动化 | 所有模块均未完成 Windows/macOS/Linux 的 V7 总验收 | [平台矩阵](../VERIFICATION.zh-CN.md) |
 
-数据身份和持久化规则见[数据字典](../DATA_DICTIONARY.zh-CN.md)。模块进入开发或重大补齐时，使用[模块规格模板](../templates/MODULE_SPEC_TEMPLATE.zh-CN.md)逐项记录原版依据、规则、状态和验收证据。
+数据身份和持久化规则见[数据字典](../DATABASE.zh-CN.md)。模块进入开发或重大补齐时，使用[模块规格模板](../templates/MODULE_SPEC_TEMPLATE.zh-CN.md)逐项记录原版依据、规则、状态和验收证据。
 
 ## 2026-11-02 前端 P0 收口：健康/任务中心与共享弹窗
 
 健康中心 loading/error/empty 状态使用稳定高度状态面。任务中心补齐页头取消扫描、危险态清除记录、运行中任务优先说明、总数 badge、进度槽位及适配窄窗口/200%文字缩放的响应式任务行；任务业务规则没有变化。`AppInlineNotice` 操作统一为 `SourceSheetButton` 并在窄窗/高文字缩放时换行，确认框危险操作使用统一危险按钮。来源别名和自动缓存弹窗统一22px圆角、边框、透明 surface tint 和窗口 inset，高缩放内容可滚动。
 
-全局自动化覆盖 sidebar/settings/sources/health/task/dialog，包含浅深色、Windows/macOS/Linux Flutter平台变体、200%文字缩放和高 DPI，73 tests passed；定向 analyze 11项、0 issues。Windows Release 构建成功，产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`，耗时52.1秒。平台变体和自动化通过不代表 macOS/Linux 真机验收；原生平台与可见 UI 人工验收仍待完成。详见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-02-前端-p0-收口健康任务中心与共享弹窗自动化通过)。
+全局自动化覆盖 sidebar/settings/sources/health/task/dialog，包含浅深色、Windows/macOS/Linux Flutter平台变体、200%文字缩放和高 DPI，73 tests passed；定向 analyze 11项、0 issues。Windows Release 构建成功，产物 `apps/client/build/windows/x64/runner/Release/reelnest.exe`，耗时52.1秒。平台变体和自动化通过不代表 macOS/Linux 真机验收；原生平台与可见 UI 人工验收仍待完成。详见[阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-02-前端-p0-收口健康任务中心与共享弹窗自动化通过)。
 
 ## 2026-11-01 设置页原版对齐 P0 状态
 
@@ -45,7 +45,7 @@
 
 页面统一固定172px页头、122px模糊遮罩、最大860px内容宽，沿用28/50左缩进、54px图标和18px圆角卡片；共享设置菜单、文本框、按钮与固定高度反馈槽。长路径截断并提供 Tooltip，布局适配窄屏和高文字缩放。菜单支持 Menu/Shift+F10；页面返回恢复滚动位置和最后文本焦点，目录选择器/确认弹窗关闭后焦点回到触发控件；Reduce Motion 关闭设置过渡。
 
-设置定向59/59，全量 `flutter test` 1307 passed / 15 skipped / 0 failed，`flutter analyze` 0 issues。Windows Release 42.9秒；2026-11-01 22:59:13.8929457 +08 五秒 hidden smoke responding=true、closedNormally=true、ExitCode=0。发行打包白名单规则经核对：仅允许 `reelnest.exe`、DLL 和 `data/`，排除登录态、缓存及 PDB。自动化和 Windows 交付验证通过不等于 macOS/Linux 原生验收；可见 UI、实体键鼠、高 DPI 实机和长服务器名称真实数据仍待核对。详情见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-01-设置页原版对齐-p0windows-自动化与交付验证通过)。
+设置定向59/59，全量 `flutter test` 1307 passed / 15 skipped / 0 failed，`flutter analyze` 0 issues。Windows Release 42.9秒；2026-11-01 22:59:13.8929457 +08 五秒 hidden smoke responding=true、closedNormally=true、ExitCode=0。发行打包白名单规则经核对：仅允许 `reelnest.exe`、DLL 和 `data/`，排除登录态、缓存及 PDB。自动化和 Windows 交付验证通过不等于 macOS/Linux 原生验收；可见 UI、实体键鼠、高 DPI 实机和长服务器名称真实数据仍待核对。详情见[阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-01-设置页原版对齐-p0windows-自动化与交付验证通过)。
 
 ## 2026-11-01 桌面外壳与侧边栏 P0 状态
 
@@ -53,7 +53,7 @@
 
 远程目录错误重试使用统一侧栏行。ReadingOrder 方向键、Enter/Space 与鼠标、右键、Menu、Shift+F10 已覆盖；弹出菜单由 Flutter 默认处理 Escape。导航结构、来源业务、照片/音乐范围不变。
 
-自动化覆盖明暗主题、1088×720、2× DPR、200% text、Windows/macOS/Linux Flutter平台变体。定向65项通过，全量1299 passed / 15 skipped / 0 failed，`flutter analyze` clean；Windows Release51.9秒和2026-11-01 22:11:36.1965852 +08五秒 hidden smoke通过。Flutter平台变体不代表三平台原生验收；真实可见视觉、实体键鼠、高 DPI 实机、真实服务器及 macOS/Linux 原生验收仍待。详见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-01-桌面外壳与侧边栏-p0windows-验证通过)。
+自动化覆盖明暗主题、1088×720、2× DPR、200% text、Windows/macOS/Linux Flutter平台变体。定向65项通过，全量1299 passed / 15 skipped / 0 failed，`flutter analyze` clean；Windows Release51.9秒和2026-11-01 22:11:36.1965852 +08五秒 hidden smoke通过。Flutter平台变体不代表三平台原生验收；真实可见视觉、实体键鼠、高 DPI 实机、真实服务器及 macOS/Linux 原生验收仍待。详见[阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-01-桌面外壳与侧边栏-p0windows-验证通过)。
 
 ## 2026-11-01 来源管理 SourceRow P0 状态
 
@@ -61,7 +61,7 @@
 
 行内仅有“来源操作”菜单入口，菜单收纳设置/管理、扫描/同步/取消、编辑名称、重新定位、重新认证与移除，并支持鼠标、右键、Menu键和 Shift+F10。远程移除显示“断开并移除”，调用既有确认流程，不引入新断连协议。hover、按压、焦点、工作中与 Reduce Motion 状态按原版规则处理；来源业务操作不变。
 
-SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/明暗主题/Windows/macOS/Linux Flutter平台变体组合32/32；全量1291 passed / 15 skipped / 0 failed，`flutter analyze` clean，`git diff --check` 无空白错误（只有既有 CRLF 提示）。Windows Release47.1秒、17:24:01 +08五秒 hidden smoke 窗口响应/正常关闭/ExitCode 0。Flutter平台变体自动化不等于 macOS/Linux 原生验收；可见 UI/实体键鼠、真实服务器及高 DPI 人工视觉仍待。详情见[本地来源阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-01-来源管理-sourcerow-p0windows-定向交付验证通过)与[本地来源文档](../LOCAL_SOURCES.zh-CN.md#2026-11-01-来源管理-sourcerow-p0windows-定向交付验证通过)。
+SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/明暗主题/Windows/macOS/Linux Flutter平台变体组合32/32；全量1291 passed / 15 skipped / 0 failed，`flutter analyze` clean，`git diff --check` 无空白错误（只有既有 CRLF 提示）。Windows Release47.1秒、17:24:01 +08五秒 hidden smoke 窗口响应/正常关闭/ExitCode 0。Flutter平台变体自动化不等于 macOS/Linux 原生验收；可见 UI/实体键鼠、真实服务器及高 DPI 人工视觉仍待。详情见[本地来源阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-01-来源管理-sourcerow-p0windows-定向交付验证通过)与[本地来源文档](../platforms/macos/LOCAL_SOURCES.zh-CN.md#2026-11-01-来源管理-sourcerow-p0windows-定向交付验证通过)。
 
 ## 历史审计记录
 
@@ -75,15 +75,15 @@ SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/�
 |---|---|---|
 | 导航、侧栏、窗口 | `Sources/MediaLib/Views/ContentView.swift`、`NativeSidebarMaterialHost.swift` | `shell/` 仅有三项导航，需修正；本批只迁移桌面判定与最小内容尺寸，完整来源树、侧栏材质、状态中心未迁移 |
 | 首页 | `Views/HomeView.swift`、`HomeVividComponents.swift` | `features/home/` 为临时入口，需按原版重做；未逐项审核首页行为 |
-| 视频浏览/详情 | `Views/LibraryView.swift`、`PosterGridView.swift`、`DetailView.swift`、`EpisodeListView.swift` | `features/library/` 为 Mlink 试验，可复用部分数据解析；不代表独立客户端媒体库完成 |
-| 视频集合与操作 | 智能合集规则/动态结果及手动合集 CRUD 均已接入；智能合集 Windows Release/smoke 和全量自动化通过 | 真实媒体播放、原版像素/实体交互、macOS/Linux 原生验收待；其他菜单/封面仍需逐项对照 | [智能合集计划](../VIDEO_SMART_COLLECTIONS.zh-CN.md)、[手动合集计划](../MANUAL_VIDEO_COLLECTIONS.zh-CN.md) |
+| 视频浏览/详情 | `Views/LibraryView.swift`、`PosterGridView.swift`、`DetailView.swift`、`EpisodeListView.swift` | 对照现行 `features/sources/presentation/` 下的媒体库及详情页 |
+| 视频集合与操作 | 智能合集规则/动态结果及手动合集 CRUD 均已接入；智能合集 Windows Release/smoke 和全量自动化通过 | 真实媒体播放、原版像素/实体交互、macOS/Linux 原生验收待；其他菜单/封面仍需逐项对照 | [智能合集计划](../modules/collections/VIDEO_SMART_COLLECTIONS.zh-CN.md)、[手动合集计划](../modules/collections/MANUAL_VIDEO_COLLECTIONS.zh-CN.md) |
 | 音乐 | `Views/MusicLibraryView.swift`、`MusicPlayerView.swift`、`MusicSmartPlaylistSheet.swift`、`MusicTagScraperSheet.swift` | 未迁移；歌词、队列、智能歌单、标签依赖仍需细分 |
 | 相册 | `Views/AlbumLibraryView.swift`、`JustifiedPhotoGrid.swift`、`MediaImageViewer.swift`、`SystemPhotoLibraryView.swift` | 当前只有基础文件索引；原相册和系统照片库未迁移，跨平台差异待核对 |
 | 媒体源 | `Views/SourcesView.swift`、`App/AppState.swift` | `features/sources/` 基础功能可用，但当前表单、来源行和连接状态仍不一致；见下表 |
 | 扫描、索引 | `Sources/MediaLibCore/Models/MediaSource.swift`、`Services/MediaScanner.swift`、`FilenameParser.swift` | `domain/`、`sources/`、`storage/` 可复用；本批迁移过滤规则和成功清理语义，元数据/系列模型未完成 |
 | Emby/Jellyfin | `Sources/MediaLib/App/EmbyService.swift` 及 AppState 调用链 | 未接入独立客户端；认证、选库、同步及限制状态待逐项迁移 |
 | Plex | `Sources/MediaLib/App/PlexService.swift` | 未迁移；原来源配置用服务器地址和 Token，不能替换成账号密码表单 |
-| 可选 ReelNest Server | 原 MediaLIB Server：`Sources/MediaLib/App/MlinkDiscoveryService.swift` 及原连接器调用链 | 新品牌已确定；服务端迁移和正式连接入口尚未完成，旧 Mlink 试验代码保留，不是应用运行前提 |
+| 可选 ReelNest Server | 原 MediaLIB Server：`Sources/MediaLib/App/MlinkDiscoveryService.swift` 及原连接器调用链 | 已取消。原型保留于 Git 历史 |
 | 播放器 | `Views/PlayerView.swift`、`PlayerControllerSupport.swift`、`MpvMetalRenderer.swift`、`PlayerWindowActions.swift` | 未迁移；跨平台渲染和窗口适配待核对 |
 | 健康、任务 | `Views/LibraryHealthCenterView.swift`、`BackgroundTaskCenterView.swift` | 本地文件健康/影视缺口、来源参与与忽略已接入；仪表盘仅本地监测区域，完整任务中心及其他健康分类仍未迁移 |
 | 搜索、隐私、设置、引导 | `Views/GlobalSearchView.swift`、`PrivacyLockView.swift`、`SettingsView.swift`、`OnboardingView.swift` | 仅临时主题设置；其余待逐项审核与迁移 |
@@ -110,7 +110,7 @@ SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/�
 | 部分 | 原行为 | 迁移状态 |
 |---|---|---|
 | 来源页面 | “添加媒体源…”、“扫描全部”；连接/断开两个分组；扫描进度与原空态 | 已接入页头操作和分组；来源主页 `SourceRow` 仍是过渡实现，原版逐像素/逐交互对照待完成 |
-| 入口 | 原版包含本地目录、网络视频地址、网络设备、Emby、Jellyfin、Plex、原 MediaLIB Server | 当前向导开放已实现的本地目录、Emby、Jellyfin、Plex；URL、网络位置和 ReelNest Server 尚未接入。原版可选连接器仍在迁移范围内，不视为永久删除，也不显示为已完成 |
+| 入口 | 原版包含本地目录、网络视频地址、网络设备、Emby、Jellyfin、Plex、原 MediaLIB Server | 当前来源以[项目边界](../PROJECT_SCOPE.zh-CN.md)为准，原服务端入口已取消 |
 | 步骤 | 来源 → 连接/本地目录与分类 → 设置；URL 视频按原版跳过设置 | 当前已实现三步向导及对应上/下一步返回；未实现连接器不提供假成功 |
 | 尺寸 | sheet 宽 620、最大高 680；正文滚动上限 460；来源卡最小宽 188/高 88 | 已接入向导步骤视觉；来源主页卡片和全页仍待原版逐项对照 |
 | 本地连接 | 原生目录多选，按目录名自动命名；显示前 4 个目录名，剩余数量汇总 | 已接入 `getDirectoryPaths`、配置区域及步骤间返回；真实原生多选弹窗仍待实机验证 |
@@ -119,7 +119,7 @@ SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/�
 | 参与策略 | 自动扫描、元数据、健康、优先写回；照片/家庭视频按既有约束规范化元数据选项 | 向导第三步可选择并持久化 `autoScan`、`includeInMetadataFetch`、`includeInHealthCheck`、`preferMetadataWriteToSource`；SourceOptions 无 schema 变化。保存策略不等同于相应元数据执行服务全部验收 |
 | 本地来源设置 | 只有分类与参与策略；取消不写入，保存先关闭弹窗；空闲保存不自动扫描 | 策略可在向导设置页确认并保存；既有来源设置协调行为见实现状态文档，来源主页行视觉仍待逐项对照 |
 | 远程策略 | 远程痕迹同步，原默认双向；Emby 选库列表 | 数据模型及持久化已迁移，执行服务/向导仍未接入 |
-| 网络设备 | 原版通过 `NSWorkspace` 打开 SMB/FTP/FTPS，再选择系统挂载目录 | Windows SMB 已接入：支持 `smb://主机/共享` 与 UNC、原版三步连接/选目录、临时无盘符 UNC 会话、DPAPI 凭据、手动重挂载/扫描重连，并复用现有扫描/索引/播放链路；目录身份变化/断线保留索引。Flutter 全量1,415通过/18条件跳过/0失败（含凭据回滚、Win32目录句柄及 SMB UI 4项），analyze、541文件格式、diff-check、Windows Release/smoke通过；真实 SMB 服务器仍未联调。Windows FTP/FTPS 未实现，方案待用户选择。详见[阶段记录](../NEXT_STAGE.zh-CN.md#2026-11-16-windows-网络设备来源) |
+| 网络设备 | 原版通过 `NSWorkspace` 打开 SMB/FTP/FTPS，再选择系统挂载目录 | Windows SMB 已接入：支持 `smb://主机/共享` 与 UNC、原版三步连接/选目录、临时无盘符 UNC 会话、DPAPI 凭据、手动重挂载/扫描重连，并复用现有扫描/索引/播放链路；目录身份变化/断线保留索引。Flutter 全量1,415通过/18条件跳过/0失败（含凭据回滚、Win32目录句柄及 SMB UI 4项），analyze、541文件格式、diff-check、Windows Release/smoke通过；真实 SMB 服务器仍未联调。Windows FTP/FTPS 未实现，方案待用户选择。详见[阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-16-windows-网络设备来源) |
 
 macOS 的 security-scoped bookmark 持久授权尚未完成；不能只存路径就开放为已完成的沙盒目录来源。
 
@@ -148,7 +148,7 @@ macOS 的 security-scoped bookmark 持久授权尚未完成；不能只存路径
 
 - 文件名、年份与季集解析已接入并持久化；系列父条目/分类、NFO/本地图片、按季浏览已写入代码，最新一批尚未运行验收。标题订正历史、音频标签、照片完整元数据、截图回退和在线刮削仍未迁移，不称为完整元数据链路。
 - 原版解析链接目标并去重；当前内部链接跳过。原平台隐藏属性、自然顺序遍历也未完整迁移。
-- `autoScan`、本地文件监控和增量扫描已实现：全局间隔默认关闭、提供原版五档；逐来源参与开关、事件合并、结构变化/溢出完整扫描回退、周期扫描与现有队列均已迁移。Native watcher 错误会脱敏记录并触发保护性全扫。Windows 定向 78/78、analyze、Release/smoke 通过；全量/native Flutter drive、可见截图、真实 NAS/移动盘及 macOS/Linux 实机验收仍待。其他原版差异按[实现状态盘点](../IMPLEMENTATION_STATUS_2026-10-23.zh-CN.md)逐项跟踪，包括来源主页 `SourceRow` 对照、解析链接目标并去重、原平台隐藏属性/自然顺序遍历、标题订正历史、音频标签等；不将已有 TMDB 或远程同步能力笼统记作未实现。
+- `autoScan`、本地文件监控和增量扫描已实现：全局间隔默认关闭、提供原版五档；逐来源参与开关、事件合并、结构变化/溢出完整扫描回退、周期扫描与现有队列均已迁移。Native watcher 错误会脱敏记录并触发保护性全扫。Windows 定向 78/78、analyze、Release/smoke 通过；全量/native Flutter drive、可见截图、真实 NAS/移动盘及 macOS/Linux 实机验收仍待。其他原版差异按[实现状态盘点](../archive/IMPLEMENTATION_STATUS_2026-10-23.zh-CN.md)逐项跟踪，包括来源主页 `SourceRow` 对照、解析链接目标并去重、原平台隐藏属性/自然顺序遍历、标题订正历史、音频标签等；不将已有 TMDB 或远程同步能力笼统记作未实现。
 - 当前来源 ID/相对路径键和重新定位操作需继续与原身份、索引清理及播放记录模型核对。
 - 对一个仍可读取的空挂载点，成功扫描清理规则会清空该来源索引。挂载状态判定必须继续对照原 `FileAccessService`；没有把 NAS/移动硬盘拔插场景标为已验收。
 
@@ -156,7 +156,7 @@ macOS 的 security-scoped bookmark 持久授权尚未完成；不能只存路径
 
 测试参考原 `FilenameParserTests`、`MediaScannerFileCatalogIOTests` 的分类/尺寸样例，覆盖当前 SQLite 初始化与重开、真实目录边界过滤，并保留来源隔离、失败/取消、文件不删除回归。不保留历史 schema 或升级测试。
 
-本批自动化结果在 `NEXT_STAGE.zh-CN.md` 记录。Dart 中切换三个目标平台的组件测试不等于三个操作系统实测。GitHub 构建矩阵已限于三个桌面端，尚未推送触发。
+本批自动化结果在 `archive/NEXT_STAGE.zh-CN.md` 记录。Dart 中切换三个目标平台的组件测试不等于三个操作系统实测。GitHub 构建矩阵已限于三个桌面端，尚未推送触发。
 
 公共弹窗标题/分区/底部操作区已按 `AppColors.swift` 和 `DesignSystemTokens.swift` 翻译为独立组件，保留原尺寸、间距和分隔线参数；经典主题配色子集、主次按钮、分类胶囊已接入本地配置弹窗。完整向导、系统字体/符号、连续圆角、材质、弹簧动效及其他主题仍须迁移并对照验收。
 
@@ -184,4 +184,4 @@ macOS 的 security-scoped bookmark 持久授权尚未完成；不能只存路径
 
 上述本地影视段落为历史记录；播放、观看和 Emby 收藏已在后续批次接入。本批又按 `ContentView.embySourceGroup` 与 `LibraryView.LibrarySnapshotBuilder` 接入来源树、分库、搜索、观看/类型筛选及 8 种适用排序；想看遵循本机保存，不使用 Emby 端点。目录/索引同事务，来源隔离和离线查询已验证。浅深色/三桌面目标的组件回归通过，但不是三操作系统原生或原版视觉验收。
 
-保留待迁移项：完整公共分类、批量选择/右键、手动集合、缓存筛选、其他浏览布局/设置、SF Symbols/字体/材质/主题/动效，以及 CFStringTransform 全文字体系转写与地区排序。目前覆盖常见汉字拼音、英文首字母及数字自然排序；这些覆盖不能证明全部原语义等效，也不构成删除原能力的决定。完整证据和后续顺序见 [导航范围](../EMBY_NAVIGATION.zh-CN.md)。
+保留待迁移项：完整公共分类、批量选择/右键、手动集合、缓存筛选、其他浏览布局/设置、SF Symbols/字体/材质/主题/动效，以及 CFStringTransform 全文字体系转写与地区排序。目前覆盖常见汉字拼音、英文首字母及数字自然排序；这些覆盖不能证明全部原语义等效，也不构成删除原能力的决定。完整证据和后续顺序见 [导航范围](../modules/emby/EMBY_NAVIGATION.zh-CN.md)。

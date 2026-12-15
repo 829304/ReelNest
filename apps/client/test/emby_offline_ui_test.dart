@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,16 +5,19 @@ import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/api/emby/emby_quality.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_scan.dart';
+import 'package:reelnest/domain/remote_media_metadata.dart';
+import 'package:reelnest/features/sources/presentation/emby_cache_actions.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_cache_repository.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_offline_repository.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_offline_menu.dart';
 import 'package:reelnest/features/sources/presentation/emby_task_center.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
+
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 class _Scans extends SourceScans {
   @override
@@ -51,11 +53,16 @@ class _Cache extends EmbyCacheRepository {
   }
 }
 
-VideoCacheTask task(String id, VideoCacheTaskState state) =>
+VideoCacheTask task(
+  String id,
+  VideoCacheTaskState state, {
+  bool remote = false,
+}) =>
     VideoCacheTask(
         IndexedMedia(
           identity: (sourceId: 's', localId: id),
           title: id,
+          remote: remote ? RemoteMediaMetadata(externalId: id) : null,
           type: 'movie',
           bytes: 100,
           modified: DateTime.utc(2026),
@@ -76,10 +83,7 @@ void main() {
       testWidgets(
         'offline limit sheet: $platform $brightness bounds, draft and save',
         (tester) async {
-          tester.view.devicePixelRatio = 1;
-          tester.view.physicalSize = const Size(1088, 720);
-          addTearDown(tester.view.resetDevicePixelRatio);
-          addTearDown(tester.view.resetPhysicalSize);
+          setTestWindow(tester, const Size(1088, 720));
           int? saved;
           await tester.pumpWidget(
             MaterialApp(
@@ -157,18 +161,13 @@ void main() {
     WidgetTester tester, {
     List<VideoCacheTask> tasks = const [],
     _Scans? scans,
+    bool restricted = false,
   }) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1088, 720);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(1088, 720));
     // The repositories own real asynchronous Futures; construct and retire
     // them outside the widget clock, like the local HTTP repository fixtures.
     return (await tester.runAsync(() async {
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final sources = memorySources();
       await sources.sources();
       final client = EmbyClient(deviceId: 'offline-widget-fixture');
       final connections = EmbyConnectionRepository(
@@ -186,6 +185,22 @@ void main() {
           sourcesProvider.overrideWith((_) async => <MediaSource>[]),
           embyCacheProvider.overrideWithValue(cache),
           embyOfflineProvider.overrideWithValue(offline),
+          if (restricted) ...[
+            remotePolicyProvider.overrideWith(
+              (ref, id) async => const RemoteMediaPolicy(download: false),
+            ),
+            embyCachedVideosProvider.overrideWith(
+              (ref) async => [
+                const CachedVideo(
+                  (sourceId: 's', localId: 'cached'),
+                  'bundle',
+                  'video.mp4',
+                  100,
+                  '原画',
+                ),
+              ],
+            ),
+          ],
           if (scans != null) sourceScansProvider.overrideWith(() => scans),
         ],
       );
@@ -200,6 +215,62 @@ void main() {
       return container;
     }))!;
   }
+
+  testWidgets(
+    'restricted account can cancel tasks and remove an existing copy',
+    (tester) async {
+      final paused = task('paused', VideoCacheTaskState.paused, remote: true);
+      final failed = task('failed', VideoCacheTaskState.failed, remote: true);
+      final container = await fixture(
+        tester,
+        tasks: [paused, failed],
+        restricted: true,
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: Scaffold(body: EmbyTaskCenterPage())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('继续缓存'), findsNothing);
+      expect(find.byTooltip('重试任务'), findsNothing);
+      await tester.tap(find.byTooltip('取消缓存'));
+      await tester.pumpAndSettle();
+      expect(paused.state, VideoCacheTaskState.cancelled);
+      final item = task(
+        'cached',
+        VideoCacheTaskState.complete,
+        remote: true,
+      ).item;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(body: EmbyCacheActions(item: item, menuOnly: true)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<MenuItemButton>(
+              find.widgetWithText(MenuItemButton, '当前账号没有缓存权限'),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<MenuItemButton>(
+              find.widgetWithText(MenuItemButton, '删除缓存文件'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'empty task center displays empty state without scan or progress',

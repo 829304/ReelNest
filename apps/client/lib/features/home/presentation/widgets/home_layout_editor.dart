@@ -254,9 +254,7 @@ class HomeLayoutFooter extends StatelessWidget {
   final VoidCallback onEdit, onRetry;
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return TextButton.icon(
       key: const ValueKey('home-edit'),
       onPressed: state.ready
@@ -294,9 +292,7 @@ class HomeLayoutEditorDock extends StatelessWidget {
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final anchor =
         button.localToGlobal(Offset.zero, ancestor: overlay) & button.size;
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     final menuHeight = state.layout.addable.isEmpty
         ? 70.0
         : state.layout.addable.length * 42.0 + 20;
@@ -374,9 +370,7 @@ class HomeLayoutEditorDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     final enabled = !state.finishing;
     return Column(
       mainAxisSize: MainAxisSize.min,

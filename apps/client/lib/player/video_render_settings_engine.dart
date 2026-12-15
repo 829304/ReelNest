@@ -1,4 +1,5 @@
 import '../features/playback/domain/video_render_settings.dart';
+import 'mpv_property_transaction.dart';
 
 abstract interface class VideoRenderEngine {
   VideoRenderSettings get renderSettings;
@@ -61,30 +62,14 @@ class MpvRenderSettingsCommands {
     throw StateError('Incomplete native render settings');
   }
 
-  Future<void> apply(VideoRenderSettings value) async {
-    final before = await _snapshot();
-    final touched = <String>[];
-    try {
-      for (final entry in properties(value).entries) {
-        if (_matches(before[entry.key]!, entry.value)) continue;
-        touched.add(entry.key);
-        await command(['set', entry.key, entry.value]);
-        if (!_matches(await read(entry.key), entry.value)) {
-          throw StateError('Render setting rejected: ${entry.key}');
-        }
-      }
-    } catch (error, stack) {
-      var failed = false;
-      for (final name in touched.reversed) {
-        try {
-          await command(['set', name, before[name]!]);
-          if (!_matches(await read(name), before[name]!)) failed = true;
-        } catch (_) {
-          failed = true;
-        }
-      }
-      if (failed) throw const VideoRenderRollbackFailure();
-      Error.throwWithStackTrace(error, stack);
-    }
-  }
+  Future<void> apply(VideoRenderSettings value) => applyMpvProperties(
+    properties(value),
+    command: command,
+    read: read,
+    matches: (_, actual, expected) => _matches(actual, expected),
+    encode: (value) => value,
+    matchesPrevious: _matches,
+    rejectionMessage: (name) => 'Render setting rejected: $name',
+    rollbackFailure: const VideoRenderRollbackFailure(),
+  );
 }

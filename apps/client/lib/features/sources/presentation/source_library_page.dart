@@ -9,6 +9,7 @@ import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_confirmation_dialog.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/app_menu_control.dart';
+import '../../../ui/widgets/library_controls.dart';
 import '../../../ui/widgets/library_state_panel.dart';
 import '../../../ui/widgets/scroll_hover_scope.dart';
 import '../../../ui/widgets/video_library_page_header.dart';
@@ -17,11 +18,10 @@ import '../../home/domain/home_snapshot.dart';
 import '../../collections/application/manual_video_collection_providers.dart';
 import '../../collections/application/manual_video_collection_ui_providers.dart';
 import '../../collections/presentation/manual_video_collection_cover.dart';
-import '../../collections/presentation/manual_video_collection_editor.dart';
 import '../../collections/presentation/manual_video_collection_menu.dart';
 import '../../collections/application/smart_video_collection_providers.dart';
 import '../../collections/application/smart_video_collection_ui_providers.dart';
-import '../../collections/presentation/smart_video_collection_editor.dart';
+import '../../collections/presentation/video_collection_actions.dart';
 import '../../library/application/video_preferences_provider.dart';
 import '../../music/application/music_providers.dart';
 import '../../music/domain/music_library.dart';
@@ -41,7 +41,7 @@ import 'emby_video_library_page.dart';
 import 'external_playback_actions.dart';
 import 'emby_video_context_menu.dart';
 import 'local_media_artwork.dart';
-import 'url_video_context_menu.dart';
+import 'video_library_page_state.dart';
 
 typedef _ManualLibrarySort = ({VideoLibrarySort? sort});
 
@@ -93,16 +93,9 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
   ConsumerState<SourceLibraryPage> createState() => _SourceLibraryPageState();
 }
 
-class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
-  final _search = TextEditingController();
-  final _scroll = ScrollController();
-  final _selected = <MediaIdentity>{};
-  Timer? _debounce;
-  Future<void> _saving = Future.value();
-  VideoLibrarySettings? _settings;
+class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
+    with VideoLibraryPageState<SourceLibraryPage> {
   String? _settingsError;
-  int _generation = 0;
-  bool _selectionMode = false, _batchBusy = false;
   bool _collectionOrder = true;
   String? _musicSourceId;
 
@@ -119,27 +112,18 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
   }
 
   void _loadSettings() {
-    final generation = ++_generation;
-    final repository = ref.read(embyLibraryRepositoryProvider);
-    _saving
-        .then((_) => repository.settings(_destination))
-        .then((settings) {
-          if (mounted && generation == _generation) {
-            setState(() {
-              _settings = settings;
-              if (widget.manualCollectionId != null) {
-                _collectionOrder = settings.collectionOrder ?? true;
-              }
-              _settingsError = null;
-              _search.text = settings.search;
-            });
-          }
-        })
-        .catchError((Object error) {
-          if (mounted && generation == _generation) {
-            setState(() => _settingsError = sourceErrorMessage(error));
-          }
-        });
+    pageGeneration++;
+    loadSettings(
+      () => _destination,
+      onLoaded: (settings) {
+        if (widget.manualCollectionId != null) {
+          _collectionOrder = settings.collectionOrder ?? true;
+        }
+        _settingsError = null;
+        searchController.text = settings.search;
+      },
+      onError: (error) => _settingsError = error,
+    );
   }
 
   @override
@@ -151,82 +135,22 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         oldWidget.publicCategory != widget.publicCategory ||
         oldWidget.manualCollectionId != widget.manualCollectionId ||
         oldWidget.smartCollectionId != widget.smartCollectionId) {
-      _debounce?.cancel();
-      _search.clear();
-      _settings = null;
+      resetSearch();
+      librarySettings = null;
       _settingsError = null;
-      _selectionMode = false;
-      _selected.clear();
+      clearSelection();
       _collectionOrder = true;
       _musicSourceId = null;
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      resetScroll();
       _loadSettings();
     }
   }
 
   @override
-  void dispose() {
-    _debounce?.cancel();
-    _search.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _change(VideoLibrarySettings value, {bool persist = true}) {
-    setState(() => _settings = value);
-    if (_scroll.hasClients) _scroll.jumpTo(0);
-    if (!persist) return;
-    final repository = ref.read(embyLibraryRepositoryProvider),
-        destination = _destination;
-    _saving = _saving
-        .then((_) => repository.saveSettings(destination, value))
-        .catchError((Object _) {
-          if (mounted) {
-            showAppToast(context, '浏览设置保存失败，请重试。', kind: AppFeedbackKind.error);
-          }
-        });
-  }
-
-  void _commitSearch() {
-    _debounce?.cancel();
-    if (_settings case final settings?) {
-      _change(settings.copyWith(search: _search.text.trim()), persist: false);
-    }
-  }
-
-  Future<void> _batch(Future<String> Function(List<MediaIdentity>) work) =>
-      _runBatch(
-        (ids) async =>
-            (message: await work(ids), kind: AppFeedbackKind.success),
-      );
-
-  Future<void> _runBatch(
-    Future<({String message, AppFeedbackKind kind})> Function(
-      List<MediaIdentity>,
-    )
-    work,
-  ) async {
-    if (_batchBusy || _selected.isEmpty) return;
-    final generation = _generation;
-    setState(() => _batchBusy = true);
-    try {
-      final result = await work(_selected.toList());
-      if (mounted && generation == _generation) {
-        showAppToast(context, result.message, kind: result.kind);
-      }
-    } catch (error) {
-      if (mounted && generation == _generation) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    } finally {
-      if (mounted && generation == _generation) {
-        setState(() => _batchBusy = false);
-      }
-    }
+  void changeSettings(VideoLibrarySettings value, {bool persist = true}) {
+    setState(() => librarySettings = value);
+    resetScroll();
+    if (persist) saveSettings(_destination, value);
   }
 
   Future<List<MediaIdentity>> _descendants(List<MediaIdentity> ids) async {
@@ -270,7 +194,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       ? '已标记为已观看'
       : '已标记为未观看';
 
-  Future<void> _mark(bool watched, {bool clear = false}) => _batch((ids) async {
+  Future<void> _mark(bool watched, {bool clear = false}) => batch((ids) async {
     await _markLocal(ids, watched, clear: clear);
     return _markMessage(watched, clear);
   });
@@ -279,7 +203,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     Map<String, MediaSource> sources,
     String successMessage,
     Future<int> Function(List<MediaIdentity> ids, bool remote) work,
-  ) => _runBatch((ids) async {
+  ) => runBatch((ids) async {
     final groups = <String, List<MediaIdentity>>{};
     for (final id in ids) {
       groups.putIfAbsent(id.sourceId, () => []).add(id);
@@ -375,7 +299,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
 
   Future<void> _remove(Map<String, MediaSource> sources) async {
     final selectedSources = {
-      for (final id in _selected) id.sourceId: ?sources[id.sourceId],
+      for (final id in selected) id.sourceId: ?sources[id.sourceId],
     };
     final containsUrl = selectedSources.values.any(
       (source) => source.kind == MediaSourceKind.url,
@@ -386,7 +310,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AppConfirmationDialog(
-        title: '移出所选 ${_selected.length} 个条目？',
+        title: '移出所选 ${selected.length} 个条目？',
         message:
             widget.publicCategory != null || widget.smartCollectionId != null
             ? '仅从媒体库索引移除，不会删除本地文件或原始网络资源；重新扫描或重新添加后可能再次出现。'
@@ -400,15 +324,14 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       ),
     );
     if (confirm != true || !mounted) return;
-    await _batch((ids) async {
+    await batch((ids) async {
       if (widget.publicCategory != null || widget.smartCollectionId != null) {
         await ref
             .read(sourceRepositoryProvider)
             .removeIndexedItems(ids.toSet());
         if (mounted) {
           setState(() {
-            _selected.clear();
-            _selectionMode = false;
+            clearSelection();
           });
         }
         return '已移出媒体库';
@@ -427,8 +350,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       }
       if (mounted) {
         setState(() {
-          _selected.clear();
-          _selectionMode = false;
+          clearSelection();
         });
       }
       return '已移出媒体库';
@@ -451,121 +373,44 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     unawaited(ref.read(sourceScansProvider.notifier).scanAll(matching));
   }
 
-  Future<void> _editCollection(ManualVideoCollection collection) async {
-    final edit = await showManualVideoCollectionEditor(
-      context,
-      name: collection.name,
-      showOnHome: collection.showOnHome,
-      renaming: true,
-    );
-    if (edit == null || !mounted) return;
-    try {
-      await ref
-          .read(manualVideoCollectionRepositoryProvider)
-          .update(collection.id, name: edit.name, showOnHome: edit.showOnHome);
-      if (mounted) {
-        showAppToast(context, '集合已保存', kind: AppFeedbackKind.success);
-      }
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
-  }
+  Future<void> _editCollection(ManualVideoCollection collection) =>
+      withCollectionFeedback(context, () async {
+        final saved = await editManualCollection(context, ref, collection);
+        if (mounted && saved) {
+          showAppToast(context, '集合已保存', kind: AppFeedbackKind.success);
+        }
+      });
 
-  Future<void> _toggleCollectionHome(ManualVideoCollection collection) async {
-    try {
-      await ref
-          .read(manualVideoCollectionRepositoryProvider)
-          .update(collection.id, showOnHome: !collection.showOnHome);
-      if (mounted) {
-        showAppToast(
-          context,
-          collection.showOnHome ? '已取消首页展示' : '已在首页展示',
-          kind: AppFeedbackKind.success,
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
-  }
+  Future<void> _toggleCollectionHome(ManualVideoCollection collection) =>
+      withCollectionFeedback(
+        context,
+        () => toggleManualCollectionHome(ref, collection),
+        success: collection.showOnHome ? '已取消首页展示' : '已在首页展示',
+      );
 
-  Future<void> _editSmartCollection(SmartVideoCollection collection) async {
-    final edit = await showSmartVideoCollectionEditor(
-      context,
-      collection: collection,
-    );
-    if (edit == null || !mounted) return;
-    try {
-      await ref
-          .read(smartVideoCollectionRepositoryProvider)
-          .update(
-            collection.id,
-            name: edit.name,
-            mediaScope: edit.mediaScope,
-            stateFilter: edit.stateFilter,
-            recency: edit.recency,
-            rules: edit.rules,
-            showOnHome: edit.showOnHome,
-          );
-      if (mounted) {
-        showAppToast(context, '智能集合已保存', kind: AppFeedbackKind.success);
-      }
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
-  }
+  Future<void> _editSmartCollection(SmartVideoCollection collection) =>
+      withCollectionFeedback(context, () async {
+        final saved = await editSmartCollection(context, ref, collection);
+        if (mounted && saved) {
+          showAppToast(context, '智能集合已保存', kind: AppFeedbackKind.success);
+        }
+      });
 
-  Future<void> _toggleSmartCollectionHome(
-    SmartVideoCollection collection,
-  ) async {
-    try {
-      await ref
-          .read(smartVideoCollectionRepositoryProvider)
-          .update(collection.id, showOnHome: !collection.showOnHome);
-      if (mounted) {
-        showAppToast(
-          context,
-          collection.showOnHome ? '已从首页移除' : '已发布到首页',
-          kind: AppFeedbackKind.success,
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
-  }
+  Future<void> _toggleSmartCollectionHome(SmartVideoCollection collection) =>
+      withCollectionFeedback(
+        context,
+        () => toggleSmartCollectionHome(ref, collection),
+        success: collection.showOnHome ? '已从首页移除' : '已发布到首页',
+      );
 
-  Future<void> _removeFromCollection() => _batch((ids) async {
+  Future<void> _removeFromCollection() => batch((ids) async {
     final collectionId = widget.manualCollectionId!;
     await ref
         .read(manualVideoCollectionRepositoryProvider)
         .remove(collectionId, ids);
     if (mounted) {
       setState(() {
-        _selected.clear();
-        _selectionMode = false;
+        clearSelection();
       });
     }
     return '已从集合移除';
@@ -653,10 +498,8 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     final smartCollectionEntries = smartCollectionId == null
         ? null
         : ref.watch(smartVideoCollectionEntriesProvider(smartCollectionId));
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    final settings = _settings;
+    final palette = SourceSheetPalette.of(context);
+    final settings = librarySettings;
     final readyForResults = smartCollectionId != null
         ? smartCollections?.hasValue == true && smartCollection != null
         : collectionId != null
@@ -699,7 +542,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         entries
             ?.where(
               (entry) =>
-                  _selected.contains(entry.item.identity) &&
+                  selected.contains(entry.item.identity) &&
                   sourceById[entry.item.identity.sourceId] != null &&
                   canAddToManualVideoCollection(
                     sourceById[entry.item.identity.sourceId]!,
@@ -800,7 +643,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                 key: PageStorageKey<String>(
                   'source-library-${smartCollectionId ?? collectionId ?? widget.sourceId}',
                 ),
-                controller: _scroll,
+                controller: scrollController,
                 slivers: [
                   inset(
                     _header(
@@ -828,7 +671,8 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                   ),
                   if (settings != null && readyForResults)
                     inset(
-                      _LibraryControlBar(
+                      LibraryControlBar(
+                        remote: false,
                         palette: palette,
                         filters: [
                           for (final filter in LibraryWatchFilter.values)
@@ -839,8 +683,9 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                               title: filter.label,
                               selected: settings.filter == filter,
                               palette: palette,
-                              onPressed: () =>
-                                  _change(settings.copyWith(filter: filter)),
+                              onPressed: () => changeSettings(
+                                settings.copyWith(filter: filter),
+                              ),
                             ),
                         ],
                         trailing: [
@@ -856,7 +701,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                               title: '已缓存',
                               selected: settings.cachedOnly,
                               palette: palette,
-                              onPressed: () => _change(
+                              onPressed: () => changeSettings(
                                 settings.copyWith(
                                   cachedOnly: !settings.cachedOnly,
                                 ),
@@ -873,8 +718,9 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                               values: ['', ...genres],
                               itemLabel: (value) =>
                                   value.isEmpty ? '全部类型' : value,
-                              onSelected: (genre) =>
-                                  _change(settings.copyWith(genre: genre)),
+                              onSelected: (genre) => changeSettings(
+                                settings.copyWith(genre: genre),
+                              ),
                             ),
                           if (collectionId != null)
                             AppMenuControl<_ManualLibrarySort>(
@@ -903,7 +749,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                                 setState(
                                   () => _collectionOrder = collectionOrder,
                                 );
-                                _change(
+                                changeSettings(
                                   settings.copyWith(
                                     sort: value.sort ?? settings.sort,
                                     reverse: reverse,
@@ -922,7 +768,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                                   '${settings.sort.label} · ${settings.reverse ? '倒序' : '正序'}',
                               values: sorts,
                               itemLabel: (value) => value.label,
-                              onSelected: (sort) => _change(
+                              onSelected: (sort) => changeSettings(
                                 settings.copyWith(
                                   sort: sort,
                                   reverse: sort == settings.sort
@@ -967,35 +813,29 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                 : const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             right: 22,
-            bottom: _selectionMode ? 94 : 18,
-            child: _scrollToTopButton(palette),
+            bottom: selectionMode ? 94 : 18,
+            child: libraryScrollToTop(
+              context,
+              palette,
+              scrollController,
+              remote: false,
+            ),
           ),
-          if (_selectionMode && readyForResults)
+          if (selectionMode && readyForResults)
             Positioned(
               left: 32,
               right: 32,
               bottom: 16,
               child: EmbyLibrarySelectionBar(
-                count: _selected.length,
-                allSelected:
-                    entries?.isNotEmpty == true &&
-                    entries!.every((e) => _selected.contains(e.item.identity)),
-                busy: _batchBusy,
-                onSelectAll: () => setState(() {
-                  final visible =
-                      entries?.map((entry) => entry.item.identity).toSet() ??
-                      <MediaIdentity>{};
-                  if (visible.isNotEmpty && visible.every(_selected.contains)) {
-                    _selected.removeAll(visible);
-                  } else {
-                    _selected.addAll(visible);
-                  }
-                }),
+                count: selected.length,
+                allSelected: allSelected(entries),
+                busy: batchBusy,
+                onSelectAll: () => toggleVisibleSelection(entries),
                 onWatched: smartCollectionId == null
                     ? _mark
                     : (watched) => _markSmart(watched, sourceById),
                 onWatchlist: smartCollectionId == null
-                    ? () => _batch((ids) async {
+                    ? () => batch((ids) async {
                         await ref
                             .read(videoPreferencesRepositoryProvider)
                             .setWatchlistMany(ids, true);
@@ -1003,7 +843,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                       })
                     : () => _watchlistSmart(sourceById),
                 onRating: smartCollectionId == null
-                    ? (rating) => _batch((ids) async {
+                    ? (rating) => batch((ids) async {
                         await ref
                             .read(videoPreferencesRepositoryProvider)
                             .setRatingMany(ids, rating);
@@ -1043,42 +883,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
     SmartVideoCollection? smartCollection,
     bool showMusic = false,
   }) {
-    final search = TextField(
-      key: const ValueKey('local-library-search'),
-      controller: _search,
-      enabled: ready,
-      textInputAction: TextInputAction.search,
-      style: const TextStyle(fontSize: 13),
-      decoration: InputDecoration(
-        hintText: '搜索$title',
-        isDense: true,
-        prefixIcon: const Icon(Icons.search_rounded, size: 17),
-        suffixIcon: _search.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: '清除搜索',
-                icon: const Icon(Icons.close_rounded, size: 16),
-                onPressed: () {
-                  _search.clear();
-                  _commitSearch();
-                  setState(() {});
-                },
-              ),
-        filled: true,
-        fillColor: palette.control,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: palette.border),
-        ),
-      ),
-      onChanged: (_) {
-        setState(() {});
-        _debounce?.cancel();
-        if (!_search.value.composing.isCollapsed) return;
-        _debounce = Timer(const Duration(milliseconds: 220), _commitSearch);
-      },
-      onSubmitted: (_) => _commitSearch(),
-    );
+    final search = librarySearchField(title, ready, palette, remote: false);
     return VideoLibraryPageHeader(
       title: title,
       subtitle: collection == null
@@ -1123,7 +928,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
             const SizedBox(width: 10),
             OutlinedButton.icon(
               key: const ValueKey('smart-collection-edit-rules'),
-              onPressed: _batchBusy
+              onPressed: batchBusy
                   ? null
                   : () => _editSmartCollection(smartCollection),
               icon: const Icon(Icons.tune_rounded, size: 16),
@@ -1132,7 +937,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
             const SizedBox(width: 10),
             OutlinedButton.icon(
               key: const ValueKey('smart-collection-home-toggle'),
-              onPressed: _batchBusy
+              onPressed: batchBusy
                   ? null
                   : () =>
                         unawaited(_toggleSmartCollectionHome(smartCollection)),
@@ -1149,14 +954,14 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
             const SizedBox(width: 10),
             OutlinedButton.icon(
               key: const ValueKey('manual-collection-edit'),
-              onPressed: _batchBusy ? null : () => _editCollection(collection),
+              onPressed: batchBusy ? null : () => _editCollection(collection),
               icon: const Icon(Icons.edit_outlined, size: 16),
               label: const Text('编辑'),
             ),
             const SizedBox(width: 10),
             OutlinedButton.icon(
               key: const ValueKey('manual-collection-home-toggle'),
-              onPressed: _batchBusy
+              onPressed: batchBusy
                   ? null
                   : () => unawaited(_toggleCollectionHome(collection)),
               icon: Icon(
@@ -1171,19 +976,14 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
           const SizedBox(width: 10),
           OutlinedButton.icon(
             key: const ValueKey('local-library-select'),
-            onPressed: _batchBusy
-                ? null
-                : () => setState(() {
-                    _selectionMode = !_selectionMode;
-                    if (!_selectionMode) _selected.clear();
-                  }),
+            onPressed: batchBusy ? null : toggleSelectionMode,
             icon: Icon(
-              _selectionMode
+              selectionMode
                   ? Icons.check_circle_rounded
                   : Icons.check_circle_outline_rounded,
               size: 17,
             ),
-            label: Text(_selectionMode ? '完成' : '选择'),
+            label: Text(selectionMode ? '完成' : '选择'),
           ),
         ],
       ),
@@ -1390,7 +1190,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
         }
         return [
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(32, 8, 32, _selectionMode ? 130 : 28),
+            padding: EdgeInsets.fromLTRB(32, 8, 32, selectionMode ? 130 : 28),
             sliver: SliverLayoutBuilder(
               builder: (context, constraints) {
                 final columns = ((constraints.crossAxisExtent + 20) / 170)
@@ -1422,19 +1222,18 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                         if (entry.watched(.9)) '已看',
                         if (entry.item.year != null) '${entry.item.year}',
                       ],
-                      selectionMode: _selectionMode,
-                      selected: _selected.contains(entry.item.identity),
+                      selectionMode: selectionMode,
+                      selected: selected.contains(entry.item.identity),
                       onOpen: () async {
                         final id = entry.item.identity;
-                        if (_selectionMode) {
-                          setState(() {
-                            if (!_selected.remove(id)) _selected.add(id);
-                          });
+                        if (selectionMode) {
+                          toggleSelected(id);
                           return;
                         }
                         final returnOffset =
-                            smartCollectionId != null && _scroll.hasClients
-                            ? _scroll.offset
+                            smartCollectionId != null &&
+                                scrollController.hasClients
+                            ? scrollController.offset
                             : null;
                         await openIndexedDetail(
                           context,
@@ -1458,11 +1257,11 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
                           if (mounted &&
                               widget.smartCollectionId == smartCollectionId &&
                               returnOffset != null &&
-                              _scroll.hasClients) {
-                            _scroll.jumpTo(
+                              scrollController.hasClients) {
+                            scrollController.jumpTo(
                               returnOffset.clamp(
-                                _scroll.position.minScrollExtent,
-                                _scroll.position.maxScrollExtent,
+                                scrollController.position.minScrollExtent,
+                                scrollController.position.maxScrollExtent,
                               ),
                             );
                           }
@@ -1510,32 +1309,6 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage> {
       },
     );
   }
-
-  Widget _scrollToTopButton(SourceSheetPalette palette) => Material(
-    key: const ValueKey('source-library-scroll-to-top'),
-    color: palette.card.withValues(alpha: .94),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(19),
-      side: BorderSide(color: palette.border, width: .8),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: IconButton(
-      tooltip: '返回顶部',
-      onPressed: () {
-        if (!_scroll.hasClients) return;
-        _scroll.animateTo(
-          0,
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-        );
-      },
-      icon: Icon(Icons.arrow_upward_rounded, size: 18, color: palette.menuText),
-      constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-      padding: EdgeInsets.zero,
-    ),
-  );
 }
 
 /// Mirrors AppState.scanLocalSources: remote servers and URL rows are never
@@ -1551,78 +1324,6 @@ List<MediaSource> publicVideoScanSources(
             source.mediaType == SourceMediaType.auto))
       source,
 ];
-
-class _LibraryControlBar extends StatelessWidget {
-  const _LibraryControlBar({
-    required this.palette,
-    required this.filters,
-    required this.trailing,
-  });
-  final SourceSheetPalette palette;
-  final List<Widget> filters, trailing;
-  @override
-  Widget build(BuildContext context) {
-    final group = Container(
-      key: const ValueKey('local-library-watch-filters'),
-      padding: const EdgeInsets.all(5),
-      constraints: const BoxConstraints(minHeight: 44),
-      decoration: BoxDecoration(
-        color: palette.control,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border, width: .8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children:
-            filters
-                .expand((control) => [control, const SizedBox(width: 7)])
-                .toList()
-              ..removeLast(),
-      ),
-    );
-    final tail = Wrap(
-      spacing: 7,
-      runSpacing: 7,
-      alignment: WrapAlignment.end,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: trailing,
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border, width: .8),
-      ),
-      child: LayoutBuilder(
-        builder: (_, constraints) => constraints.maxWidth >= 720
-            ? Row(
-                children: [
-                  group,
-                  const SizedBox(width: 18),
-                  Expanded(
-                    child: Align(alignment: Alignment.centerRight, child: tail),
-                  ),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SingleChildScrollView(
-                    key: const ValueKey('local-library-filter-scroll'),
-                    scrollDirection: Axis.horizontal,
-                    child: group,
-                  ),
-                  if (trailing.isNotEmpty) ...[
-                    const SizedBox(height: 9),
-                    Align(alignment: Alignment.centerRight, child: tail),
-                  ],
-                ],
-              ),
-      ),
-    );
-  }
-}
 
 class _LibraryFilterChip extends StatelessWidget {
   const _LibraryFilterChip({

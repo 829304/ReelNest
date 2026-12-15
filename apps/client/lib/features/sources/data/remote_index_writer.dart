@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../../domain/media_source.dart';
-import '../../../domain/remote_media_policy.dart';
 import '../../../domain/source_options.dart';
 import '../../../domain/source_scan.dart';
 import '../../../storage/library_database.dart';
 import '../../playback/data/playback_repository.dart';
+import 'media_index_sql.dart';
 
 /// Queue prepared statements per chunk: one isolate round trip, not one per SQL.
 /// The caller owns the transaction, so cancellation still rolls back the snapshot.
@@ -61,6 +61,7 @@ class RemoteIndexWriter {
         importedItems: count,
       ),
     );
+    final upsert = MediaIndexSql.upsert();
     progress(0);
     for (var start = 0; start < items.length; start += 250) {
       cancellation.check();
@@ -69,74 +70,25 @@ class RemoteIndexWriter {
         for (var i = start; i < end; i++) {
           final item = items[i], id = item.identity.localId;
           final kind = item.isSeries ? 'show' : item.type;
+          batch.customStatement(MediaIndexSql.clearChangedPlayback, [
+            sourceId,
+            id,
+            sourceId,
+            id,
+            kind,
+          ]);
           batch.customStatement(
-            '''
-            DELETE FROM playback_states WHERE source_id = ? AND local_id = ?
-              AND EXISTS (SELECT 1 FROM media WHERE source_id = ? AND local_id = ?
-                AND identity_kind != ?)
-          ''',
-            [sourceId, id, sourceId, id, kind],
-          );
-          batch.customStatement(
-            '''
-            INSERT INTO media(source_id, local_id, title, type, bytes, modified, missing,
-              year, season_number, episode_number, series_directory, is_series, parent_id,
-              original_title, overview, poster_path, backdrop_path, identity_kind)
-            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(source_id, local_id) DO UPDATE SET
-              title = excluded.title, type = excluded.type, bytes = excluded.bytes,
-              modified = excluded.modified, missing = 0, year = excluded.year,
-              season_number = excluded.season_number, episode_number = excluded.episode_number,
-              series_directory = excluded.series_directory, is_series = excluded.is_series,
-              parent_id = excluded.parent_id, original_title = excluded.original_title,
-              overview = excluded.overview, poster_path = excluded.poster_path,
-              backdrop_path = excluded.backdrop_path, identity_kind = excluded.identity_kind
-          ''',
-            [
-              sourceId,
-              id,
-              item.title,
-              item.type,
-              item.bytes,
-              item.modified.millisecondsSinceEpoch,
-              item.year,
-              item.seasonNumber,
-              item.episodeNumber,
-              item.seriesDirectory,
-              item.isSeries ? 1 : 0,
-              item.parentId,
-              item.originalTitle,
-              item.overview,
-              item.posterPath,
-              item.backdropPath,
-              kind,
-            ],
+            upsert,
+            MediaIndexSql.mediaValues(sourceId, item, kind),
           );
           if (runId != null) {
-            batch.customStatement(
-              'INSERT OR IGNORE INTO scan_stage(run_id, local_id) VALUES (?, ?)',
-              [runId, id],
-            );
+            batch.customStatement(MediaIndexSql.stage, [runId, id]);
           }
           batch.customStatement(
-            '''
-            INSERT OR IGNORE INTO media_library_preferences(source_id, local_id, user_rating, created_at)
-              VALUES (?, ?, ?, ?)
-          ''',
-            [
-              sourceId,
-              id,
-              RemoteRatingPolicy.initialUserRating(item.remote),
-              now,
-            ],
+            MediaIndexSql.initializePreferences,
+            MediaIndexSql.preferenceValues(sourceId, item, now),
           );
-          batch.customStatement(
-            '''
-            INSERT INTO media_activity(source_id, local_id, updated_at) VALUES (?, ?, ?)
-              ON CONFLICT(source_id, local_id) DO UPDATE SET updated_at = excluded.updated_at
-          ''',
-            [sourceId, id, now],
-          );
+          batch.customStatement(MediaIndexSql.touch, [sourceId, id, now]);
           final trace = item.remote!;
           final metadata = trace.toJson();
           if (item.type == 'music') metadata['trackNumber'] = trace.trackNumber;

@@ -11,6 +11,7 @@ import '../domain/video_equalizer_settings.dart';
 import '../domain/video_scrubber_preview_mode.dart';
 import '../domain/video_screenshot.dart';
 import 'player_visuals.dart';
+import 'player_setting_controls.dart';
 
 /// PlayerView's playback behavior rows. Advanced tabs remain separate work.
 class PlayerBasicSettings extends StatelessWidget {
@@ -172,12 +173,13 @@ class PlayerBasicSettings extends StatelessWidget {
             row(
               '预设',
               Icons.graphic_eq_rounded,
-              wrappingChoices<VideoEqualizerPreset>(
+              choices<VideoEqualizerPreset>(
                 VideoEqualizerPreset.values,
                 equalizer.preset,
                 (preset) => preset.displayName,
                 (preset) =>
                     unawaited(session.updateEqualizerSettings(preset: preset)),
+                wrap: true,
                 keyFor: (preset) =>
                     ValueKey('video-equalizer-preset-${preset.name}'),
               ),
@@ -288,103 +290,56 @@ class PlayerBasicSettings extends StatelessWidget {
     String Function(T) label,
     ValueChanged<T> onSelect, {
     Key Function(T)? keyFor,
-  }) => Row(
-    mainAxisAlignment: MainAxisAlignment.end,
-    spacing: 5,
-    children: [
-      for (final item in items)
-        Flexible(
-          child: Semantics(
-            selected: selected == item,
-            button: true,
-            child: InkWell(
-              key: keyFor?.call(item),
-              onTap: () => onSelect(item),
-              borderRadius: BorderRadius.circular(8),
-              child: Container(
-                height: 24,
-                constraints: const BoxConstraints(minWidth: 44),
-                padding: const EdgeInsets.symmetric(horizontal: 9),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected == item
-                      ? palette.selectedFill
-                      : palette.choiceFill,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    width: .8,
-                    color: selected == item
-                        ? palette.selectedStroke
-                        : palette.rowStroke,
-                  ),
-                ),
-                child: Text(
-                  label(item),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: palette.primary,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-    ],
-  );
-
-  Widget wrappingChoices<T>(
-    List<T> items,
-    T selected,
-    String Function(T) label,
-    ValueChanged<T> onSelect, {
-    Key Function(T)? keyFor,
-  }) => Wrap(
-    alignment: WrapAlignment.end,
-    spacing: 5,
-    runSpacing: 5,
-    children: [
-      for (final item in items)
-        Semantics(
-          selected: selected == item,
-          button: true,
-          child: InkWell(
-            key: keyFor?.call(item),
-            onTap: () => onSelect(item),
+    bool wrap = false,
+  }) {
+    Widget button(T item) => Semantics(
+      selected: selected == item,
+      button: true,
+      child: InkWell(
+        key: keyFor?.call(item),
+        onTap: () => onSelect(item),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          height: 24,
+          constraints: const BoxConstraints(minWidth: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected == item ? palette.selectedFill : palette.choiceFill,
             borderRadius: BorderRadius.circular(8),
-            child: Container(
-              height: 24,
-              constraints: const BoxConstraints(minWidth: 44),
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: selected == item
-                    ? palette.selectedFill
-                    : palette.choiceFill,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  width: .8,
-                  color: selected == item
-                      ? palette.selectedStroke
-                      : palette.rowStroke,
-                ),
-              ),
-              child: Text(
-                label(item),
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: palette.primary,
-                ),
-              ),
+            border: Border.all(
+              width: .8,
+              color: selected == item
+                  ? palette.selectedStroke
+                  : palette.rowStroke,
+            ),
+          ),
+          child: Text(
+            label(item),
+            overflow: wrap ? null : TextOverflow.ellipsis,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: palette.primary,
             ),
           ),
         ),
-    ],
-  );
+      ),
+    );
+    return wrap
+        ? Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 5,
+            runSpacing: 5,
+            children: [for (final item in items) button(item)],
+          )
+        : Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            spacing: 5,
+            children: [for (final item in items) Flexible(child: button(item))],
+          );
+  }
 
   Widget toggle(bool value, ValueChanged<bool> onChanged, {Key? key}) => Align(
     alignment: Alignment.centerRight,
@@ -392,31 +347,7 @@ class PlayerBasicSettings extends StatelessWidget {
       key: key,
       toggled: value,
       label: value ? '开启' : '关闭',
-      child: InkWell(
-        onTap: () => onChanged(!value),
-        borderRadius: BorderRadius.circular(11),
-        child: Container(
-          width: 40,
-          height: 22,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: value ? palette.selectedFill : palette.choiceFill,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: palette.rowStroke, width: .8),
-          ),
-          child: Align(
-            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-            child: Container(
-              width: 16,
-              height: 16,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
-        ),
-      ),
+      child: playerSwitch(palette, value, onChanged),
     ),
   );
 }

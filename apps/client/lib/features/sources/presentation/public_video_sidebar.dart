@@ -5,13 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../../../shell/sidebar_components.dart';
 import '../../../ui/theme/app_palette.dart';
 import '../../../ui/widgets/app_confirmation_dialog.dart';
-import '../../../ui/widgets/app_feedback.dart';
 import '../../collections/application/manual_video_collection_providers.dart';
 import '../../collections/presentation/manual_video_collection_cover.dart';
 import '../../collections/presentation/manual_video_collection_editor.dart';
 import '../../collections/application/smart_video_collection_providers.dart';
 import '../../collections/presentation/smart_video_collection_editor.dart';
-import '../application/source_providers.dart';
+import '../../collections/presentation/video_collection_actions.dart';
 import '../application/public_video_library_providers.dart';
 
 /// Public local/URL video group from ContentView.visibleVideoSections.
@@ -29,7 +28,7 @@ class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
   Future<void> _createSmart() async {
     final edit = await showSmartVideoCollectionEditor(context);
     if (edit == null || !mounted) return;
-    try {
+    await withCollectionFeedback(context, () async {
       final collection = await ref
           .read(smartVideoCollectionRepositoryProvider)
           .create(
@@ -41,115 +40,71 @@ class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
             showOnHome: edit.showOnHome,
           );
       if (mounted) context.go('/collections/smart/${collection.id}');
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
+    });
+  }
+
+  Future<void> _create() async {
+    final edit = await showManualVideoCollectionEditor(context);
+    if (edit == null || !mounted) return;
+    await withCollectionFeedback(context, () async {
+      final collection = await ref
+          .read(manualVideoCollectionRepositoryProvider)
+          .create(name: edit.name, showOnHome: edit.showOnHome);
+      if (mounted) context.go('/collections/manual/${collection.id}');
+    });
   }
 
   Future<void> _smartMenu(
     SmartVideoCollection collection,
     Offset position,
     bool selected,
-  ) async {
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
-      items: [
-        const PopupMenuItem(value: 'edit', child: Text('编辑')),
-        PopupMenuItem(
-          value: 'home',
-          child: Text(collection.showOnHome ? '从首页移除' : '发布到首页'),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: 'delete', child: Text('删除')),
-      ],
-    );
-    if (action == null || !mounted) return;
-    try {
-      switch (action) {
-        case 'edit':
-          final edit = await showSmartVideoCollectionEditor(
-            context,
-            collection: collection,
-          );
-          if (edit == null) return;
-          await ref
-              .read(smartVideoCollectionRepositoryProvider)
-              .update(
-                collection.id,
-                name: edit.name,
-                mediaScope: edit.mediaScope,
-                stateFilter: edit.stateFilter,
-                recency: edit.recency,
-                rules: edit.rules,
-                showOnHome: edit.showOnHome,
-              );
-        case 'home':
-          await ref
-              .read(smartVideoCollectionRepositoryProvider)
-              .update(collection.id, showOnHome: !collection.showOnHome);
-        case 'delete':
-          final confirmed = await showDialog<bool>(
-            context: context,
-            builder: (context) => AppConfirmationDialog(
-              title: '删除“${collection.name}”？',
-              message: '只会删除此智能规则，不会删除媒体文件、远程内容或播放记录。',
-              confirmLabel: '删除智能集合',
-              destructive: true,
-            ),
-          );
-          if (confirmed != true) return;
-          await ref
-              .read(smartVideoCollectionRepositoryProvider)
-              .delete(collection.id);
-          if (selected && mounted) context.go('/');
-      }
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
-  }
-
-  Future<void> _create() async {
-    final edit = await showManualVideoCollectionEditor(context);
-    if (edit == null || !mounted) return;
-    try {
-      final collection = await ref
-          .read(manualVideoCollectionRepositoryProvider)
-          .create(name: edit.name, showOnHome: edit.showOnHome);
-      if (mounted) context.go('/collections/manual/${collection.id}');
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
-  }
+  ) => _collectionMenu(
+    position,
+    selected: selected,
+    name: collection.name,
+    editLabel: '编辑',
+    homeLabel: collection.showOnHome ? '从首页移除' : '发布到首页',
+    deleteLabel: '删除',
+    confirmLabel: '删除智能集合',
+    deleteMessage: '只会删除此智能规则，不会删除媒体文件、远程内容或播放记录。',
+    edit: () => editSmartCollection(context, ref, collection),
+    toggleHome: () => toggleSmartCollectionHome(ref, collection),
+    delete: () =>
+        ref.read(smartVideoCollectionRepositoryProvider).delete(collection.id),
+  );
 
   Future<void> _menu(
     ManualVideoCollection collection,
     Offset position,
     bool selected,
-  ) async {
+  ) => _collectionMenu(
+    position,
+    selected: selected,
+    name: collection.name,
+    editLabel: '重命名集合',
+    homeLabel: collection.showOnHome ? '取消首页展示' : '在首页展示',
+    deleteLabel: '删除集合',
+    confirmLabel: '删除集合',
+    deleteMessage: '只会删除此整理集合，不会删除媒体文件、网络资源或播放记录。',
+    edit: () => editManualCollection(context, ref, collection),
+    toggleHome: () => toggleManualCollectionHome(ref, collection),
+    delete: () =>
+        ref.read(manualVideoCollectionRepositoryProvider).delete(collection.id),
+  );
+
+  Future<void> _collectionMenu(
+    Offset position, {
+    required bool selected,
+    required String name,
+    required String editLabel,
+    required String homeLabel,
+    required String deleteLabel,
+    required String confirmLabel,
+    required String deleteMessage,
+    required Future<bool> Function() edit,
+    required Future<void> Function() toggleHome,
+    required Future<void> Function() delete,
+  }) async {
     final action = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -159,62 +114,34 @@ class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
         position.dy,
       ),
       items: [
-        const PopupMenuItem(value: 'rename', child: Text('重命名集合')),
-        PopupMenuItem(
-          value: 'home',
-          child: Text(collection.showOnHome ? '取消首页展示' : '在首页展示'),
-        ),
+        PopupMenuItem(value: 'edit', child: Text(editLabel)),
+        PopupMenuItem(value: 'home', child: Text(homeLabel)),
         const PopupMenuDivider(),
-        const PopupMenuItem(value: 'delete', child: Text('删除集合')),
+        PopupMenuItem(value: 'delete', child: Text(deleteLabel)),
       ],
     );
     if (action == null || !mounted) return;
-    try {
+    await withCollectionFeedback(context, () async {
       switch (action) {
-        case 'rename':
-          final edit = await showManualVideoCollectionEditor(
-            context,
-            name: collection.name,
-            showOnHome: collection.showOnHome,
-            renaming: true,
-          );
-          if (edit == null) return;
-          await ref
-              .read(manualVideoCollectionRepositoryProvider)
-              .update(
-                collection.id,
-                name: edit.name,
-                showOnHome: edit.showOnHome,
-              );
+        case 'edit':
+          await edit();
         case 'home':
-          await ref
-              .read(manualVideoCollectionRepositoryProvider)
-              .update(collection.id, showOnHome: !collection.showOnHome);
+          await toggleHome();
         case 'delete':
           final confirmed = await showDialog<bool>(
             context: context,
-            builder: (context) => AppConfirmationDialog(
-              title: '删除“${collection.name}”？',
-              message: '只会删除此整理集合，不会删除媒体文件、网络资源或播放记录。',
-              confirmLabel: '删除集合',
+            builder: (_) => AppConfirmationDialog(
+              title: '删除“$name”？',
+              message: deleteMessage,
+              confirmLabel: confirmLabel,
               destructive: true,
             ),
           );
-          if (confirmed != true) return;
-          await ref
-              .read(manualVideoCollectionRepositoryProvider)
-              .delete(collection.id);
+          if (confirmed != true || !mounted) return;
+          await delete();
           if (selected && mounted) context.go('/');
       }
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    }
+    });
   }
 
   @override

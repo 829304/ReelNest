@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../ui/widgets/app_feedback.dart';
-import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../playback/application/playback_providers.dart';
 import '../../playback/presentation/quick_preview_dialog.dart';
 import '../../playback/data/player_preferences_repository.dart';
@@ -16,6 +15,7 @@ import '../application/source_providers.dart';
 import 'emby_cache_actions.dart';
 import 'external_playback_actions.dart';
 import 'marker_analysis_menu.dart';
+import 'video_menu_state.dart';
 
 /// VideoItemContextMenuItems; server titles never expose local reclassification.
 class EmbyVideoContextMenu extends ConsumerStatefulWidget {
@@ -31,28 +31,7 @@ class EmbyVideoContextMenu extends ConsumerStatefulWidget {
       _EmbyVideoContextMenuState();
 }
 
-class _EmbyVideoContextMenuState extends ConsumerState<EmbyVideoContextMenu> {
-  final _controller = MenuController();
-  bool _busy = false;
-
-  Future<void> _run(Future<void> Function() work) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await work();
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
+class _EmbyVideoContextMenuState extends VideoMenuState<EmbyVideoContextMenu> {
   @override
   Widget build(BuildContext context) {
     final id = widget.item.identity;
@@ -85,9 +64,9 @@ class _EmbyVideoContextMenuState extends ConsumerState<EmbyVideoContextMenu> {
       IconData? icon,
       bool requiresEntry = true,
     }) => MenuItemButton(
-      onPressed: _busy || (requiresEntry && entry == null)
+      onPressed: busy || (requiresEntry && entry == null)
           ? null
-          : () => unawaited(_run(work)),
+          : () => unawaited(runAction(work)),
       leadingIcon: selected
           ? const Icon(Icons.check, size: 16)
           : icon == null
@@ -114,7 +93,7 @@ class _EmbyVideoContextMenuState extends ConsumerState<EmbyVideoContextMenu> {
     }
 
     return MenuAnchor(
-      controller: _controller,
+      controller: menuController,
       menuChildren: [
         if (item.parentId == null)
           action('播放', () async {
@@ -184,15 +163,7 @@ class _EmbyVideoContextMenuState extends ConsumerState<EmbyVideoContextMenu> {
           child: const Text('评级'),
         ),
       ],
-      builder: (context, controller, _) => ContextMenuShortcut(
-        controller: controller,
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onSecondaryTapDown: (event) =>
-              controller.open(position: event.localPosition),
-          child: widget.child,
-        ),
-      ),
+      builder: (_, _, _) => menuTarget(widget.child),
     );
   }
 }

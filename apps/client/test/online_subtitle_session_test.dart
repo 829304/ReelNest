@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/api/emby/emby_client.dart';
@@ -18,13 +17,13 @@ import 'package:reelnest/features/playback/domain/online_subtitle.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/runtime_storage_paths.dart';
 
 import 'support/emby_server_fixture.dart';
 import 'support/fake_video_engine.dart';
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
 
 class _Credentials implements CredentialStore {
   bool failRead = false;
@@ -103,16 +102,10 @@ void main() {
   late MediaIdentity first, second;
   final engines = <FakeVideoEngine>[];
   setUp(() async {
-    root = await Directory.systemTemp.createTemp(
-      'reelnest-online-session-test-',
-    );
+    root = await testTempRoot.createTemp('reelnest-online-session-test-');
     await File(p.join(root.path, 'Film.mkv')).writeAsString('video');
     await File(p.join(root.path, 'Other.mkv')).writeAsString('video');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture-volume',
-    );
+    sources = localMemorySources(volume: 'fixture-volume');
     final source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'Test',

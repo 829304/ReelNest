@@ -1,5 +1,6 @@
 import '../../../domain/media_source.dart';
-import '../../sources/domain/emby_library.dart';
+import '../../../domain/video_library.dart';
+import '../../../domain/media_order.dart';
 
 enum HomeCollection {
   seriesRecommendations('剧集推荐'),

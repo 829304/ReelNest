@@ -38,9 +38,7 @@ class AppFormDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final primary = primaryEnabled && !busy ? onPrimary : null;
     return Dialog(
       backgroundColor: palette.page,
@@ -131,9 +129,7 @@ class _AppDialogHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -296,9 +292,7 @@ class AppDialogFeedbackSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final tint = error
         ? Theme.of(context).colorScheme.error
         : palette.secondary;

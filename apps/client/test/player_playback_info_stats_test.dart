@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -12,12 +11,14 @@ import 'package:reelnest/features/playback/presentation/player_playback_info.dar
 import 'package:reelnest/features/playback/presentation/player_visuals.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_playback_stats.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_directories.dart';
+import 'support/transient_access_fixture.dart';
+import 'support/test_database.dart';
 
 void main() {
+  useTransientAccessFixture();
   testWidgets('playback info binds, rebinds and disposes its stats sampler', (
     tester,
   ) async {
@@ -40,14 +41,10 @@ void main() {
 
     try {
       await tester.runAsync(() async {
-        sandbox = await Directory.systemTemp.createTemp(
+        sandbox = await testTempRoot.createTemp(
           'reelnest-playback-info-stats-',
         );
-        final repository = SourceRepository(
-          database: LibraryDatabase(NativeDatabase.memory()),
-          adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-          identityLookup: (_) async => 'fixture-volume',
-        );
+        final repository = localMemorySources(volume: 'fixture-volume');
         sources = repository;
         final records = PlaybackRepository(repository.database);
         first = PlaybackSession(
@@ -118,7 +115,7 @@ void main() {
         if (repository != null) await repository.close();
         final directory = sandbox;
         if (directory == null) return;
-        expect(p.isWithin(Directory.systemTemp.path, directory.path), isTrue);
+        expect(p.isWithin(testTempRoot.path, directory.path), isTrue);
         expect(
           p.basename(directory.path),
           startsWith('reelnest-playback-info-stats-'),
@@ -136,13 +133,8 @@ void main() {
     PlaybackSession? session;
     try {
       await tester.runAsync(() async {
-        sandbox = await Directory.systemTemp.createTemp(
-          'reelnest-transient-info-',
-        );
-        final repository = SourceRepository(
-          database: LibraryDatabase(NativeDatabase.memory()),
-          adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        );
+        sandbox = await testTempRoot.createTemp('reelnest-transient-info-');
+        final repository = localMemorySources();
         sources = repository;
         session = PlaybackSession(
           sources: repository,
@@ -187,7 +179,7 @@ void main() {
         if (repository != null) await repository.close();
         final directory = sandbox;
         if (directory == null) return;
-        expect(p.isWithin(Directory.systemTemp.path, directory.path), isTrue);
+        expect(p.isWithin(testTempRoot.path, directory.path), isTrue);
         expect(
           p.basename(directory.path),
           startsWith('reelnest-transient-info-'),

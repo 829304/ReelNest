@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
@@ -18,6 +17,7 @@ import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/library_database.dart';
 
 import 'support/track_video_fixture.dart';
+import 'support/test_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -41,7 +41,7 @@ void main() {
     workspace = await Directory.systemTemp.createTemp('reelnest-local-cover-');
     media = await Directory(p.join(workspace.path, 'media')).create();
     final library = await Directory(p.join(workspace.path, 'app')).create();
-    database = LibraryDatabase(NativeDatabase.memory());
+    database = memoryLibraryDatabase();
     artwork = TmdbArtworkStore(library: () async => library);
     settings = LocalCoverSettingsStore(database);
   });

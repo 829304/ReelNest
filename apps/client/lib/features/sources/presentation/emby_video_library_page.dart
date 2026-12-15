@@ -5,8 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_menu_control.dart';
+import '../../../ui/widgets/library_controls.dart';
+import '../../../ui/widgets/library_state_panel.dart';
 import '../../../ui/widgets/app_confirmation_dialog.dart';
-import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/scroll_hover_scope.dart';
 import '../../../ui/widgets/video_library_page_header.dart';
@@ -21,6 +22,7 @@ import '../data/emby_browse_repository.dart';
 import '../data/artwork_image_pipeline.dart';
 import 'emby_detail_extras.dart';
 import 'local_media_artwork.dart';
+import 'video_library_page_state.dart';
 
 class EmbyVideoLibraryPage extends ConsumerStatefulWidget {
   const EmbyVideoLibraryPage({required this.destination, super.key});
@@ -30,19 +32,11 @@ class EmbyVideoLibraryPage extends ConsumerStatefulWidget {
       _EmbyVideoLibraryPageState();
 }
 
-class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
-  final _search = TextEditingController();
-  final _scroll = ScrollController();
-  VideoLibrarySettings? _settings;
-  Timer? _debounce;
-  Future<void> _saving = Future.value();
-  int _generation = 0;
+class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
+    with VideoLibraryPageState<EmbyVideoLibraryPage> {
   String? _error;
-  bool _selectionMode = false;
-  bool _batchBusy = false;
   double _contentOpacity = 1;
   int _contentBreath = 0;
-  final _selected = <MediaIdentity>{};
   Object? _warmWindow;
   Object? _controlsSnapshot;
   EmbyVideoDestination? _controlsDestination;
@@ -59,7 +53,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     final token = ScanCancellation();
     _browseToken?.cancel();
     _browseToken = token;
-    if (mounted && generation == _generation) {
+    if (mounted && generation == pageGeneration) {
       setState(() {
         _browsePreparing = true;
         _browseError = null;
@@ -69,7 +63,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
       final source = await ref
           .read(sourceRepositoryProvider)
           .source(widget.destination.sourceId);
-      if (!mounted || generation != _generation || source.lastScan != null) {
+      if (!mounted || generation != pageGeneration || source.lastScan != null) {
         return;
       }
       final cursor = await ref
@@ -79,7 +73,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
             libraryId: widget.destination.libraryId,
             cancellation: token,
           );
-      if (!mounted || generation != _generation) return;
+      if (!mounted || generation != pageGeneration) return;
       setState(() {
         _browse = cursor;
         _browsePreparing = false;
@@ -88,21 +82,22 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     } on ScanCancelled {
       // Navigation cancels only foreground browsing, never the background sync.
     } catch (error) {
-      if (mounted && generation == _generation) {
+      if (mounted && generation == pageGeneration) {
         setState(() {
           _browsePreparing = false;
           _browseError = sourceErrorMessage(error);
         });
       }
     } finally {
-      if (mounted && generation == _generation && _browsePreparing) {
+      if (mounted && generation == pageGeneration && _browsePreparing) {
         setState(() => _browsePreparing = false);
       }
     }
   }
 
   void _nearEnd() {
-    if (_scroll.hasClients && _scroll.position.extentAfter < 600) {
+    if (scrollController.hasClients &&
+        scrollController.position.extentAfter < 600) {
       unawaited(_loadNext());
     }
   }
@@ -114,7 +109,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
         .read(embyVideoSnapshotProvider(widget.destination.sourceId))
         .value;
     if (current?.source.lastScan != null) return;
-    final generation = _generation;
+    final generation = pageGeneration;
     setState(() {
       _browseLoading = true;
       _browseError = null;
@@ -124,11 +119,11 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     } on ScanCancelled {
       // Disposed or superseded page.
     } catch (error) {
-      if (mounted && generation == _generation) {
+      if (mounted && generation == pageGeneration) {
         setState(() => _browseError = sourceErrorMessage(error));
       }
     } finally {
-      if (mounted && generation == _generation) {
+      if (mounted && generation == pageGeneration) {
         setState(() => _browseLoading = false);
       }
     }
@@ -145,7 +140,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     final revision = source.lastScan?.millisecondsSinceEpoch ?? 0;
     final stamp = (
       widget.destination,
-      _settings,
+      librarySettings,
       index,
       columns,
       revision,
@@ -153,9 +148,11 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     );
     if (_warmWindow == stamp) return;
     _warmWindow = stamp;
-    final generation = _generation;
+    final generation = pageGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || generation != _generation || _warmWindow != stamp) return;
+      if (!mounted || generation != pageGeneration || _warmWindow != stamp) {
+        return;
+      }
       final cache = ref.read(embyCacheProvider);
       final pipeline = ref.read(embyImagePipelineProvider);
       unawaited(
@@ -179,35 +176,10 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     });
   }
 
-  Future<void> _batch(Future<String> Function(List<MediaIdentity>) work) async {
-    if (_batchBusy || _selected.isEmpty) return;
-    final ids = _selected.toList();
-    final generation = _generation;
-    setState(() => _batchBusy = true);
-    try {
-      final message = await work(ids);
-      if (mounted && generation == _generation) {
-        showAppToast(context, message, kind: AppFeedbackKind.success);
-      }
-    } catch (error) {
-      if (mounted && generation == _generation) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    } finally {
-      if (mounted && generation == _generation) {
-        setState(() => _batchBusy = false);
-      }
-    }
-  }
-
   Future<void> _mark(bool watched, {bool clear = false}) {
     final library = ref.read(embyLibraryRepositoryProvider);
     final connections = ref.read(embyConnectionProvider);
-    return _batch((ids) async {
+    return batch((ids) async {
       await prepareEmbySeries(ref, ids);
       final targets = await library.targets(ids, descendants: true);
       final failed = await connections.markPlayed(
@@ -226,8 +198,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
   }
 
   Future<void> _remove() async {
-    final ids = _selected.toList();
-    final generation = _generation;
+    final ids = selected.toList();
+    final generation = pageGeneration;
     final library = ref.read(embyLibraryRepositoryProvider);
     final confirm = await showDialog<bool>(
       context: context,
@@ -238,13 +210,12 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
         destructive: true,
       ),
     );
-    if (confirm != true || !mounted || generation != _generation) return;
-    await _batch((_) async {
+    if (confirm != true || !mounted || generation != pageGeneration) return;
+    await batch((_) async {
       await library.removeFromLibrary(ids);
-      if (mounted && generation == _generation) {
+      if (mounted && generation == pageGeneration) {
         setState(() {
-          _selected.clear();
-          _selectionMode = false;
+          clearSelection();
         });
       }
       return '已移出媒体库';
@@ -254,30 +225,19 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_nearEnd);
+    scrollController.addListener(_nearEnd);
     _load();
   }
 
   void _load() {
-    final generation = ++_generation;
+    final generation = ++pageGeneration;
     unawaited(_prepareBrowse(generation));
-    final repository = ref.read(embyLibraryRepositoryProvider);
     final destination = widget.destination;
-    _saving
-        .then((_) => repository.settings(destination))
-        .then((value) {
-          if (mounted && generation == _generation) {
-            setState(() {
-              _settings = value;
-              _error = null;
-            });
-          }
-        })
-        .catchError((Object error) {
-          if (mounted && generation == _generation) {
-            setState(() => _error = sourceErrorMessage(error));
-          }
-        });
+    loadSettings(
+      () => destination,
+      onLoaded: (_) => _error = null,
+      onError: (error) => _error = error,
+    );
   }
 
   @override
@@ -289,16 +249,14 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
       _browsePreparing = false;
       _browseLoading = false;
       _browseError = null;
-      _debounce?.cancel();
-      _search.clear();
-      _selected.clear();
-      _selectionMode = false;
-      _batchBusy = false;
+      resetSearch();
+      clearSelection();
+      batchBusy = false;
       _contentOpacity = 1;
       _contentBreath++;
-      _settings = null;
+      librarySettings = null;
       _error = null;
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      resetScroll();
       _load();
     }
   }
@@ -306,17 +264,15 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
   @override
   void dispose() {
     _browseToken?.cancel();
-    _debounce?.cancel();
-    _search.dispose();
-    _scroll.dispose();
     super.dispose();
   }
 
-  void _change(VideoLibrarySettings value, {bool persist = true}) {
+  @override
+  void changeSettings(VideoLibrarySettings value, {bool persist = true}) {
     final animate = !MediaQuery.disableAnimationsOf(context);
     final breath = ++_contentBreath;
     setState(() {
-      _settings = value;
+      librarySettings = value;
       _contentOpacity = animate ? .34 : 1;
     });
     if (animate) {
@@ -326,26 +282,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
         }
       });
     }
-    if (_scroll.hasClients) _scroll.jumpTo(0);
-    if (!persist) return;
-    final id = widget.destination;
-    final repository = ref.read(embyLibraryRepositoryProvider);
-    // Persist changes in selection order, even when the user switches routes
-    // before an earlier SQLite write has completed.
-    _saving = _saving
-        .then((_) => repository.saveSettings(id, value))
-        .catchError((Object _) {
-          if (mounted) {
-            showAppToast(context, '浏览设置保存失败，请重试。', kind: AppFeedbackKind.error);
-          }
-        });
-  }
-
-  void _commitSearch() {
-    _debounce?.cancel();
-    if (_settings != null) {
-      _change(_settings!.copyWith(search: _search.text.trim()), persist: false);
-    }
+    resetScroll();
+    if (persist) saveSettings(widget.destination, value);
   }
 
   @override
@@ -359,14 +297,14 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     final brand = source?.kind.label ?? '远程媒体库';
     final snapshot = ref.watch(embyVideoSnapshotProvider(destination.sourceId));
     final data = snapshot.value;
-    final settings = _settings;
-    if (data != null && _selected.isNotEmpty) {
-      if (_selected.any((id) => data.entryFor(id) == null)) {
-        final generation = _generation;
+    final settings = librarySettings;
+    if (data != null && selected.isNotEmpty) {
+      if (selected.any((id) => data.entryFor(id) == null)) {
+        final generation = pageGeneration;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && generation == _generation) {
+          if (mounted && generation == pageGeneration) {
             setState(
-              () => _selected.removeWhere((id) => data.entryFor(id) == null),
+              () => selected.removeWhere((id) => data.entryFor(id) == null),
             );
           }
         });
@@ -418,8 +356,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     final sorts = _sorts;
     if (data != null && settings != null && !sorts.contains(settings.sort)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && identical(_settings, settings)) {
-          _change(
+        if (mounted && identical(librarySettings, settings)) {
+          changeSettings(
             settings.copyWith(
               sort: VideoLibrarySort.recentlyUpdated,
               reverse: false,
@@ -441,9 +379,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
         ref.watch(sourceScansProvider)[destination.sourceId] ??
         const SourceScanState();
     final busy = scan.busy;
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     SliverPadding inset(Widget child, {double bottom = 16}) => SliverPadding(
       padding: EdgeInsets.fromLTRB(32, 16, 32, bottom),
       sliver: SliverToBoxAdapter(child: child),
@@ -461,7 +397,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
             curve: Curves.easeOutCubic,
             child: ScrollHoverScope(
               child: CustomScrollView(
-                controller: _scroll,
+                controller: scrollController,
                 key: PageStorageKey(destination),
                 slivers: [
                   inset(
@@ -478,15 +414,18 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                   ),
                   if (data != null && settings != null)
                     inset(
-                      _LibraryControlBar(
+                      LibraryControlBar(
+                        remote: true,
                         key: const ValueKey('emby-library-control-bar'),
                         palette: palette,
-                        watchFilters: [
+                        filters: [
                           for (final filter in LibraryWatchFilter.values)
                             _capsule(
                               filter.label,
                               settings.filter == filter,
-                              () => _change(settings.copyWith(filter: filter)),
+                              () => changeSettings(
+                                settings.copyWith(filter: filter),
+                              ),
                               palette,
                               key: ValueKey(
                                 'emby-library-filter-${filter.name}',
@@ -498,7 +437,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                             _capsule(
                               '已缓存',
                               settings.cachedOnly,
-                              () => _change(
+                              () => changeSettings(
                                 settings.copyWith(
                                   cachedOnly: !settings.cachedOnly,
                                 ),
@@ -513,8 +452,9 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                               settings.genre,
                               <String>['', ...genres],
                               (value) => value.isEmpty ? '全部类型' : value,
-                              (value) =>
-                                  _change(settings.copyWith(genre: value)),
+                              (value) => changeSettings(
+                                settings.copyWith(genre: value),
+                              ),
                               key: const ValueKey('emby-library-genre-menu'),
                             ),
                           _menu(
@@ -522,7 +462,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                             settings.sort,
                             sorts,
                             (value) => value.label,
-                            (mode) => _change(
+                            (mode) => changeSettings(
                               settings.copyWith(
                                 sort: mode,
                                 reverse: mode == settings.sort
@@ -546,8 +486,9 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                     ),
                   if (_error != null)
                     inset(
-                      _libraryStatus(
-                        palette,
+                      LibraryStatusPanel(
+                        minHeight: 190,
+                        palette: palette,
                         icon: Icons.cloud_off_rounded,
                         title: _error!,
                         message: '媒体库状态未能刷新，现有本地内容不会被删除。',
@@ -557,8 +498,9 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                     )
                   else if (snapshot.hasError)
                     inset(
-                      _libraryStatus(
-                        palette,
+                      LibraryStatusPanel(
+                        minHeight: 190,
+                        palette: palette,
                         icon: Icons.cloud_off_rounded,
                         title: sourceErrorMessage(snapshot.error!),
                         message: '无法读取这个 $brand 媒体库，请检查连接后重试。',
@@ -572,7 +514,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                       settings == null ||
                       results == null)
                     inset(
-                      _LibraryLoadingView(
+                      LibraryLoadingPanel(
+                        minHeight: 320,
                         key: const ValueKey('emby-library-loading'),
                         palette: palette,
                         icon: Icons.video_library_outlined,
@@ -581,8 +524,9 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                     )
                   else if (destination.libraryId != null && library == null)
                     inset(
-                      _libraryStatus(
-                        palette,
+                      LibraryStatusPanel(
+                        minHeight: 190,
+                        palette: palette,
                         icon: Icons.folder_off_outlined,
                         title: '此媒体库已移除或未在同步范围内。',
                         message: '可以返回媒体源管理，重新选择需要同步的 $brand 媒体库。',
@@ -593,7 +537,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                       skipLoadingOnReload: true,
                       loading: () => [
                         inset(
-                          _LibraryLoadingView(
+                          LibraryLoadingPanel(
+                            minHeight: 320,
                             key: const ValueKey('emby-library-loading'),
                             palette: palette,
                             icon: settings.search.isNotEmpty
@@ -610,8 +555,9 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                       ],
                       error: (error, _) => [
                         inset(
-                          _libraryStatus(
-                            palette,
+                          LibraryStatusPanel(
+                            minHeight: 190,
+                            palette: palette,
                             icon: Icons.error_outline_rounded,
                             title: sourceErrorMessage(error),
                             message: '筛选结果生成失败，媒体索引本身仍然保留。',
@@ -624,8 +570,9 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                       data: (entries) => [
                         if (entries.isEmpty)
                           inset(
-                            _libraryStatus(
-                              palette,
+                            LibraryStatusPanel(
+                              minHeight: 190,
+                              palette: palette,
                               icon: settings.search.isNotEmpty
                                   ? Icons.search_off_rounded
                                   : Icons.movie_creation_outlined,
@@ -648,7 +595,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                               32,
                               8,
                               32,
-                              _selectionMode ? 130 : 28,
+                              selectionMode ? 130 : 28,
                             ),
                             sliver: SliverLayoutBuilder(
                               builder: (context, constraints) {
@@ -697,19 +644,15 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                                             entries[index].item.identity,
                                           ),
                                         ),
-                                        selectionMode: _selectionMode,
-                                        selected: _selected.contains(
+                                        selectionMode: selectionMode,
+                                        selected: selected.contains(
                                           entries[index].item.identity,
                                         ),
                                         onOpen: () {
                                           final id =
                                               entries[index].item.identity;
-                                          if (_selectionMode) {
-                                            setState(() {
-                                              if (!_selected.remove(id)) {
-                                                _selected.add(id);
-                                              }
-                                            });
+                                          if (selectionMode) {
+                                            toggleSelected(id);
                                           } else {
                                             openIndexedDetail(context, id);
                                           }
@@ -733,7 +676,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                         error: _browseError,
                         onRetry: () {
                           if (_browse == null) {
-                            unawaited(_prepareBrowse(_generation));
+                            unawaited(_prepareBrowse(pageGeneration));
                           } else {
                             unawaited(_loadNext());
                           }
@@ -750,45 +693,36 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
                 : const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             right: 22,
-            bottom: _selectionMode ? 94 : 18,
-            child: _scrollToTopButton(palette),
+            bottom: selectionMode ? 94 : 18,
+            child: libraryScrollToTop(
+              context,
+              palette,
+              scrollController,
+              remote: true,
+            ),
           ),
-          if (_selectionMode)
+          if (selectionMode)
             Positioned(
               left: 32,
               right: 32,
               bottom: 16,
               child: EmbyLibrarySelectionBar(
-                count: _selected.length,
-                allSelected:
-                    results?.asData?.value.isNotEmpty == true &&
-                    results!.asData!.value.every(
-                      (e) => _selected.contains(e.item.identity),
-                    ),
-                busy: _batchBusy,
-                onSelectAll: () => setState(() {
-                  final visible =
-                      results?.asData?.value
-                          .map((e) => e.item.identity)
-                          .toSet() ??
-                      <MediaIdentity>{};
-                  if (visible.isNotEmpty && visible.every(_selected.contains)) {
-                    _selected.removeAll(visible);
-                  } else {
-                    _selected.addAll(visible);
-                  }
-                }),
+                count: selected.length,
+                allSelected: allSelected(results?.asData?.value),
+                busy: batchBusy,
+                onSelectAll: () =>
+                    toggleVisibleSelection(results?.asData?.value),
                 onWatched: _mark,
                 onWatchlist: () {
                   final library = ref.read(embyLibraryRepositoryProvider);
-                  _batch((ids) async {
+                  batch((ids) async {
                     await library.setWatchlistMany(ids, true);
                     return '已加入想看';
                   });
                 },
                 onRating: (rating) {
                   final library = ref.read(embyLibraryRepositoryProvider);
-                  _batch((ids) async {
+                  batch((ids) async {
                     await library.setRating(ids, rating);
                     return rating == null ? '已清除评级' : '评级已更新';
                   });
@@ -802,35 +736,6 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     );
   }
 
-  Widget _scrollToTopButton(SourceSheetPalette palette) => Material(
-    key: const ValueKey('emby-library-scroll-to-top'),
-    color: palette.card.withValues(alpha: .94),
-    elevation: 0,
-    shadowColor: Colors.black.withValues(alpha: .18),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(19),
-      side: BorderSide(color: palette.border, width: .8),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: IconButton(
-      tooltip: '返回顶部',
-      onPressed: () {
-        if (!_scroll.hasClients) return;
-        _scroll.animateTo(
-          0,
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-        );
-      },
-      icon: Icon(Icons.arrow_upward_rounded, size: 18, color: palette.menuText),
-      constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-      padding: EdgeInsets.zero,
-      splashRadius: 19,
-    ),
-  );
-
   Widget _libraryHeader(
     BuildContext context, {
     required String title,
@@ -841,47 +746,11 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
     required int visibleCount,
     required bool partiallyLoaded,
   }) {
-    final search = TextField(
-      controller: _search,
-      enabled: settingsReady,
-      style: const TextStyle(fontSize: 13),
-      decoration: InputDecoration(
-        hintText: '搜索$title',
-        isDense: true,
-        prefixIcon: SourceLineIcon(
-          SourceGlyph.search,
-          size: 17,
-          color: palette.secondary.withValues(alpha: .9),
-          lineWidth: 1.9,
-        ),
-        prefixIconColor: palette.secondary.withValues(alpha: .9),
-        suffixIconColor: palette.secondary.withValues(alpha: .9),
-        suffixIcon: _search.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: '清除搜索',
-                icon: const Icon(Icons.close_rounded, size: 16),
-                onPressed: () {
-                  _search.clear();
-                  _selected.clear();
-                  _selectionMode = false;
-                  _batchBusy = false;
-                  _commitSearch();
-                },
-              ),
-        filled: true,
-        fillColor: palette.control,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: palette.border),
-        ),
-      ),
-      onChanged: (_) {
-        setState(() {});
-        _debounce?.cancel();
-        _debounce = Timer(const Duration(milliseconds: 180), _commitSearch);
-      },
-      onSubmitted: (_) => _commitSearch(),
+    final search = librarySearchField(
+      title,
+      settingsReady,
+      palette,
+      remote: true,
     );
     final scan = OutlinedButton.icon(
       onPressed: busy
@@ -903,19 +772,14 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
       label: Text(busy ? '同步中' : '扫描'),
     );
     final selection = OutlinedButton.icon(
-      onPressed: _batchBusy
-          ? null
-          : () => setState(() {
-              _selectionMode = !_selectionMode;
-              if (!_selectionMode) _selected.clear();
-            }),
+      onPressed: batchBusy ? null : toggleSelectionMode,
       icon: SourceLineIcon(
         SourceGlyph.checkCircle,
         size: 17,
         color: palette.menuText,
-        lineWidth: _selectionMode ? 2.3 : 1.9,
+        lineWidth: selectionMode ? 2.3 : 1.9,
       ),
-      label: Text(_selectionMode ? '完成' : '选择'),
+      label: Text(selectionMode ? '完成' : '选择'),
     );
     return VideoLibraryPageHeader(
       title: title,
@@ -935,77 +799,6 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage> {
       ),
     );
   }
-
-  Widget _libraryStatus(
-    SourceSheetPalette palette, {
-    required IconData icon,
-    required String title,
-    required String message,
-    String? actionLabel,
-    VoidCallback? onAction,
-    bool loading = false,
-  }) => Container(
-    width: double.infinity,
-    constraints: const BoxConstraints(minHeight: 190),
-    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
-    decoration: BoxDecoration(
-      color: palette.card,
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: palette.border, width: .8),
-    ),
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Stack(
-          alignment: Alignment.center,
-          children: [
-            Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                color: palette.selectedTint.withValues(alpha: .10),
-                shape: BoxShape.circle,
-              ),
-            ),
-            Icon(icon, size: 26, color: palette.selectedTint),
-            if (loading)
-              SizedBox.square(
-                dimension: 54,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: palette.selectedTint.withValues(alpha: .72),
-                  backgroundColor: palette.border,
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 15),
-        Text(
-          title,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 7),
-        Text(
-          message,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: palette.secondary,
-            fontSize: 12.5,
-            height: 1.4,
-          ),
-        ),
-        if (actionLabel != null && onAction != null) ...[
-          const SizedBox(height: 15),
-          OutlinedButton.icon(
-            onPressed: onAction,
-            icon: const Icon(Icons.refresh_rounded, size: 17),
-            label: Text(actionLabel),
-          ),
-        ],
-      ],
-    ),
-  );
 
   Widget _capsule(
     String title,
@@ -1136,253 +929,6 @@ class _BrowseFooter extends StatelessWidget {
             child: content,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _LibraryLoadingView extends StatelessWidget {
-  const _LibraryLoadingView({
-    required this.palette,
-    required this.icon,
-    required this.title,
-    this.subtitle = '正在准备当前页面',
-    super.key,
-  });
-
-  final SourceSheetPalette palette;
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: reducedMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 1200),
-      curve: Curves.easeInOut,
-      builder: (context, shimmer, _) => Container(
-        width: double.infinity,
-        constraints: const BoxConstraints(minHeight: 320),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: palette.card,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: palette.border, width: .8),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                SizedBox.square(
-                  dimension: 38,
-                  child: Icon(icon, size: 27, color: palette.selectedTint),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: palette.secondary,
-                          fontSize: 11.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            for (var index = 0; index < 4; index++) ...[
-              _LibrarySkeletonRow(
-                palette: palette,
-                shimmer: shimmer,
-                widthFactor: .58 + index * .06,
-              ),
-              if (index != 3) const SizedBox(height: 10),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _LibrarySkeletonRow extends StatelessWidget {
-  const _LibrarySkeletonRow({
-    required this.palette,
-    required this.shimmer,
-    required this.widthFactor,
-  });
-
-  final SourceSheetPalette palette;
-  final double shimmer;
-  final double widthFactor;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    height: 72,
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: palette.card,
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: palette.border, width: .8),
-    ),
-    child: Row(
-      children: [
-        _block(width: 52, height: 52, radius: 8),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              FractionallySizedBox(
-                widthFactor: widthFactor.clamp(.4, .84),
-                child: _block(height: 10, radius: 4),
-              ),
-              const SizedBox(height: 7),
-              FractionallySizedBox(
-                widthFactor: (widthFactor - .18).clamp(.28, .66),
-                child: _block(height: 8, radius: 4),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _block({
-    double? width,
-    required double height,
-    required double radius,
-  }) {
-    final position = -2 + shimmer * 4;
-    return Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: palette.control,
-        borderRadius: BorderRadius.circular(radius),
-        gradient: LinearGradient(
-          begin: Alignment(position - .65, 0),
-          end: Alignment(position + .65, 0),
-          colors: [
-            palette.control,
-            Colors.white.withValues(alpha: palette.dark ? .10 : .58),
-            palette.control,
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _LibraryControlBar extends StatelessWidget {
-  const _LibraryControlBar({
-    required this.palette,
-    required this.watchFilters,
-    required this.trailing,
-    super.key,
-  });
-
-  final SourceSheetPalette palette;
-  final List<Widget> watchFilters;
-  final List<Widget> trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final filterGroup = Container(
-      key: const ValueKey('emby-library-watch-filters'),
-      padding: const EdgeInsets.all(5),
-      constraints: const BoxConstraints(minHeight: 44),
-      decoration: BoxDecoration(
-        color: palette.control,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border, width: .8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children:
-            watchFilters
-                .expand((control) => [control, const SizedBox(width: 7)])
-                .toList()
-              ..removeLast(),
-      ),
-    );
-    final trailingGroup = Wrap(
-      spacing: 7,
-      runSpacing: 7,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      alignment: WrapAlignment.end,
-      children: trailing,
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border, width: .8),
-        boxShadow: [
-          BoxShadow(
-            color: palette.shadow.withValues(alpha: palette.dark ? .13 : .035),
-            blurRadius: 18,
-            offset: const Offset(0, 7),
-          ),
-        ],
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 720) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                filterGroup,
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: trailingGroup,
-                  ),
-                ),
-              ],
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SingleChildScrollView(
-                key: const ValueKey('emby-library-filter-scroll'),
-                scrollDirection: Axis.horizontal,
-                child: filterGroup,
-              ),
-              if (trailing.isNotEmpty) ...[
-                const SizedBox(height: 9),
-                Align(alignment: Alignment.centerRight, child: trailingGroup),
-              ],
-            ],
-          );
-        },
       ),
     );
   }

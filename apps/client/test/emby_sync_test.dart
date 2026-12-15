@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,27 +20,11 @@ import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/emby/emby_library_synchronizer.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 Map<String, dynamic> movie(String id, {String title = 'Movie'}) => {
   'Id': id,
@@ -82,25 +64,19 @@ void main() {
   late EmbyConnectionRepository connections;
   late EmbySyncRepository sync;
   late MediaSource source;
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   bool closed = false;
   setUp(() async {
     closed = false;
     stores.clear();
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(
-      deviceId: 'sync-device',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    client = EmbyClient(deviceId: 'sync-device', http: fixtureHttpClient());
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
     sync = EmbySyncRepository(sources: sources, connections: connections);
     source = await connections.connect(server.address, 'tester', 'pw');
@@ -705,7 +681,7 @@ void main() {
     client = EmbyClient(
       deviceId: 'sync-device',
       maxArtworkBytes: 64,
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
+      http: fixtureHttpClient(),
     );
     connections = EmbyConnectionRepository(
       sources: sources,
@@ -748,7 +724,7 @@ void main() {
             sourceRepositoryProvider.overrideWithValue(sources),
             embyClientProvider.overrideWith((_) async => client),
             embyCredentialStoresProvider.overrideWithValue(
-              (id) => stores.putIfAbsent(id, _Store.new),
+              (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
             ),
           ],
           child: const ReelNestApp(),

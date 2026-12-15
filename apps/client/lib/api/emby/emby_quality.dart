@@ -21,6 +21,9 @@ class EmbyVideoQuality {
     detail: '直连',
   );
 
+  static EmbyVideoQuality resolve(IndexedMedia item, String? id) =>
+      options(item).where((option) => option.id == id).firstOrNull ?? source;
+
   static List<EmbyVideoQuality> options(IndexedMedia item) {
     final remote = item.remote;
     final resolution = RegExp(r'^(\d+)\s*[x×]\s*(\d+)$')

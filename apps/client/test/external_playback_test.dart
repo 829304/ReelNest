@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -18,8 +17,10 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/external_player_gateway.dart';
 import 'package:reelnest/player/playback_diagnostics.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_directories.dart';
+import 'support/transient_access_fixture.dart';
+import 'support/test_database.dart';
 
 class _Gateway implements ExternalPlayerGateway {
   final launches = <(String, String?)>[];
@@ -54,6 +55,7 @@ class _BuiltIn implements PlaybackTargetLauncher {
 }
 
 void main() {
+  useTransientAccessFixture();
   late Directory sandbox;
   late SourceRepository sources;
   late ExternalPlayerSettingsRepository settings;
@@ -61,14 +63,10 @@ void main() {
   late ExternalPlaybackService service;
   late File video;
   setUp(() async {
-    sandbox = await Directory.systemTemp.createTemp('reelnest-external-');
+    sandbox = await testTempRoot.createTemp('reelnest-external-');
     video = await File(p.join(sandbox.path, 'Film.mkv'))
         .writeAsString('fixture');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture',
-    );
+    sources = localMemorySources(volume: 'fixture');
     settings = ExternalPlayerSettingsRepository(sources.database);
     gateway = _Gateway();
     service = ExternalPlaybackService(
@@ -80,7 +78,7 @@ void main() {
   tearDown(() async {
     await service.dispose();
     await sources.close();
-    expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, sandbox.path), isTrue);
     expect(p.basename(sandbox.path), startsWith('reelnest-external-'));
     await sandbox.delete(recursive: true);
   });

@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:ffi/ffi.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:win32/win32.dart';
+
+import 'windows_shell.dart';
 
 typedef ExternalLinkOpener = Future<void> Function(Uri uri);
 final externalLinkOpenerProvider = Provider<ExternalLinkOpener>(
@@ -23,19 +23,9 @@ Future<void> openLocalDirectory(Directory directory) async {
 
 Future<void> _openWithDesktop(String target, String failure) async {
   if (Platform.isWindows) {
-    final value = await Isolate.run(
-      () => using(
-        (arena) => ShellExecute(
-          null,
-          'open'.toPcwstr(allocator: arena),
-          target.toPcwstr(allocator: arena),
-          null,
-          null,
-          SW_SHOWNORMAL,
-        ).address,
-      ),
-    );
-    if (value <= 32) throw FileSystemException(failure);
+    if (!await Isolate.run(() => shellOpenWindows(target))) {
+      throw FileSystemException(failure);
+    }
   } else {
     final process = await Process.start(
       Platform.isMacOS ? '/usr/bin/open' : 'xdg-open',

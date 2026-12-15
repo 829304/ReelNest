@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -31,7 +30,8 @@ import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 class _Launcher implements PlaybackLauncher {
   final opened = <MediaIdentity>[];
@@ -113,10 +113,7 @@ void main() {
   late SourceRepository sources;
   late MediaSource local;
   setUp(() async {
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     local = await sources.add(
       kind: MediaSourceKind.emby,
       name: '本地电影',

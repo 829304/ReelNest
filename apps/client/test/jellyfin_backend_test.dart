@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -14,28 +13,12 @@ import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
 import 'support/fake_video_engine.dart';
-
-class _Http extends HttpOverrides {}
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 Map<String, dynamic> jellyfinVideo(
   String id, {
@@ -102,7 +85,7 @@ void main() {
   late SourceRepository sources;
   late EmbyConnectionRepository connections;
   late MediaSource source;
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   setUp(() async {
     stores.clear();
     server = EmbyServerFixture(kind: MediaSourceKind.jellyfin);
@@ -122,18 +105,12 @@ void main() {
       r.response.write(jsonEncode(jellyfinVideo(id)));
       await r.response.close();
     };
-    client = EmbyClient(
-      deviceId: 'jellyfin-device',
-      http: HttpOverrides.runWithHttpOverrides(HttpClient.new, _Http()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    client = EmbyClient(deviceId: 'jellyfin-device', http: fixtureHttpClient());
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
     source = await connections.connect(
       server.address,

@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -15,6 +14,8 @@ import 'package:reelnest/features/playback/data/player_preferences_repository.da
 import 'package:reelnest/features/playback/domain/online_subtitle.dart';
 import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 const _srt = '1\n00:00:01,000 --> 00:00:03,000\n字幕\n';
 Uint8List _bytes(String text) => Uint8List.fromList(utf8.encode(text));
@@ -128,7 +129,7 @@ void main() {
     late _Store store;
     late OnlineSubtitleSettingsRepository settings;
     setUp(() {
-      database = LibraryDatabase(NativeDatabase.memory());
+      database = memoryLibraryDatabase();
       store = _Store();
       settings = OnlineSubtitleSettingsRepository(
         PlayerPreferencesRepository(database),

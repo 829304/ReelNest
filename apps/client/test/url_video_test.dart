@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -21,10 +20,11 @@ import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/health/domain/video_health_evaluator.dart';
 import 'package:reelnest/features/health/domain/local_health_evaluator.dart';
 import 'package:reelnest/platform/external_player_gateway.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
 import 'support/tmdb_fixture.dart' show tmdbFixturePng;
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 class _Gateway implements ExternalPlayerGateway {
   final opened = <String>[];
@@ -41,17 +41,12 @@ class _Gateway implements ExternalPlayerGateway {
   }) async => [];
 }
 
-class _RealHttp extends HttpOverrides {}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late SourceRepository sources;
   late UrlVideoRepository urls;
   setUp(() {
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     urls = UrlVideoRepository(sources);
   });
   tearDown(() async {
@@ -330,8 +325,7 @@ void main() {
       Map<MediaIdentity, UrlVideoHealth> state = {};
       final monitor = UrlVideoHealthMonitor(
         onState: (s) => state = s,
-        createClient: () =>
-            HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()),
+        createClient: () => fixtureHttpClient(),
       );
       try {
         await monitor.refresh(await urls.list());
@@ -373,8 +367,7 @@ void main() {
     Map<MediaIdentity, UrlVideoHealth> state = {};
     final monitor = UrlVideoHealthMonitor(
       onState: (s) => state = s,
-      createClient: () =>
-          HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()),
+      createClient: () => fixtureHttpClient(),
     );
     try {
       await monitor
@@ -399,8 +392,7 @@ void main() {
     await urls.add('http://127.0.0.1:${server.port}/stall');
     final monitor = UrlVideoHealthMonitor(
       onState: (_) => updates++,
-      createClient: () =>
-          HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()),
+      createClient: () => fixtureHttpClient(),
     );
     try {
       final work = monitor.refresh(await urls.list());

@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../../../platform/path_identity.dart';
 import '../../../application/async_tasks.dart';
 import '../../../domain/media_source.dart';
 import '../../../platform/atomic_nfo_publish.dart';
@@ -40,9 +41,7 @@ class VideoNfoWriter {
     required Future<void> Function() validate,
   }) async {
     cancellation.check();
-    final key = Platform.isWindows
-        ? p.normalize(target).toLowerCase()
-        : p.normalize(target);
+    final key = pathIdentity(p.normalize(target));
     final queue = _queues.putIfAbsent(key, SerialTaskQueue.new);
     _users[key] = (_users[key] ?? 0) + 1;
     var started = false;

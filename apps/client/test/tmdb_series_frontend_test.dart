@@ -20,6 +20,7 @@ import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
 
 import 'support/tmdb_fixture.dart';
+import 'support/test_window.dart';
 
 class _Credential implements CredentialStore {
   @override
@@ -126,10 +127,7 @@ void main() {
   testWidgets(
     'local series searches TV and refreshes hero, people and existing episodes',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 1000);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 1000));
       await tester.pumpWidget(app(identity));
       await pumpUntil(
         tester,
@@ -241,10 +239,7 @@ void main() {
     await tester.runAsync(() async {
       await service.apply(identity, (await service.search('Show')).first);
     });
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1088, 1000);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(1088, 1000));
     await tester.pumpWidget(app(identity));
     await pumpUntil(tester, () => find.text('演员甲').evaluate().isNotEmpty);
     await tester.scrollUntilVisible(

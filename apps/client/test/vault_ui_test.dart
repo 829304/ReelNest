@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,11 +17,13 @@ import 'package:reelnest/features/vault/presentation/vault_settings.dart';
 import 'package:reelnest/shell/sidebar_components.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/sources/source_adapter.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
 import 'package:reelnest/ui/widgets/app_form_dialog.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
+
+import 'support/memory_credential_store.dart';
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 void main() {
   Future<void> enterPin(WidgetTester tester, String value) async {
@@ -153,10 +154,7 @@ void main() {
   testWidgets(
     'private source descendant keeps the vault sidebar entry selected',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1280, 800);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1280, 800));
       final fixture = (await tester.runAsync(() async {
         final sandbox = await Directory.systemTemp.createTemp(
           'reelnest-vault-nav-',
@@ -268,10 +266,10 @@ Future<MediaSource> _privateSource(
 class _VaultHarness {
   _VaultHarness({Map<MediaSourceKind, SourceAdapter>? adapters})
     : repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
+        database: memoryLibraryDatabase(),
         adapters: adapters ?? const {},
       ),
-      credentials = _MemoryVaultStore() {
+      credentials = MemoryCredentialStore() {
     container = ProviderContainer(
       overrides: [
         sourceRepositoryProvider.overrideWithValue(repository),
@@ -281,7 +279,7 @@ class _VaultHarness {
   }
 
   final SourceRepository repository;
-  final _MemoryVaultStore credentials;
+  final MemoryCredentialStore credentials;
   late final ProviderContainer container;
 
   Future<void> unlock(String pin) async {
@@ -293,17 +291,4 @@ class _VaultHarness {
     container.dispose();
     await repository.close();
   }
-}
-
-class _MemoryVaultStore implements CredentialStore {
-  String? value;
-
-  @override
-  Future<String?> read() async => value;
-
-  @override
-  Future<void> write(String value) async => this.value = value;
-
-  @override
-  Future<void> clear() async => value = null;
 }

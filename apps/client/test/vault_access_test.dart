@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -9,12 +8,11 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/features/playback/application/transient_playback_resolver.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/vault/application/vault_controller.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/portable_credential_store.dart';
+
+import 'support/test_database.dart';
 
 ProviderContainer vaultContainer(CredentialStore credentials) =>
     ProviderContainer(
@@ -94,10 +92,7 @@ void main() {
     final privateFile = await File(p.join(privateRoot.path, 'Secret.mkv'))
         .writeAsString('fixture');
     final publicRoot = await Directory(p.join(sandbox.path, 'Public')).create();
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-    );
+    final sources = localMemorySources();
     addTearDown(sources.close);
     final private = await sources.add(
       kind: MediaSourceKind.localFolder,

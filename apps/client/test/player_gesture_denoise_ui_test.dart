@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,9 +12,9 @@ import 'package:reelnest/features/playback/presentation/video_player_page.dart';
 import 'package:reelnest/features/playback/presentation/player_window_coordinator.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_engine.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 const _identity = (sourceId: 'fixture', localId: 'movie.mkv');
 const _picture = Offset(400, 220);
@@ -36,10 +35,7 @@ void main() {
     // Create the session's serial queue and the fake decoder in the same
     // real-async zone used by addTearDown to close them.
     final session = (await tester.runAsync(() async {
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final sources = memorySources();
       return _PlayerSession(sources);
     }))!;
     addTearDown(() async {
@@ -47,6 +43,9 @@ void main() {
       session.dispose();
       await session.sources.close();
     });
+    // Initialize the lazy playback progress in real time as well. Its initial
+    // pending-write future must settle before real-time teardown awaits it.
+    await tester.runAsync(() async => session.saveError);
     await tester.pumpWidget(
       MaterialApp(
         home: VideoPlayerPage(

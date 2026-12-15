@@ -24,27 +24,12 @@ import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/sources/presentation/emby_video_library_page.dart';
 import 'package:reelnest/features/sources/presentation/emby_video_context_menu.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
-import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 class _Launcher implements PlaybackLauncher {
   final opened = Completer<MediaIdentity>();
@@ -91,23 +76,17 @@ void main() {
   late EmbyConnectionRepository connections;
   late EmbyBrowseRepository browse;
   late MediaSource source;
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   setUp(() async {
     stores.clear();
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(
-      deviceId: 'foreground-test',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    client = EmbyClient(deviceId: 'foreground-test', http: fixtureHttpClient());
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
     browse = EmbyBrowseRepository(sources, connections);
     source = await connections.connect(server.address, 'tester', 'fixture');

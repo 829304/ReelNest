@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -10,10 +9,10 @@ import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/domain/video_frame_preview.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
 
 void main() {
   late Directory directory;
@@ -24,17 +23,11 @@ void main() {
   final engines = <FakeVideoEngine>[];
   setUp(() async {
     engines.clear();
-    directory = await Directory.systemTemp.createTemp(
-      'reelnest-preview-session-',
-    );
+    directory = await testTempRoot.createTemp('reelnest-preview-session-');
     for (final name in ['First.mkv', 'Second.mkv']) {
       await File(p.join(directory.path, name)).writeAsString('fake decoder');
     }
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture-volume',
-    );
+    sources = localMemorySources(volume: 'fixture-volume');
     source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'Fixture',
@@ -59,7 +52,7 @@ void main() {
     await session.close(discardProgress: true);
     session.dispose();
     await sources.close();
-    expect(p.isWithin(Directory.systemTemp.path, directory.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, directory.path), isTrue);
     expect(p.basename(directory.path), startsWith('reelnest-preview-session-'));
     await directory.delete(recursive: true);
   });

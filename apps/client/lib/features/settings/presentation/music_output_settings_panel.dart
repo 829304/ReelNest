@@ -90,9 +90,7 @@ class _MusicOutputSettingsPanelState
     final eqEnabled = settings.equalizerEnabled;
     final preset = settings.equalizerPreset;
     final retry = _retrySave;
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final showLoadError =
         !stored.hasValue && stored.hasError && !stored.isLoading;
     return AppSettingsSection(

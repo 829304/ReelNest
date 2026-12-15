@@ -18,7 +18,9 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/vault/application/vault_controller.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/credential_store.dart';
+
+import '../test/support/memory_credential_store.dart';
+
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/runtime_storage_paths.dart';
 import 'package:window_manager/window_manager.dart';
@@ -69,7 +71,7 @@ void main(List<String> arguments) {
       final container = ProviderContainer(
         overrides: [
           sourceRepositoryProvider.overrideWithValue(repository),
-          vaultCredentialProvider.overrideWithValue(_MemoryStore()),
+          vaultCredentialProvider.overrideWithValue(MemoryCredentialStore()),
         ],
       );
       WindowController? player;
@@ -175,14 +177,4 @@ Future<void> _until(Future<bool> Function() condition) async {
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
   fail('Timed out waiting for private player state');
-}
-
-class _MemoryStore implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async => this.value = value;
-  @override
-  Future<void> clear() async => value = null;
 }

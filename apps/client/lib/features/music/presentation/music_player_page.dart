@@ -50,9 +50,7 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
     );
     final track = playback.current;
     final controller = ref.read(musicPlaybackProvider.notifier);
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () =>

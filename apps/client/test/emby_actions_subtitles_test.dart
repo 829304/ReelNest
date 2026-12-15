@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +9,7 @@ import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/api/emby/emby_subtitle.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_options.dart';
+import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
@@ -18,28 +18,12 @@ import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_media_actions.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
 import 'support/fake_video_engine.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 void main() {
   late EmbyServerFixture server;
@@ -49,7 +33,7 @@ void main() {
   late EmbySyncRepository sync;
   late MediaSource source;
   late PlaybackRepository records;
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   MediaIdentity id(String value) => (sourceId: source.id, localId: value);
   Map<String, dynamic> movie(String value) => {
     'Id': value,
@@ -108,18 +92,12 @@ void main() {
     stores.clear();
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(
-      deviceId: 'actions-test',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    client = EmbyClient(deviceId: 'actions-test', http: fixtureHttpClient());
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (key) => stores.putIfAbsent(key, _Store.new),
+      stores: (key) => stores.putIfAbsent(key, MemoryCredentialStore.new),
     );
     source = await connections.connect(server.address, 'tester', 'fixture');
     server.catalog['movies'] = [movie('film'), movie('second'), movie('third')];
@@ -542,35 +520,49 @@ void main() {
         ),
       ),
     );
-    Future<void> wait(bool Function() condition) async {
-      for (var n = 0; n < 200 && !condition(); n++) {
-        await tester.pump();
+    Future<void> wait(String phase, bool Function() ready) async {
+      // Both real loopback I/O and Flutter's virtual clock must advance.
+      for (var n = 0; n < 200; n++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (ready()) return;
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 5)),
         );
       }
-      await tester.pump();
-      expect(condition(), isTrue);
+      fail('Timed out waiting for $phase');
     }
 
-    await wait(() => find.byTooltip('喜欢').evaluate().isNotEmpty);
-    await tester.tap(find.byTooltip('喜欢'));
-    await wait(() => find.byTooltip('取消喜欢').evaluate().isNotEmpty);
-    await tester.tap(find.text('标记为已观看'));
-    await wait(() => find.text('清除已观看').evaluate().isNotEmpty);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(EmbyMediaActions).first),
+      listen: false,
+    );
+    final detail = sourceMediaDetailProvider(item.identity);
+    final record = playbackRecordProvider(item.identity);
+    bool favoriteEnabled(String label) => tester
+        .widgetList<IconButton>(find.byType(IconButton))
+        .any((button) => button.tooltip == label && button.onPressed != null);
     await wait(
+      'initial state',
       () =>
+          container.read(detail).asData != null &&
+          container.read(record).asData != null &&
+          favoriteEnabled('喜欢'),
+    );
+    await tester.tap(find.byTooltip('喜欢'));
+    await wait(
+      'favorite write',
+      () => container.read(detail).asData?.value.remote?.favorite == true,
+    );
+    await wait('favorite refresh and sync', () => favoriteEnabled('取消喜欢'));
+    expect((await sources.media(item.identity)).remote?.favorite, isTrue);
+    await tester.tap(find.text('标记为已观看'));
+    await wait(
+      'watched refresh and sync',
+      () =>
+          find.text('清除已观看').evaluate().isNotEmpty &&
           tester.widget<TextButton>(find.byType(TextButton)).onPressed !=
               null &&
-          tester
-                  .widget<IconButton>(
-                    find.byWidgetPredicate(
-                      (widget) =>
-                          widget is IconButton && widget.tooltip == '取消喜欢',
-                    ),
-                  )
-                  .onPressed !=
-              null,
+          favoriteEnabled('取消喜欢'),
     );
     expect((await records.read(id('film'))).watched, isTrue);
     // HttpClient idle connection timers belong to this real HTTP fixture;

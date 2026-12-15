@@ -8,7 +8,7 @@ import '../storage/portable_credential_store.dart';
 import '../storage/runtime_storage_paths.dart';
 
 class SecureCredentialStore implements CredentialStore {
-  SecureCredentialStore({FlutterSecureStorage? storage, this.key = _defaultKey})
+  SecureCredentialStore({FlutterSecureStorage? storage, required this.key})
     : _storage =
           storage ??
           const FlutterSecureStorage(
@@ -17,7 +17,6 @@ class SecureCredentialStore implements CredentialStore {
           );
 
   final FlutterSecureStorage _storage;
-  static const _defaultKey = 'io.github.user829304.reelnest.mlink.session.v1';
   final String key;
   late final CredentialStore? _portable = Platform.isWindows
       ? PortableCredentialStore(

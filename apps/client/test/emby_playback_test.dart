@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
@@ -18,28 +17,12 @@ import 'package:reelnest/features/playback/domain/video_queue.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
 import 'support/fake_video_engine.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 class _Records extends PlaybackRepository {
   _Records(super.database);
@@ -77,7 +60,7 @@ void main() {
   late PlaybackSession player;
   late _Records records;
   final engines = <FakeVideoEngine>[];
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   bool failNextOpen = false;
   Map<String, dynamic> movie(String id) => {
     'Id': id,
@@ -116,18 +99,12 @@ void main() {
     failNextOpen = false;
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(
-      deviceId: 'playback-device',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    client = EmbyClient(deviceId: 'playback-device', http: fixtureHttpClient());
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
     source = await connections.connect(
       server.address,
@@ -236,6 +213,24 @@ void main() {
         (await records.read(id('film'))).position,
         const Duration(seconds: 40),
       );
+    },
+  );
+
+  test(
+    'clearing history during playback blocks stale local and remote progress',
+    () async {
+      await player.open(id('film'));
+      await waitFor(() => reports().length == 1);
+      await records.clearHistory([id('film')]);
+
+      await player.seek(const Duration(seconds: 40));
+      await player.close();
+
+      expect(reports('Progress'), isEmpty);
+      expect(reports('Stopped').single['PositionTicks'], 0);
+      final record = await records.read(id('film'));
+      expect(record.position, Duration.zero);
+      expect(record.lastPlayedAt, isNull);
     },
   );
 

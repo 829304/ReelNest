@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/smb_location.dart';
@@ -13,7 +12,8 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/windows_smb_connection.dart';
 import 'package:reelnest/sources/source_adapter.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 void main() {
   test(
@@ -93,7 +93,7 @@ void main() {
     connections = [];
     stores = {};
     sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {MediaSourceKind.networkDevice: files},
       identityLookup: (_) async => files.online ? identity : null,
     );

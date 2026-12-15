@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,10 +15,13 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_sheets.dart';
 import 'package:reelnest/features/sources/presentation/network_device_sheet.dart';
 import 'package:reelnest/features/sources/presentation/sources_page.dart';
-import 'package:reelnest/storage/library_database.dart';
+import 'package:reelnest/platform/macos_network.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
 import 'package:reelnest/ui/widgets/source_policy_switch.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
+
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 void main() {
   testWidgets('source selection exposes the network device card on Windows', (
@@ -54,13 +56,52 @@ void main() {
     );
   });
 
+  testWidgets('macOS SMB picker can retry after cancellation and saves once', (
+    tester,
+  ) async {
+    setTestWindow(tester, const Size(900, 760));
+    final sources = _MountedSources();
+    addTearDown(sources.close);
+    var picks = 0;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(sources),
+          macosNetworkShareProvider.overrideWithValue(_MountedShare()),
+          networkDeviceDirectoryPickerProvider.overrideWithValue((
+            initial,
+          ) async {
+            expect(initial, '/Volumes/Movies');
+            return ++picks == 1 ? null : '$initial/Selected';
+          }),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const Scaffold(body: NetworkDeviceAddSheet()),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('network-device-address')),
+      'smb://nas/Movies',
+    );
+    await tester.tap(find.text('下一步'));
+    await tester.pumpAndSettle();
+    final submit = find.byKey(const ValueKey('network-device-primary-action'));
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(sources.saved, isEmpty);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(sources.saved, [
+      (MediaSourceKind.mountedNas, '/Volumes/Movies/Selected'),
+    ]);
+  });
+
   testWidgets('anonymous SMB flow selects one directory and returns options', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(900, 760);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(900, 760));
     final harness = _Harness();
     addTearDown(harness.dispose);
     String? pickerInitial;
@@ -69,6 +110,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          macosNetworkShareProvider.overrideWithValue(null),
           networkDeviceProvider.overrideWithValue(harness.network),
           networkDeviceDirectoryPickerProvider.overrideWithValue((
             initial,
@@ -140,6 +182,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          macosNetworkShareProvider.overrideWithValue(null),
           networkDeviceProvider.overrideWithValue(harness.network),
           networkDeviceDirectoryPickerProvider.overrideWithValue(
             (_) async => fail('连接失败后不应打开目录选择器'),
@@ -410,10 +453,7 @@ void main() {
   testWidgets('offline source and health rows expose SMB remount', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1088, 900);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(1088, 900));
     final harness = _Harness();
     addTearDown(harness.dispose);
     final source = harness.network.source;
@@ -490,11 +530,7 @@ void main() {
 }
 
 class _Harness {
-  _Harness()
-    : sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: const {},
-      ) {
+  _Harness() : sources = memorySources(adapters: const {}) {
     network = _NetworkDeviceRepository(sources);
   }
 
@@ -641,6 +677,45 @@ class _FtpSourceRepository extends Fake implements FtpSourceRepository {
       location: address,
       mediaType: mediaType,
       options: options,
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+  }
+}
+
+class _MountedShare extends MacosNetworkShare {
+  @override
+  Future<String> mount(
+    SmbLocation location, {
+    String? username,
+    String? password,
+  }) async => '/Volumes/${location.share}';
+  @override
+  Future<String> validate(String initial, String selection) async => selection;
+}
+
+class _MountedSources extends SourceRepository {
+  _MountedSources() : super(database: memoryLibraryDatabase(), adapters: {});
+  final saved = <(MediaSourceKind, String)>[];
+  @override
+  Future<MediaSource> add({
+    String? sourceId,
+    required MediaSourceKind kind,
+    required String name,
+    required String location,
+    bool recursive = true,
+    bool ignoreHidden = true,
+    SourceMediaType mediaType = SourceMediaType.auto,
+    int? minimumFileSize,
+    SourceOptions options = const SourceOptions.defaults(),
+  }) async {
+    saved.add((kind, location));
+    return MediaSource(
+      id: 'mounted',
+      kind: kind,
+      name: name,
+      location: location,
+      mediaType: mediaType,
       createdAt: DateTime.utc(2026),
       updatedAt: DateTime.utc(2026),
     );

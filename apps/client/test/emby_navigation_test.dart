@@ -1,7 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:reelnest/shell/sidebar_components.dart';
@@ -32,30 +30,14 @@ import 'package:reelnest/features/sources/presentation/local_media_artwork.dart'
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/emby_sidebar.dart';
 import 'package:reelnest/features/sources/presentation/sources_page.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/app_menu_control.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
 import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_tmdb_settings.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 Map<String, dynamic> _movie(String id, String title) => {
   'Id': id,
@@ -274,17 +256,14 @@ void main() {
       await server.start();
       client = EmbyClient(
         deviceId: 'navigation-test',
-        http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
+        http: fixtureHttpClient(),
       );
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
-      final stores = <String, _Store>{};
+      sources = memorySources();
+      final stores = <String, MemoryCredentialStore>{};
       connections = EmbyConnectionRepository(
         sources: sources,
         client: Future.value(client),
-        stores: (id) => stores.putIfAbsent(id, _Store.new),
+        stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
       );
       sync = EmbySyncRepository(sources: sources, connections: connections);
       library = EmbyLibraryRepository(sources);

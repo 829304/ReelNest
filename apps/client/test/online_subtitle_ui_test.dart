@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,11 +22,10 @@ import 'package:reelnest/features/playback/presentation/player_visuals.dart';
 import 'package:reelnest/features/settings/presentation/online_subtitle_settings.dart'
     as settings_ui;
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _MemoryCredentialStore implements CredentialStore {
   String? value;
@@ -142,7 +140,7 @@ void main() {
   testWidgets(
     'settings save only on focus completion and expose safe failures',
     (tester) async {
-      final database = LibraryDatabase(NativeDatabase.memory());
+      final database = memoryLibraryDatabase();
       addTearDown(database.close);
       final repository = _FakeSettingsRepository(
         PlayerPreferencesRepository(database),
@@ -206,7 +204,7 @@ void main() {
   testWidgets('settings persist the latest focused draft when leaving', (
     tester,
   ) async {
-    final database = LibraryDatabase(NativeDatabase.memory());
+    final database = memoryLibraryDatabase();
     addTearDown(database.close);
     final repository = _FakeSettingsRepository(
       PlayerPreferencesRepository(database),
@@ -243,7 +241,7 @@ void main() {
   testWidgets('leaving does not duplicate the same in-flight draft', (
     tester,
   ) async {
-    final database = LibraryDatabase(NativeDatabase.memory());
+    final database = memoryLibraryDatabase();
     addTearDown(database.close);
     final repository = _FakeSettingsRepository(
       PlayerPreferencesRepository(database),
@@ -280,7 +278,7 @@ void main() {
   testWidgets('leaving queues a return to the saved value after a newer save', (
     tester,
   ) async {
-    final database = LibraryDatabase(NativeDatabase.memory());
+    final database = memoryLibraryDatabase();
     addTearDown(database.close);
     final repository = _FakeSettingsRepository(
       PlayerPreferencesRepository(database),
@@ -323,7 +321,7 @@ void main() {
   testWidgets('failed initial read does not persist an untouched default', (
     tester,
   ) async {
-    final database = LibraryDatabase(NativeDatabase.memory());
+    final database = memoryLibraryDatabase();
     addTearDown(database.close);
     final repository = _FakeSettingsRepository(
       PlayerPreferencesRepository(database),
@@ -370,11 +368,7 @@ void main() {
       );
       await File(p.join(sandbox.path, 'Film.mkv')).writeAsString('video');
       await File(p.join(sandbox.path, 'Second.mkv')).writeAsString('video');
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture-volume',
-      );
+      sources = localMemorySources(volume: 'fixture-volume');
       final source = await sources.add(
         kind: MediaSourceKind.localFolder,
         name: 'Test',

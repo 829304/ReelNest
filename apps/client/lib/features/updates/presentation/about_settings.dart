@@ -152,9 +152,7 @@ class _AboutSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final version = ref.watch(appVersionProvider).asData?.value.display;
     return Dialog(
       backgroundColor: palette.page,

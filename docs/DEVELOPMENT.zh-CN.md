@@ -1,6 +1,6 @@
 # ReelNest 开发指南
 
-更新：2026-10-12。
+更新：2026-12-14。
 
 ReelNest 是独立的 MediaLib Flutter 重构项目。正常应用直接管理本地来源并连接 Emby 等服务器，不要求运行或修改旧 MediaLib 服务端。第一阶段只开发和验收 Windows、macOS、Linux；iOS/Android 工程暂时保留。
 
@@ -10,10 +10,10 @@ ReelNest 是独立的 MediaLib Flutter 重构项目。正常应用直接管理�
 - Flutter 固定为 **3.47.6**，Dart 版本随该 SDK；应用版本为 `0.1.0+1`。
 - 应用标识为 `io.github.user829304.reelnest`。
 - 已接入本地视频来源与播放、Emby 视频闭环，以及首页 H1、H2 推荐与跨来源视频搜索。当前详细状态见[文档索引](README.md)。
-- Mlink 相关模块是隔离保留的历史试验，不是正常导航或运行前提。
+- Mlink 实现仅留在 Git 历史中。正式客户端的来源路由见 `test/app_test.dart` 的隔离断言。
 - 数据库只维护当前初始表结构；不要为开发中间版本增加升级分支，也不要自动删除本机开发数据。
 
-代码职责和依赖方向见[项目结构](PROJECT_STRUCTURE.zh-CN.md)，产品范围以[项目边界](PROJECT_SCOPE.zh-CN.md)为准。
+代码职责和依赖方向见[项目结构](ARCHITECTURE.zh-CN.md)，产品范围以[项目边界](PROJECT_SCOPE.zh-CN.md)为准。
 
 ## 环境准备
 
@@ -60,6 +60,19 @@ fvm flutter test
 
 单元和组件测试使用隔离数据库、测试资源或协议替身。测试通过不等于真实服务器、原生播放、滚动性能或视觉对照已经验收。
 
+### 按变更选择回归范围
+
+在 `apps/client` 运行。日常修改先跑对应文件，涉及公共组件时追加关联页面，发布前执行上方全量检查。
+
+| 场景 | 操作 |
+|---|---|
+| 模块定向 | `fvm flutter test test/app_test.dart test/app_theme_test.dart` |
+| 媒体库与菜单联动 | `fvm flutter test test/emby_navigation_test.dart test/sources_ui_test.dart test/ftp_video_actions_ui_test.dart test/url_video_cache_ui_test.dart` |
+| 原生平台、引擎和授权 | 按下文原生集成测试选择目标，明确区分模拟和实机结果 |
+| 阶段交付 | 全量回归后执行对应平台的 Release 构建及启动验证 |
+
+测试工具位于 `test/support/`。普通数据库和来源使用 `test_database.dart`，使用方负责关闭资源。保留自定义 SQL 拦截、故障注入与文件数据库的专用创建逻辑。`video_library_fixture.dart` 按播放器、来源、临时目录的顺序释放资源。`test_window.dart` 恢复屏幕尺寸和像素比例，`fixture_http_client.dart` 为本地模拟服务创建独立 HTTP 客户端。
+
 ## Release 构建
 
 按当前平台执行：
@@ -98,7 +111,7 @@ fvm flutter drive --driver test_driver/integration_test.dart --target integratio
 fvm flutter drive --no-pub -d windows --driver=test_driver/integration_test.dart --target=integration_test/emby_live_browse_test.dart --dart-define=REELNEST_EMBY_LIVE=true
 ```
 
-该测试为来源建立隔离索引，不应创建、清除或覆盖正式登录；运行前仍应确认目标服务器和本机凭据适合测试。详细边界见[Emby 首次浏览与人物作品](EMBY_LOADING.zh-CN.md)。
+该测试为来源建立隔离索引，不应创建、清除或覆盖正式登录；运行前仍应确认目标服务器和本机凭据适合测试。详细边界见[Emby 首次浏览与人物作品](modules/emby/EMBY_LOADING.zh-CN.md)。
 
 macOS/Linux 的原生播放、目录授权和完整业务流程必须在对应系统单独验证，不能用 Flutter 平台变体组件测试代替。
 
@@ -112,6 +125,58 @@ macOS/Linux 的原生播放、目录授权和完整业务流程必须在对应�
 2. Flutter 的 Windows 解锁与构建步骤可能因 `Zone.Identifier` 和子进程编码失败。
 
 Windows 原生开发应把工程和 Flutter SDK 缓存放在 NTFS，并启用所需的符号链接权限。编辑器可以指向根目录 `.fvm/flutter_sdk`；个人 SDK 绝对路径只能保存在本机设置中，不提交到仓库。
+
+## 依赖与资源核对（2026-12-14）
+
+`apps/client/pubspec.yaml` 中 25 项直接运行依赖均有用途。24 项在生产 Dart 代码中直接导入，`media_kit_libs_video` 负责原生 libmpv 装配。开发依赖分别用于 Flutter 测试、静态检查和集成测试。应用清单用于读取版本，品牌图标和 Emby、Plex 图片均有引用。移除依赖前同时核对平台插件注册、原生动态库和运行时资产，保持锁文件与资源许可记录一致。
+
+## macOS 工具链与 Release 构建
+
+在仓库根目录执行[自动化脚本](../scripts/macos-release.py)。默认检查 SDK 版本、锁定依赖和视口补丁，构建 Release 并验证签名、应用标识和沙盒权限，输出架构及 SHA-256。失败时返回非零退出码。
+
+```sh
+python3 scripts/macos-release.py
+# 本机已缓存所有 Dart 依赖时可用，包含独立启动检查
+python3 scripts/macos-release.py --offline --repair-adhoc --smoke
+```
+
+- `--offline` 仅对 pub 生效。首次运行先按下文准备 Xcode、CocoaPods 及原生依赖。
+- `--repair-adhoc` 仅允许修复下文的本机增量签名问题。其他签名错误会中止构建。不得用于分发签名。
+- `--smoke` 使用临时副本及独立的 `io.github.user829304.reelnest.qa.releasesmoke` 沙盒。启动 7 秒后检查状态并请求正常退出，保留独立测试容器。此项不覆盖可见交互、播放、签名公证或安装包。
+- 测试公共工具位于 `apps/client/test/support/`。内存凭据、可复用影片对、规范化临时根目录、临时文件授权通道分别由 `memory_credential_store.dart`、`video_library_fixture.dart`、`test_directories.dart`、`transient_access_fixture.dart` 提供。故障注入和真实原生授权仍使用各自专用测试。
+
+
+准备完整的 Xcode，完成首次启动配置并用 `xcodebuild -version` 检查当前工具链。播放器插件通过 CocoaPods 集成，可用 `brew install cocoapods` 安装，再用 `pod --version` 确认。首次构建需要下载插件和原生播放器依赖。
+
+在仓库根目录确认 `.fvm/flutter_sdk` 指向 [`.fvmrc`](../.fvmrc) 指定的 Flutter SDK。可按上文使用 FVM 建立链接，也可将链接指向已解压的同版本官方 SDK。以下命令通过链接直接调用 Flutter，依次解析锁定依赖、检查视口补丁并构建 Release。
+
+```sh
+cd apps/client
+../../.fvm/flutter_sdk/bin/flutter pub get --enforce-lockfile
+ruby macos/test/media_kit_viewport_test.rb
+../../.fvm/flutter_sdk/bin/flutter build macos --release --no-pub
+```
+
+产物位于 `apps/client/build/macos/Build/Products/Release/ReelNest.app`。启动冒烟需打开该产物，确认首屏显示、窗口响应操作并能正常关窗退出。原生业务场景和分发签名另行验收。
+
+### 增量构建后的本机签名检查
+
+在 `apps/client` 下检查应用及内嵌框架的签名。若增量构建更新了 `App.framework`，外层 `CodeResources` 仍可能记录旧的 CDHash。
+
+```sh
+APP=build/macos/Build/Products/Release/ReelNest.app
+codesign --display --verbose=3 --entitlements - "$APP"
+codesign --verify --deep --strict --verbose=4 "$APP"
+codesign --verify --strict --verbose=4 "$APP/Contents/Frameworks/App.framework"
+```
+
+仅当本机调试产物显示 `Signature=adhoc`，内嵌框架单独验签通过，且外层校验只报告 `App.framework` 的旧签名记录时，才按本次做法保留元数据重签外层应用。重签后复核应用标识和权限。分发签名及公证另行处理。
+
+```sh
+codesign --force --sign - --preserve-metadata=identifier,entitlements,flags,runtime "$APP"
+codesign --verify --deep --strict --verbose=4 "$APP"
+codesign --display --verbose=3 --entitlements - "$APP"
+```
 
 ## Linux 依赖
 
@@ -145,4 +210,4 @@ CI 配置存在不代表远程任务已经成功运行；具体结果以对应�
 
 低层级结果不能替代高层级验收。测试数量必须带日期或批次，不能把历史数字写成当前总状态。
 
-初始化、早期 Mlink 和服务端扩展的历史记录分别见 [Windows 构建与冒烟](WINDOWS_SMOKE.zh-CN.md)、[Mlink 连接试验](MLINK_CONNECTION.zh-CN.md)、[媒体浏览试验](LIBRARY_BROWSING.zh-CN.md)和[系列摘要接口试验](SERIES_API.zh-CN.md)。
+初始化、早期 Mlink 和服务端扩展的历史记录分别见 [Windows 构建与冒烟](archive/WINDOWS_SMOKE.zh-CN.md)、[Mlink 连接试验](archive/MLINK_CONNECTION.zh-CN.md)、[媒体浏览试验](archive/LIBRARY_BROWSING.zh-CN.md)和[系列摘要接口试验](archive/SERIES_API.zh-CN.md)。

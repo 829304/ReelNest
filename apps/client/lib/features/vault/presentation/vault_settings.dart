@@ -235,9 +235,7 @@ class _VaultStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final configured = vault.configured;
     final unlocked = vault.unlocked;
     final color = !configured

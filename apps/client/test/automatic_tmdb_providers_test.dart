@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/automatic_scan_interval.dart';
@@ -14,8 +13,9 @@ import 'package:reelnest/features/metadata/data/tmdb_settings_repository.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/preference_store.dart';
+
+import 'support/test_database.dart';
 
 class _Store implements CredentialStore {
   @override
@@ -50,10 +50,7 @@ void main() {
     testWidgets('startup restores interval=$restore without an immediate run', (
       tester,
     ) async {
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final repository = memorySources();
       final settings = TmdbSettingsRepository(
         repository.database,
         store: _Store(),

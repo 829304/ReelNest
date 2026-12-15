@@ -3,8 +3,9 @@ import 'dart:typed_data';
 
 /// Small valid, uncompressed AVI: moving RGB bars, 160x90, 4fps, 24 seconds.
 /// Generated locally, no downloaded media or actual library is needed.
-Future<File> createVideoFixture(String path) async {
-  const width = 160, height = 90, fps = 4, frames = 96;
+Future<File> createVideoFixture(String path, {int startSecond = 0}) async {
+  const width = 160, height = 90, fps = 4;
+  final frames = (24 - startSecond) * fps;
   const frameSize = width * height * 3;
   Uint8List integers(List<int> values) {
     final data = ByteData(values.length * 4);
@@ -65,7 +66,7 @@ Future<File> createVideoFixture(String path) async {
     ...list('strl', [...strh, ...chunk('strf', format.buffer.asUint8List())]),
   ]);
   final movie = BytesBuilder(copy: false);
-  for (var frame = 0; frame < frames; frame++) {
+  for (var frame = startSecond * fps; frame < 24 * fps; frame++) {
     final pixels = Uint8List(frameSize);
     for (var y = 0; y < height; y++) {
       for (var x = 0; x < width; x++) {

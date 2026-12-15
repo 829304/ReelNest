@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
@@ -23,12 +22,11 @@ import 'package:reelnest/features/metadata/data/video_nfo_writer.dart';
 import 'package:reelnest/features/metadata/domain/metadata_supplement_state.dart';
 import 'package:reelnest/features/metadata/domain/tmdb_models.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/sources/filesystem/local_metadata_service.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/tmdb_fixture.dart';
+import 'support/test_database.dart';
 
 class _Store implements CredentialStore {
   @override
@@ -81,11 +79,7 @@ void main() {
     sandbox = await Directory.systemTemp.createTemp('reelnest-nfo-supplement-');
     media = await Directory(p.join(sandbox.path, 'media')).create();
     art = await Directory(p.join(sandbox.path, 'art')).create();
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture-volume',
-    );
+    sources = localMemorySources(volume: 'fixture-volume');
     source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'library',

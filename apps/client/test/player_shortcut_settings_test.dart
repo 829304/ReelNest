@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,9 +7,9 @@ import 'package:reelnest/features/playback/domain/video_keyboard_shortcuts.dart'
 import 'package:reelnest/features/playback/presentation/player_behavior_settings.dart';
 import 'package:reelnest/features/playback/presentation/player_visuals.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _ShortcutSettingsSession extends PlaybackSession {
   _ShortcutSettingsSession(SourceRepository sources)
@@ -79,10 +78,7 @@ void main() {
   late _ShortcutSettingsSession session;
 
   setUp(() {
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     session = _ShortcutSettingsSession(sources);
   });
 

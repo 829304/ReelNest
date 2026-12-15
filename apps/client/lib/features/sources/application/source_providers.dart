@@ -7,6 +7,7 @@ import '../../../domain/media_source.dart';
 import '../../../domain/source_scan.dart';
 import '../../../domain/source_settings_draft.dart';
 import '../../../platform/directory_access.dart';
+import '../../../platform/macos_directory_grants.dart';
 import '../../../sources/filesystem/file_source_adapter.dart';
 import '../../../sources/ftp/ftp_source_adapter.dart';
 import '../data/ftp_source_repository.dart';
@@ -27,6 +28,7 @@ final sourceRepositoryProvider = Provider<SourceRepository>((ref) {
   final database = LibraryDatabase.open();
   final repository = SourceRepository(
     database: database,
+    directoryGrants: MacosDirectoryGrants.forCurrentPlatform(),
     localCovers: LocalVideoCoverGenerator(database),
     adapters: {
       MediaSourceKind.localFolder: files,

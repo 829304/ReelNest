@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,28 +22,12 @@ import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/sources/presentation/emby_video_library_page.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/emby_video_context_menu.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
 import 'support/fake_video_engine.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -81,19 +63,13 @@ void main() {
   setUp(() async {
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(
-      deviceId: 'batch-fixture',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
-    final stores = <String, _Store>{};
+    client = EmbyClient(deviceId: 'batch-fixture', http: fixtureHttpClient());
+    sources = memorySources();
+    final stores = <String, MemoryCredentialStore>{};
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (key) => stores.putIfAbsent(key, _Store.new),
+      stores: (key) => stores.putIfAbsent(key, MemoryCredentialStore.new),
     );
     source = await connections.connect(server.address, 'tester', 'pw');
     server.catalog['movies'] = [movie('a'), movie('b')];

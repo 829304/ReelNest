@@ -1,10 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
@@ -12,9 +9,8 @@ import 'package:reelnest/features/playback/data/player_preferences_repository.da
 import 'package:reelnest/features/playback/domain/video_render_settings.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_render_settings_engine.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/video_library_fixture.dart';
 import 'support/fake_video_engine.dart';
 
 class _Native {
@@ -204,7 +200,6 @@ void main() {
   );
 
   group('session and preferences', () {
-    late Directory sandbox;
     late SourceRepository sources;
     late _Preferences preferences;
     late PlaybackSession session;
@@ -228,33 +223,10 @@ void main() {
       engines.clear();
       rejectInitial = false;
       unavailable = false;
-      sandbox = await Directory.systemTemp.createTemp('reelnest-render-');
-      for (final name in ['First.mkv', 'Second.mkv']) {
-        await File(p.join(sandbox.path, name)).writeAsString('fixture');
-      }
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture-volume',
-      );
-      final source = await sources.add(
-        kind: MediaSourceKind.localFolder,
-        name: 'Fixture',
-        location: sandbox.path,
-        minimumFileSize: 0,
-      );
-      await sources.scan(source.id);
-      film = (sourceId: source.id, localId: 'First.mkv');
+      (sources, film) = await indexedVideoPair('reelnest-render-');
       preferences = _Preferences(sources.database);
       session = createSession();
-    });
-    tearDown(() async {
-      await session.close(discardProgress: true);
-      session.dispose();
-      await sources.close();
-      expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
-      expect(p.basename(sandbox.path), startsWith('reelnest-render-'));
-      await sandbox.delete(recursive: true);
+      closeTestPlayerAfterTest(() => session);
     });
     test(
       'global restore on next item and new session preserves paused playback',

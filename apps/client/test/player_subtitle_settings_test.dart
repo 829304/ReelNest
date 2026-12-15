@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -13,10 +12,9 @@ import 'package:reelnest/features/playback/domain/video_subtitle_settings.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/subtitle_font_catalog.dart';
 import 'package:reelnest/player/video_subtitle_settings_engine.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _Preferences extends PlayerPreferencesRepository {
   _Preferences(super.database);
@@ -283,11 +281,7 @@ void main() {
       );
       await File(p.join(sandbox.path, 'Film.mkv')).writeAsString('fixture');
       await File(p.join(sandbox.path, 'Other.mkv')).writeAsString('fixture');
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture-volume',
-      );
+      sources = localMemorySources(volume: 'fixture-volume');
       final source = await sources.add(
         kind: MediaSourceKind.localFolder,
         name: 'Test',

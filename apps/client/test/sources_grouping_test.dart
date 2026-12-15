@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -12,8 +11,9 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/sources_page.dart';
 import 'package:reelnest/sources/source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
+
+import 'support/test_database.dart';
 
 void main() {
   testWidgets('empty and loading states preserve the original page geometry', (
@@ -23,10 +23,7 @@ void main() {
     tester.view.physicalSize = const Size(836, 720);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    final repository = memorySources(adapters: const {});
     addTearDown(repository.close);
 
     Future<void> pumpWith(Future<List<MediaSource>> Function() load) =>
@@ -82,7 +79,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final files = _Files();
       final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
+        database: memoryLibraryDatabase(),
         adapters: {MediaSourceKind.localFolder: files},
       );
       addTearDown(repository.close);
@@ -263,10 +260,7 @@ void main() {
       tester.view.physicalSize = const Size(836, 720);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: const {},
-      );
+      final repository = memorySources(adapters: const {});
       addTearDown(repository.close);
       final source = _source('local', MediaSourceKind.localFolder, '本地电影');
       final scans = _FixedSourceScans(const {});
@@ -335,10 +329,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: const {},
-      );
+      final repository = memorySources(adapters: const {});
       addTearDown(repository.close);
       final sources = [
         _source(

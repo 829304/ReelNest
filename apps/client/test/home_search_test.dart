@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:io';
 
-import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +19,7 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/storage/library_database.dart';
 
 import 'support/query_counter.dart';
+import 'support/test_database.dart';
 
 class _DelayedSearch extends HomeRepository {
   _DelayedSearch(super.sources);
@@ -147,7 +147,7 @@ void main() {
   setUp(() async {
     counter = QueryCounter();
     sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory().interceptWith(counter)),
+      database: memoryLibraryDatabase(interceptor: counter),
       adapters: {},
     );
     home = HomeRepository(sources);

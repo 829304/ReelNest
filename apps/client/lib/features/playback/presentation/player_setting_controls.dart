@@ -153,3 +153,177 @@ class PlayerSettingToggle extends StatelessWidget {
     ),
   );
 }
+
+/// Non-animated switch. Each settings row supplies its own semantics.
+Widget playerSwitch(
+  PlayerPalette palette,
+  bool value,
+  ValueChanged<bool> onChanged,
+) => InkWell(
+  onTap: () => onChanged(!value),
+  borderRadius: BorderRadius.circular(11),
+  child: Container(
+    width: 40,
+    height: 22,
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(
+      color: value ? palette.selectedFill : palette.choiceFill,
+      borderRadius: BorderRadius.circular(11),
+      border: Border.all(color: palette.rowStroke, width: .8),
+    ),
+    child: Align(
+      alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        width: 16,
+        height: 16,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          shape: BoxShape.circle,
+        ),
+      ),
+    ),
+  ),
+);
+
+class PlayerAdjustmentControls extends StatelessWidget {
+  const PlayerAdjustmentControls({
+    required this.value,
+    required this.palette,
+    required this.onDecrease,
+    required this.onReset,
+    required this.onIncrease,
+    required this.keyPrefix,
+    this.colorAdjustment = false,
+    super.key,
+  });
+
+  final String value;
+  final PlayerPalette palette;
+  final VoidCallback onDecrease;
+  final VoidCallback onReset;
+  final VoidCallback onIncrease;
+  final String keyPrefix;
+  final bool colorAdjustment;
+
+  Widget _button(
+    String suffix,
+    String tooltip,
+    IconData icon,
+    VoidCallback onPressed,
+  ) {
+    final key = ValueKey('$keyPrefix-$suffix');
+    return colorAdjustment
+        ? _ColorAdjustmentButton(
+            key: key,
+            tooltip: tooltip,
+            icon: icon,
+            palette: palette,
+            onPressed: onPressed,
+          )
+        : _SmallButton(
+            key: key,
+            tooltip: tooltip,
+            icon: icon,
+            palette: palette,
+            onPressed: onPressed,
+          );
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 6,
+    children: [
+      _button('decrease', '减少', Icons.remove_rounded, onDecrease),
+      Container(
+        key: ValueKey('$keyPrefix-value'),
+        width: colorAdjustment ? 76 : 72,
+        height: 26,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: palette.choiceFill,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: palette.rowStroke, width: .8),
+        ),
+        child: Text(
+          value,
+          maxLines: colorAdjustment ? 1 : null,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            fontFeatures: colorAdjustment
+                ? const [FontFeature.tabularFigures()]
+                : null,
+            color: palette.primary,
+          ),
+        ),
+      ),
+      _button('reset', '恢复默认', Icons.refresh_rounded, onReset),
+      _button('increase', '增加', Icons.add_rounded, onIncrease),
+    ],
+  );
+}
+
+class _SmallButton extends StatelessWidget {
+  const _SmallButton({
+    required this.tooltip,
+    required this.icon,
+    required this.palette,
+    required this.onPressed,
+    super.key,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final PlayerPalette palette;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 26,
+    child: PlayerControlSurface(
+      palette: palette,
+      enabled: true,
+      child: IconButton(
+        tooltip: tooltip,
+        padding: EdgeInsets.zero,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 14, color: palette.primary),
+      ),
+    ),
+  );
+}
+
+class _ColorAdjustmentButton extends StatelessWidget {
+  const _ColorAdjustmentButton({
+    required this.tooltip,
+    required this.icon,
+    required this.palette,
+    required this.onPressed,
+    super.key,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final PlayerPalette palette;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: SizedBox(
+      width: 28,
+      height: 26,
+      child: PlayerMenuRowSurface(
+        palette: palette,
+        radius: 8,
+        minHeight: 26,
+        padding: EdgeInsets.zero,
+        fill: palette.choiceFill,
+        stroke: palette.rowStroke,
+        onTap: onPressed,
+        child: Center(child: Icon(icon, size: 13, color: palette.secondary)),
+      ),
+    ),
+  );
+}

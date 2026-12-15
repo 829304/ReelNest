@@ -86,9 +86,7 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
   );
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final progress = widget.collection == HomeCollection.continueWatching;
     final items = widget.items.take(12).toList();
     final colors = switch (widget.collection) {
@@ -267,9 +265,7 @@ class _PageButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Tooltip(
       message: tooltip,
       child: DecoratedBox(

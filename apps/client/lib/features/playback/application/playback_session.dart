@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../application/async_tasks.dart';
 import '../../../domain/media_source.dart';
-import '../../../api/emby/emby_playback.dart';
 import '../../../api/emby/emby_client.dart' show EmbyFailure;
 import '../../../api/emby/emby_subtitle.dart';
 import '../../../api/emby/emby_quality.dart';
@@ -31,7 +31,6 @@ import '../../../player/video_performance_settings_engine.dart';
 import '../domain/video_render_settings.dart';
 import '../../../player/video_render_settings_engine.dart';
 import '../../../platform/subtitle_font_catalog.dart';
-import '../../../storage/runtime_storage_paths.dart';
 import '../../../player/mpv_video_frame_preview.dart';
 import '../../sources/data/source_repository.dart';
 import '../../sources/data/url_video_repository.dart';
@@ -43,10 +42,12 @@ import '../../../player/video_screenshot_engine.dart';
 import '../data/playback_marker_repository.dart';
 import '../domain/playback_marker.dart';
 import 'playback_timeline_controller.dart';
+import 'playback_progress.dart';
+import 'playback_subtitle_files.dart';
 import '../domain/sidecar_subtitle.dart';
 import '../domain/track_language_matcher.dart';
 import '../domain/video_queue.dart';
-import '../domain/playback_record.dart';
+import '../../../domain/playback_record.dart';
 import '../domain/playback_options.dart';
 import '../domain/video_frame_preview.dart';
 import '../domain/transient_playback_target.dart';
@@ -63,9 +64,11 @@ import '../data/online_subtitle_store.dart';
 import '../domain/video_keyboard_shortcuts.dart';
 import '../../../player/video_track_shortcut_engine.dart';
 
+part 'playback_session_settings.dart';
+
 /// Owns a single engine; transitions and checkpoints are serialized. No widget
 /// sends native commands or writes SQLite directly.
-class PlaybackSession extends ChangeNotifier {
+class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   PlaybackSession({
     required this.sources,
     required this.records,
@@ -323,7 +326,8 @@ class PlaybackSession extends ChangeNotifier {
   bool searchingOnlineSubtitles = false, hasOpenSubtitlesKey = false;
   String? onlineSubtitleError, downloadingOnlineSubtitleID;
   List<OnlineSubtitleResult> onlineSubtitleResults = const [];
-  final downloadedOnlineSubtitlePaths = <String, String>{};
+  Map<String, String> get downloadedOnlineSubtitlePaths =>
+      _subtitleFiles.onlinePaths;
   bool _disposed = false;
 
   void cancelOnlineSubtitleSearch() {
@@ -474,11 +478,7 @@ class PlaybackSession extends ChangeNotifier {
           if (selected.remote == null && filePath != null) {
             path = p.setExtension(filePath!, '.${payload.extension}');
           } else {
-            final root = await RuntimeStoragePaths.current.temporary();
-            await root.create(recursive: true);
-            _subtitleDirectory ??= await root.createTemp('reelnest-subtitles-');
-            path = p.join(
-              _subtitleDirectory!.path,
+            path = await _subtitleFiles.temporaryPath(
               'online-${result.provider.name}-${result.fileId}.${payload.extension}',
             );
           }
@@ -490,18 +490,11 @@ class PlaybackSession extends ChangeNotifier {
           downloadedOnlineSubtitlePaths[result.id] = path!;
         }
         token.check();
-        final existing = current.tracks.subtitles
-            .where(
-              (t) =>
-                  t.externalFilename != null &&
-                  p.equals(t.externalFilename!, path!),
-            )
-            .firstOrNull;
-        if (existing == null || payload != null) {
-          await current.addSubtitle(path!);
-        } else {
-          await current.selectSubtitle(existing.id);
-        }
+        await _subtitleFiles.loadExternal(
+          current,
+          path!,
+          replace: payload != null,
+        );
         _didApplyTrackPreference = true;
         tracks.value = current.tracks;
         if (selected.remote == null && filePath != null) {
@@ -593,6 +586,7 @@ class PlaybackSession extends ChangeNotifier {
 
   final SourceRepository sources;
   final PlaybackDiagnostics? diagnostics;
+  @override
   PlaybackTrace? _trace;
   final Future<List<String>> Function() _subtitleFonts;
   Future<List<String>>? _fontFamilies;
@@ -611,16 +605,6 @@ class PlaybackSession extends ChangeNotifier {
     return future;
   }
 
-  VideoSubtitleStyle subtitleStyle = VideoSubtitleStyle.standard;
-  VideoTimingSettings timing = const VideoTimingSettings();
-  VideoDisplaySettings displaySettings = const VideoDisplaySettings();
-  VideoColorAdjustments colorAdjustments = VideoColorAdjustments.neutral;
-  VideoSharpenMode sharpenMode = VideoSharpenMode.off;
-  VideoDenoiseMode denoiseMode = VideoDenoiseMode.off;
-  VideoEqualizerSettings equalizerSettings = const VideoEqualizerSettings();
-  VideoPerformanceSettings performanceSettings =
-      const VideoPerformanceSettings();
-  VideoRenderSettings renderSettings = const VideoRenderSettings();
   final PlaybackRepository records;
   final VideoPreviewGenerator? _providedPreviewGenerator;
   final _previewIssueCodes = <String>{};
@@ -770,6 +754,7 @@ class PlaybackSession extends ChangeNotifier {
   ValueListenable<PlaybackTimelineState> get precision => _precision;
   final VideoEngine Function() createEngine;
   final Duration checkpointInterval;
+  @override
   final PlayerPreferencesRepository preferences;
   final EmbyConnectionRepository? emby;
   final EmbyCacheRepository? cache;
@@ -780,20 +765,29 @@ class PlaybackSession extends ChangeNotifier {
 
   /// Installed by the player page; headless sessions need no rendering barrier.
   Future<void> Function()? waitForSurface;
-  Future<void> _reports = Future.value();
-  String? _playSessionId;
-  String _historyEpoch = '';
-  bool _reportedStart = false;
-  bool _progressPending = false;
-  VideoClock? _pendingForcedProgress;
-  DateTime? _lastReport;
-  String? syncError;
+  late final _progress = PlaybackProgress(
+    records,
+    preferences,
+    emby,
+    remoteReportInterval: remoteReportInterval,
+    onChange: () {
+      if (!_closed && !_disposed) notifyListeners();
+    },
+  );
+  String? get syncError => _progress.syncError;
+  String? get saveError => _progress.saveError;
   EmbyVideoQuality quality = EmbyVideoQuality.source;
   Duration _streamOffset = Duration.zero;
-  List<EmbyVideoQuality> get qualityOptions =>
-      item == null || filePath != null || transient
-      ? []
-      : EmbyVideoQuality.options(item!);
+  List<EmbyVideoQuality> get qualityOptions {
+    if (item == null || filePath != null || transient) return [];
+    final policy = emby?.policyFor(item!.identity.sourceId);
+    if (policy?.playback == false) return [];
+    if (policy?.canTranscode == false) {
+      return quality.original ? [] : [EmbyVideoQuality.source, quality];
+    }
+    return EmbyVideoQuality.options(item!);
+  }
+
   Future<void> selectQuality(EmbyVideoQuality value) => _serialize(() async {
     if (_closed || loading || item == null || value.id == quality.id) return;
     final selected = qualityOptions.where((q) => q.id == value.id).firstOrNull;
@@ -806,6 +800,7 @@ class PlaybackSession extends ChangeNotifier {
       autoplay: clock.playing,
     );
   });
+  @override
   VideoEngine? engine;
   IndexedMedia? item;
   VideoClock clock = const VideoClock();
@@ -813,13 +808,13 @@ class PlaybackSession extends ChangeNotifier {
   final volumeLevel = ValueNotifier<double>(80);
   final playbackRate = ValueNotifier<double>(1);
   String? _powerWarning;
+  @override
   final tracks = ValueNotifier<VideoTrackState>(const VideoTrackState());
   List<SidecarSubtitle> sidecarSubtitles = const [];
   List<EmbySubtitle> serverSubtitles = const [];
-  final serverSubtitlePaths = <String, String>{};
+  final _subtitleFiles = PlaybackSubtitleFiles();
+  Map<String, String> get serverSubtitlePaths => _subtitleFiles.serverPaths;
   String? subtitleError;
-  Directory? _subtitleDirectory;
-  ScanCancellation? _subtitleCancellation;
   String? filePath;
   String? controlError;
   bool _didApplyTrackPreference = false;
@@ -829,7 +824,6 @@ class PlaybackSession extends ChangeNotifier {
   double _volumeBeforeMute = 80;
   bool loading = false;
   String? error;
-  String? saveError;
   String? transitionMessage;
   VideoQueue queue = const VideoQueue();
   Map<MediaIdentity, PlaybackRecord> queueRecords = const {};
@@ -840,8 +834,7 @@ class PlaybackSession extends ChangeNotifier {
   StreamSubscription<VideoTrackState>? _trackSubscription;
   StreamSubscription<List<VideoChapter>>? _chapterSubscription;
   Timer? _checkpoint;
-  Future<void> _operations = Future.value();
-  Future<void> _writes = Future.value();
+  final _operations = SerialTaskQueue();
   Future<void>? _closing;
   bool _closed = false;
   bool _hasClock = false;
@@ -849,11 +842,8 @@ class PlaybackSession extends ChangeNotifier {
   Object? _autoSkippedMarkerKey;
   bool _markerSkipPending = false;
 
-  Future<void> _serialize(Future<void> Function() operation) {
-    final next = _operations.then((_) => operation());
-    _operations = next.catchError((Object _) {});
-    return next;
-  }
+  Future<void> _serialize(Future<void> Function() operation) =>
+      _operations.run(operation);
 
   Future<void> open(MediaIdentity identity) => _serialize(
     () => _open(
@@ -1132,6 +1122,11 @@ class PlaybackSession extends ChangeNotifier {
         await save(completed: clock.completed);
         if (saveError != null) {
           trace?.event('open_aborted', code: 'checkpoint_failed');
+          // A quality switch pauses the current decoder before this write.
+          // Use the same rollback as a rejected replacement stream.
+          if (force && item?.identity == identity) {
+            throw SourceFailure(saveError!);
+          }
           return;
         }
       }
@@ -1304,7 +1299,6 @@ class PlaybackSession extends ChangeNotifier {
       keyboardShortcuts = nextKeyboardShortcuts;
       onlineSubtitleResults = const [];
       onlineSubtitleError = null;
-      _historyEpoch = nextHistoryEpoch;
       filePath = localPath;
       screenshotMode = nextScreenshotMode;
       cacheWarning = nextCacheWarning;
@@ -1327,20 +1321,21 @@ class PlaybackSession extends ChangeNotifier {
       _previewIssueCodes.clear();
       _previewTraceAttempts = 0;
       _didGeneratePreview = false;
-      _playSessionId = playSessionId;
-      _reportedStart = false;
-      _lastReport = null;
-      syncError = null;
+      _progress.attach(
+        selected,
+        historyEpoch: nextHistoryEpoch,
+        playSessionId: playSessionId,
+        transcoding: !quality.original,
+        trace: trace,
+      );
       sidecarSubtitles = sidecars;
       serverSubtitles = const [];
-      serverSubtitlePaths.clear();
-      downloadedOnlineSubtitlePaths.clear();
+      _subtitleFiles.clearPaths();
       subtitleError = null;
       queue = nextQueue;
       endAction = action;
       options = nextOptions;
       error = null;
-      saveError = null;
       final settingsWarning = [
         nextSubtitleWarning,
         nextDisplayWarning,
@@ -1352,14 +1347,7 @@ class PlaybackSession extends ChangeNotifier {
         nextRenderWarning,
       ].whereType<String>().join(' ');
       controlError = settingsWarning.isEmpty ? null : settingsWarning;
-      _readDisplaySettings(current);
-      _readColorAdjustments(current);
-      _readSharpenMode(current);
-      _readDenoiseMode(current);
-      _readEqualizerSettings(current);
-      _readPerformanceSettings(current);
-      _readRenderSettings(current);
-      _readSubtitleSettings(current);
+      _readEngineSettings(current);
       _hasClock = false;
       _completedSaved = false;
       _didApplyTrackPreference = false;
@@ -1488,12 +1476,7 @@ class PlaybackSession extends ChangeNotifier {
         trace?.failure('cache_release_failed', error, stack);
       }
       trace?.event('open_finished');
-      try {
-        await candidateFtp?.close();
-        await candidateAccess?.release();
-      } catch (error, stack) {
-        trace?.failure('file_access_release_failed', error, stack);
-      }
+      await _releaseFileAccess(candidateFtp, candidateAccess, trace);
       _openingPrivate = false;
       loading = false;
       previewFrames.attach(_previewResource);
@@ -1642,13 +1625,7 @@ class PlaybackSession extends ChangeNotifier {
     if (!loading && value.duration > Duration.zero) _hasClock = true;
     _updateMarkerSkip();
     if (_hasClock && !loading && error == null) {
-      unawaited(
-        _reportRemote(
-          _reportedStart
-              ? EmbyPlaybackPhase.progress
-              : EmbyPlaybackPhase.started,
-        ),
-      );
+      _progress.observe(value);
     }
     if (!value.completed) _completedSaved = false;
     if (value.completed && !_completedSaved && !loading) {
@@ -1665,130 +1642,13 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
-  Future<void> _reportRemote(
-    EmbyPlaybackPhase phase, {
-    bool force = false,
-    VideoClock? snapshot,
-  }) {
-    final trace = _trace;
-    final selected = item;
-    final sessionId = _playSessionId;
-    if (selected == null ||
-        selected.remote == null ||
-        sessionId == null ||
-        emby == null) {
-      return Future.value();
-    }
-    if (phase != EmbyPlaybackPhase.started && !_reportedStart) {
-      return Future.value();
-    }
-    if (phase == EmbyPlaybackPhase.started) {
-      if (_reportedStart) return Future.value();
-      _reportedStart = true;
-    }
-    final now = DateTime.now();
-    if (phase == EmbyPlaybackPhase.progress) {
-      if (_progressPending) {
-        // Keep the latest user pause/seek while an upload is in flight; ordinary
-        // clock ticks remain throttled and never create an unbounded backlog.
-        if (force) _pendingForcedProgress = snapshot ?? clock;
-        return Future.value();
-      }
-      if (!force &&
-          _lastReport != null &&
-          now.difference(_lastReport!) < remoteReportInterval) {
-        return Future.value();
-      }
-      _progressPending = true;
-    }
-    _lastReport = now;
-    if (phase == EmbyPlaybackPhase.stopped) {
-      _reportedStart = false;
-      _pendingForcedProgress = null;
-    }
-    final epoch = _historyEpoch;
-    final value = snapshot ?? clock;
-    final next = _reports.then((_) async {
-      try {
-        final cleared = epoch != await records.historyEpoch(selected.identity);
-        if (cleared && phase != EmbyPlaybackPhase.stopped) return;
-        await emby!.reportPlayback(
-          selected,
-          playSessionId: sessionId,
-          transcoding: !quality.original,
-          phase: phase,
-          position: cleared
-              ? Duration.zero
-              : value.completed
-              ? value.duration
-              : value.position,
-          duration: value.duration,
-          paused: !value.playing,
-        );
-        if (item?.identity == selected.identity) syncError = null;
-      } catch (error, stack) {
-        trace?.failure('remote_report_failed', error, stack);
-        if (item?.identity == selected.identity) {
-          syncError = '远程媒体库播放状态同步失败，本机播放进度仍会保存。';
-        }
-      } finally {
-        if (phase == EmbyPlaybackPhase.progress) {
-          _progressPending = false;
-          final pending = _pendingForcedProgress;
-          _pendingForcedProgress = null;
-          if (pending != null &&
-              _reportedStart &&
-              _playSessionId == sessionId) {
-            unawaited(
-              _reportRemote(
-                EmbyPlaybackPhase.progress,
-                force: true,
-                snapshot: pending,
-              ),
-            );
-          }
-        }
-        if (!_closed) notifyListeners();
-      }
-    });
-    _reports = next;
-    return next;
-  }
-
-  Future<void> save({bool completed = false}) {
-    final trace = _trace;
-    final selected = item;
-    final value = clock;
-    final policy = options;
-    final epoch = _historyEpoch;
-    if (!_hasClock ||
-        selected == null ||
-        isTransientPlayback(selected.identity) ||
-        value.duration <= Duration.zero) {
-      return Future.value();
-    }
-    final next = _writes.then((_) async {
-      try {
-        await records.save(
-          selected.identity,
-          position: completed || value.completed
-              ? value.duration
-              : value.position,
-          duration: value.duration,
-          historyEpoch: epoch,
-          autoMarkWatched: policy.autoMarkWatched,
-          watchedThreshold: await preferences.watchedThreshold,
-        );
-        saveError = null;
-      } catch (error, stack) {
-        trace?.failure('checkpoint_failed', error, stack);
-        saveError = '播放进度保存失败，请检查本地索引。';
-        if (!_closed) notifyListeners();
-      }
-    });
-    _writes = next;
-    return next;
-  }
+  Future<void> save({bool completed = false}) => _hasClock
+      ? _progress.save(
+          clock,
+          completed: completed,
+          autoMarkWatched: options.autoMarkWatched,
+        )
+      : Future.value();
 
   Future<void> _command(Future<void> Function() action) => _serialize(() async {
     if (_closed || _closing != null) return;
@@ -1810,7 +1670,7 @@ class PlaybackSession extends ChangeNotifier {
     } else {
       await engine!.play();
     }
-    unawaited(_reportRemote(EmbyPlaybackPhase.progress, force: true));
+    _progress.reportCommand(clock);
   });
   Future<void> seek(Duration target) => _command(() => _seek(target));
 
@@ -1856,7 +1716,7 @@ class PlaybackSession extends ChangeNotifier {
         ),
       ),
     );
-    unawaited(_reportRemote(EmbyPlaybackPhase.progress, force: true));
+    _progress.reportCommand(clock);
   }
 
   Future<void> refreshTimeline() => _controls(() async {
@@ -2070,7 +1930,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     await (current as VideoTimelineEngine).stepFrame(backward: backward);
     await save();
-    unawaited(_reportRemote(EmbyPlaybackPhase.progress, force: true));
+    _progress.reportCommand(clock);
   }, failureMessage: '逐帧操作失败，请重试。');
   Future<void> volume(double value, {bool remember = true}) => _controls(
     () async {
@@ -2174,6 +2034,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   /// Track/device failures do not tear down an otherwise playable decoder.
+  @override
   Future<void> _controls(
     Future<void> Function() action, {
     String failureMessage = '播放器设置操作失败，请检查文件或输出设备后重试。',
@@ -2184,63 +2045,27 @@ class PlaybackSession extends ChangeNotifier {
       controlError = null;
     } catch (exception, stack) {
       _trace?.failure('control_failed', exception, stack);
-      controlError = exception is SubtitleSettingsRollbackFailure
-          ? '设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoDisplayRollbackFailure
-          ? '画面设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoColorRollbackFailure
-          ? '色彩设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoSharpenRollbackFailure
-          ? '锐化设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoDenoiseRollbackFailure
-          ? '降噪设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoEqualizerRollbackFailure
-          ? '均衡器设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoPerformanceRollbackFailure
-          ? '播放性能设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoRenderRollbackFailure
-          ? '去色带或 HDR 映射设置未能完全恢复，视频仍可播放，请重新应用设置。'
-          : exception is VideoRenderUnavailable
-          ? VideoRenderUnavailable.message
-          : failureMessage;
+      controlError = _settingsError(exception, failureMessage);
     }
     if (!_closed) notifyListeners();
   });
+  Future<void> _refreshSidecars() async {
+    if (filePath case final path?) {
+      sidecarSubtitles = await SidecarSubtitle.find(path);
+    }
+  }
+
   Future<void> refreshTracks() => _controls(() async {
     await engine!.refreshTracks();
     tracks.value = engine!.tracks;
-    if (filePath != null) {
-      sidecarSubtitles = await SidecarSubtitle.find(filePath!);
-    }
+    await _refreshSidecars();
     await _readServerSubtitles();
   });
-
-  Future<T> _subtitleWork<T>(Future<T> Function(ScanCancellation) work) async {
-    final token = _subtitleCancellation = ScanCancellation();
-    final cancelled = Completer<T>();
-    final unlisten = token.listen(() {
-      if (!cancelled.isCompleted) {
-        cancelled.completeError(const ScanCancelled());
-      }
-    });
-    try {
-      return await Future.any([work(token), cancelled.future]).timeout(
-        const Duration(seconds: 15),
-        onTimeout: () {
-          token.cancel();
-          throw const SourceFailure('服务器字幕读取超时，请重试。');
-        },
-      );
-    } finally {
-      unlisten();
-      if (identical(_subtitleCancellation, token)) _subtitleCancellation = null;
-    }
-  }
 
   Future<void> _readServerSubtitles() async {
     if (item?.remote == null || emby == null || _cacheLease != null) return;
     try {
-      serverSubtitles = await _subtitleWork(
+      serverSubtitles = await _subtitleFiles.runServerRequest(
         (token) => emby!.subtitles(item!, cancellation: token),
       );
       subtitleError = null;
@@ -2258,37 +2083,20 @@ class PlaybackSession extends ChangeNotifier {
     try {
       var path = serverSubtitlePaths[key];
       if (path == null || !await File(path).exists()) {
-        final bytes = await _subtitleWork(
+        final bytes = await _subtitleFiles.runServerRequest(
           (token) => emby!.subtitle(item!, stream, cancellation: token),
-        );
-        final temporary = await RuntimeStoragePaths.current.temporary();
-        await temporary.create(recursive: true);
-        _subtitleDirectory ??= await temporary.createTemp(
-          'reelnest-subtitles-',
         );
         final language = (stream.language ?? 'und').replaceAll(
           RegExp(r'[^a-zA-Z0-9-]'),
           '_',
         );
-        path = p.join(
-          _subtitleDirectory!.path,
+        path = await _subtitleFiles.temporaryPath(
           '${stream.index}.$language.${stream.extension}',
         );
         await File(path).writeAsBytes(bytes, flush: true);
       }
       if (_closing != null || _closed) return;
-      final loaded = engine!.tracks.subtitles
-          .where(
-            (t) =>
-                t.externalFilename != null &&
-                p.equals(t.externalFilename!, path!),
-          )
-          .firstOrNull;
-      if (loaded == null) {
-        await engine!.addSubtitle(path);
-      } else {
-        await engine!.selectSubtitle(loaded.id);
-      }
+      await _subtitleFiles.loadExternal(engine!, path);
       serverSubtitlePaths[key] = path;
       _didApplyTrackPreference = true;
       tracks.value = engine!.tracks;
@@ -2333,9 +2141,7 @@ class PlaybackSession extends ChangeNotifier {
   });
   Future<void> enableAutoSubtitles() => _controls(() async {
     await engine!.enableAutoSubtitles();
-    if (filePath != null) {
-      sidecarSubtitles = await SidecarSubtitle.find(filePath!);
-    }
+    await _refreshSidecars();
   });
   Future<void> addSubtitle(String path) => _controls(() async {
     final existing = tracks.value.subtitles
@@ -2356,327 +2162,6 @@ class PlaybackSession extends ChangeNotifier {
       await engine!.addSubtitle(path);
     }
   });
-  void _readSubtitleSettings(VideoEngine current) {
-    if (current is VideoSubtitleSettingsEngine) {
-      final settings = current as VideoSubtitleSettingsEngine;
-      subtitleStyle = settings.subtitleStyle;
-      timing = settings.timing;
-    } else {
-      subtitleStyle = VideoSubtitleStyle.standard;
-      timing = VideoTimingSettings(subtitleDelay: current.tracks.subtitleDelay);
-    }
-    tracks.value = current.tracks;
-  }
-
-  Future<void> setSubtitleStyle(VideoSubtitleStyle style) =>
-      updateSubtitleStyle((_) => style);
-
-  void _readDisplaySettings(VideoEngine current) {
-    displaySettings = current is VideoDisplayEngine
-        ? (current as VideoDisplayEngine).displaySettings
-        : const VideoDisplaySettings();
-  }
-
-  void _readColorAdjustments(VideoEngine current) {
-    colorAdjustments = current is VideoColorEngine
-        ? (current as VideoColorEngine).colorAdjustments
-        : VideoColorAdjustments.neutral;
-  }
-
-  void _readSharpenMode(VideoEngine current) {
-    sharpenMode = current is VideoSharpenEngine
-        ? (current as VideoSharpenEngine).sharpenMode
-        : VideoSharpenMode.off;
-  }
-
-  void _readDenoiseMode(VideoEngine current) {
-    denoiseMode = current is VideoDenoiseEngine
-        ? (current as VideoDenoiseEngine).denoiseMode
-        : VideoDenoiseMode.off;
-  }
-
-  void _readPerformanceSettings(VideoEngine current) {
-    performanceSettings = current is VideoPerformanceEngine
-        ? (current as VideoPerformanceEngine).performanceSettings
-        : const VideoPerformanceSettings();
-  }
-
-  void _readRenderSettings(VideoEngine current) {
-    renderSettings = current is VideoRenderEngine
-        ? (current as VideoRenderEngine).renderSettings
-        : const VideoRenderSettings();
-  }
-
-  /// Share persistence rollback, while each caller retains normalization,
-  /// capability checks and the exact point at which engine state is refreshed.
-  Future<void> _changeSetting<T>(
-    T before,
-    T next,
-    Future<void> Function(T) apply,
-    Future<void> Function(T) remember, {
-    required void Function() refresh,
-    required String rollbackScope,
-    required Object rollbackFailure,
-    bool refreshAfterApplyFailure = true,
-  }) async {
-    // Subtitle/timing setters originally apply before their refresh guard.
-    if (!refreshAfterApplyFailure) await apply(next);
-    try {
-      if (refreshAfterApplyFailure) await apply(next);
-      try {
-        await remember(next);
-      } catch (error, stack) {
-        try {
-          await apply(before);
-        } catch (rollback, rollbackStack) {
-          _trace?.failure(
-            '${rollbackScope}_settings_rollback_failed',
-            rollback,
-            rollbackStack,
-          );
-          throw rollbackFailure;
-        }
-        Error.throwWithStackTrace(error, stack);
-      }
-    } finally {
-      refresh();
-    }
-  }
-
-  Future<void> updateRenderSettings({
-    VideoDebandMode? debandMode,
-    VideoToneMappingMode? toneMappingMode,
-  }) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoRenderEngine) {
-      throw UnsupportedError('Render settings unavailable');
-    }
-    final render = current as VideoRenderEngine;
-    final before = render.renderSettings;
-    final next = before.copyWith(
-      debandMode: debandMode,
-      toneMappingMode: toneMappingMode,
-    );
-    await _changeSetting(
-      before,
-      next,
-      render.setRenderSettings,
-      preferences.rememberRenderSettings,
-      refresh: () => _readRenderSettings(current),
-      rollbackScope: 'render',
-      rollbackFailure: const VideoRenderRollbackFailure(),
-    );
-  }, failureMessage: '去色带或 HDR 映射设置未能应用或保存，视频仍可播放，请重试。');
-
-  Future<void> updatePerformanceSettings({
-    VideoHardwareDecodingMode? hardwareDecodingMode,
-    bool? memoryBufferingEnabled,
-  }) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoPerformanceEngine) {
-      throw UnsupportedError('Playback performance settings are unavailable');
-    }
-    final performance = current as VideoPerformanceEngine;
-    // Merge only when this queued operation runs, after preceding edits/save
-    // rollbacks, so a buffer toggle cannot overwrite a just-selected hwdec.
-    final before = performance.performanceSettings;
-    final next = before.copyWith(
-      hardwareDecodingMode: hardwareDecodingMode,
-      memoryBufferingEnabled: memoryBufferingEnabled,
-    );
-    await _changeSetting(
-      before,
-      next,
-      performance.setPerformanceSettings,
-      preferences.rememberPerformanceSettings,
-      refresh: () => _readPerformanceSettings(current),
-      rollbackScope: 'performance',
-      rollbackFailure: const VideoPerformanceRollbackFailure(),
-    );
-  }, failureMessage: '播放性能设置未能应用或保存，视频仍可播放，请重试。');
-
-  void _readEqualizerSettings(VideoEngine current) {
-    equalizerSettings = current is VideoEqualizerEngine
-        ? (current as VideoEqualizerEngine).equalizerSettings
-        : const VideoEqualizerSettings();
-  }
-
-  Future<void> updateEqualizerSettings({
-    bool? enabled,
-    VideoEqualizerPreset? preset,
-  }) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoEqualizerEngine) {
-      throw UnsupportedError('Audio equalizer is unavailable');
-    }
-    final equalizer = current as VideoEqualizerEngine;
-    // Merge inside the serial operation, after prior edits or their rollback.
-    final before = equalizer.equalizerSettings;
-    final next = before.copyWith(enabled: enabled, preset: preset);
-    await _changeSetting(
-      before,
-      next,
-      equalizer.setEqualizerSettings,
-      preferences.rememberEqualizerSettings,
-      refresh: () => _readEqualizerSettings(current),
-      rollbackScope: 'equalizer',
-      rollbackFailure: const VideoEqualizerRollbackFailure(),
-    );
-  }, failureMessage: '均衡器设置未能应用或保存，视频仍可播放，请重试。');
-
-  Future<void> setSharpenMode(VideoSharpenMode mode) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoSharpenEngine) {
-      throw UnsupportedError('Sharpen is unavailable');
-    }
-    final sharpen = current as VideoSharpenEngine;
-    final before = sharpen.sharpenMode;
-    await _changeSetting(
-      before,
-      mode,
-      sharpen.setSharpenMode,
-      preferences.rememberSharpenMode,
-      refresh: () => _readSharpenMode(current),
-      rollbackScope: 'sharpen',
-      rollbackFailure: const VideoSharpenRollbackFailure(),
-    );
-  }, failureMessage: '锐化设置未能应用或保存，视频仍可播放，请重试。');
-
-  Future<void> setDenoiseMode(VideoDenoiseMode mode) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoDenoiseEngine) {
-      throw UnsupportedError('Denoise is unavailable');
-    }
-    final denoise = current as VideoDenoiseEngine;
-    await _changeSetting(
-      denoise.denoiseMode,
-      mode,
-      denoise.setDenoiseMode,
-      preferences.rememberDenoiseMode,
-      refresh: () => _readDenoiseMode(current),
-      rollbackScope: 'denoise',
-      rollbackFailure: const VideoDenoiseRollbackFailure(),
-    );
-  }, failureMessage: '降噪设置未能应用或保存，视频仍可播放，请重试。');
-
-  Future<void> updateColorAdjustments(
-    VideoColorAdjustments Function(VideoColorAdjustments current) update,
-  ) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoColorEngine) {
-      throw UnsupportedError('Video color adjustments are unavailable');
-    }
-    final colors = current as VideoColorEngine;
-    final before = colors.colorAdjustments;
-    final next = update(before).normalized;
-    await _changeSetting(
-      before,
-      next,
-      colors.setColorAdjustments,
-      preferences.rememberColorAdjustments,
-      refresh: () => _readColorAdjustments(current),
-      rollbackScope: 'color',
-      rollbackFailure: const VideoColorRollbackFailure(),
-    );
-  }, failureMessage: '色彩设置未能应用或保存，视频仍可播放，请重试。');
-
-  Future<void> updateDisplaySettings(
-    VideoDisplaySettings Function(VideoDisplaySettings current) update,
-  ) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoDisplayEngine) {
-      throw UnsupportedError('Video display settings are unavailable');
-    }
-    final display = current as VideoDisplayEngine;
-    final before = display.displaySettings;
-    final next = update(before);
-    await _changeSetting(
-      before,
-      next,
-      display.setDisplaySettings,
-      preferences.rememberDisplaySettings,
-      refresh: () => _readDisplaySettings(current),
-      rollbackScope: 'display',
-      rollbackFailure: const VideoDisplayRollbackFailure(),
-    );
-  }, failureMessage: '画面设置未能应用或保存，视频仍可播放，请重试。');
-
-  /// Evaluate a user's field edit only when its serialized operation runs.
-  /// Earlier edits may still be applying or rolling back when this is queued.
-  Future<void> updateSubtitleStyle(
-    VideoSubtitleStyle Function(VideoSubtitleStyle current) update,
-  ) => _controls(() async {
-    final current = engine!;
-    if (current is! VideoSubtitleSettingsEngine) {
-      throw UnsupportedError('Subtitle style is unavailable');
-    }
-    final settings = current as VideoSubtitleSettingsEngine;
-    final before = settings.subtitleStyle;
-    final next = update(before).normalized;
-    await _changeSetting(
-      before,
-      next,
-      settings.setSubtitleStyle,
-      preferences.rememberSubtitleStyle,
-      refresh: () => _readSubtitleSettings(current),
-      rollbackScope: 'subtitle',
-      rollbackFailure: const SubtitleSettingsRollbackFailure(),
-      refreshAfterApplyFailure: false,
-    );
-  }, failureMessage: '字幕样式未能应用或保存，视频仍可播放，请重试。');
-
-  Future<void> _timingSetting(
-    String key,
-    double value,
-    double Function(VideoTimingSettings) previous,
-    Future<void> Function(VideoEngine, double) apply,
-  ) => _controls(() async {
-    final current = engine!;
-    _readSubtitleSettings(current);
-    final before = previous(timing);
-    await _changeSetting(
-      before,
-      value,
-      (next) => apply(current, next),
-      (next) => preferences.rememberNumber(key, next),
-      refresh: () => _readSubtitleSettings(current),
-      rollbackScope: 'subtitle',
-      rollbackFailure: const SubtitleSettingsRollbackFailure(),
-      refreshAfterApplyFailure: false,
-    );
-  }, failureMessage: '音画同步设置未能应用或保存，视频仍可播放，请重试。');
-
-  VideoSubtitleSettingsEngine _subtitleSettings(VideoEngine current) {
-    if (current is VideoSubtitleSettingsEngine) {
-      return current as VideoSubtitleSettingsEngine;
-    }
-    throw UnsupportedError('Subtitle settings are unavailable');
-  }
-
-  Future<void> audioDelay(double seconds) => _timingSetting(
-    'videoDefaultAudioDelay',
-    VideoTimingSettings.syncDelay(seconds),
-    (s) => s.audioDelay,
-    (e, v) => _subtitleSettings(e).setAudioDelay(v),
-  );
-  Future<void> subtitleDelay(double seconds) => _timingSetting(
-    'videoDefaultSubtitleDelay',
-    VideoTimingSettings.syncDelay(seconds),
-    (s) => s.subtitleDelay,
-    (e, v) => e.setSubtitleDelay(v),
-  );
-  Future<void> subtitleScale(double scale) => _timingSetting(
-    'videoDefaultSubtitleScale',
-    VideoTimingSettings.scale(scale),
-    (s) => s.subtitleScale,
-    (e, v) => _subtitleSettings(e).setSubtitleScale(v),
-  );
-  Future<void> subtitlePosition(double position) => _timingSetting(
-    'videoDefaultSubtitlePosition',
-    VideoTimingSettings.position(position),
-    (s) => s.subtitlePosition,
-    (e, v) => _subtitleSettings(e).setSubtitlePosition(v),
-  );
   Future<void> volumeBoost(double value) => _controls(() async {
     final boost = value.isFinite ? value.clamp(1.0, 2.0) : 1.0;
     await engine!.setVolumeBoost(boost);
@@ -2688,6 +2173,23 @@ class PlaybackSession extends ChangeNotifier {
     }
     await engine!.setAudioDevice(name);
   });
+
+  Future<void> _releaseFileAccess(
+    FtpPlaybackProxy? ftp,
+    TransientFileAccess? access,
+    PlaybackTrace? trace,
+  ) async {
+    try {
+      await ftp?.close();
+    } catch (error, stack) {
+      trace?.failure('file_access_release_failed', error, stack);
+    }
+    try {
+      await access?.release();
+    } catch (error, stack) {
+      trace?.failure('file_access_release_failed', error, stack);
+    }
+  }
 
   Future<void> _release({
     bool save = true,
@@ -2718,11 +2220,7 @@ class PlaybackSession extends ChangeNotifier {
       _precision.repository.clearTransient();
     }
     _autoSkippedMarkerKey = null;
-    if (_playSessionId != null) {
-      await _reportRemote(EmbyPlaybackPhase.stopped, force: true);
-      await _reports;
-      _playSessionId = null;
-    }
+    await _progress.stop(clock);
     try {
       await current.dispose();
     } finally {
@@ -2732,12 +2230,7 @@ class PlaybackSession extends ChangeNotifier {
       final ftp = _ftpPlayback;
       _ftpPlayback = null;
       _transientTarget = null;
-      try {
-        await ftp?.close();
-        await access?.release();
-      } catch (error, stack) {
-        _trace?.failure('file_access_release_failed', error, stack);
-      }
+      await _releaseFileAccess(ftp, access, _trace);
       _cacheHeartbeat?.cancel();
       _cacheHeartbeat = null;
       final lease = _cacheLease;
@@ -2749,24 +2242,7 @@ class PlaybackSession extends ChangeNotifier {
           /* Lease expires if storage is unavailable. */
         }
       }
-      final directory = _subtitleDirectory;
-      _subtitleDirectory = null;
-      serverSubtitlePaths.clear();
-      downloadedOnlineSubtitlePaths.clear();
-      if (directory != null &&
-          p.isWithin(
-            p.normalize(
-              (await RuntimeStoragePaths.current.temporary()).absolute.path,
-            ),
-            p.normalize(directory.absolute.path),
-          ) &&
-          p.basename(directory.path).startsWith('reelnest-subtitles-')) {
-        try {
-          await directory.delete(recursive: true);
-        } on FileSystemException {
-          // An OS-held temporary file must not prevent closing the decoder.
-        }
-      }
+      await _subtitleFiles.release();
     }
   }
 
@@ -2775,7 +2251,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> close({bool discardProgress = false}) {
     if (_closed) return _closing ?? Future.value();
     if (_closing != null) return _closing!;
-    _subtitleCancellation?.cancel();
+    _subtitleFiles.cancelServerRequest();
     _cancelOnlineSubtitles();
     final closing = _serialize(() async {
       _checkpoint?.cancel();
@@ -2788,7 +2264,7 @@ class PlaybackSession extends ChangeNotifier {
         }
       }
       if (!discardProgress) await save(completed: clock.completed);
-      await _writes;
+      await _progress.pendingWrites;
       if (!discardProgress && saveError != null) return;
       await _release(save: false);
       _failedTransientTarget = null;

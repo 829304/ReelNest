@@ -132,9 +132,7 @@ class TransientPlaybackDropOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final duration = Duration(milliseconds: reduceMotion ? 0 : 150);
     return Stack(
@@ -374,9 +372,7 @@ class _TransientStreamDialogState extends State<TransientStreamDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final canOpen = !_opening && _controller.text.trim().isNotEmpty;
     return PopScope(
       canPop: !_opening,

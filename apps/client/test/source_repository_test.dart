@@ -11,6 +11,9 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/library_database.dart';
 
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
+
 void main() {
   late Directory sandbox;
   late SourceRepository repository;
@@ -44,9 +47,9 @@ void main() {
   );
 
   setUp(() async {
-    sandbox = await Directory.systemTemp.createTemp('reelnest-source-test-');
+    sandbox = await testTempRoot.createTemp('reelnest-source-test-');
     files = _InterruptibleFiles();
-    repository = makeRepository(LibraryDatabase(NativeDatabase.memory()));
+    repository = makeRepository(memoryLibraryDatabase());
   });
   tearDown(() async {
     await repository.close();

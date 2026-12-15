@@ -10,7 +10,7 @@ import '../../../domain/media_source.dart';
 import '../../../domain/remote_media_policy.dart';
 import '../../../storage/preference_store.dart';
 import '../../playback/data/playback_repository.dart';
-import '../../playback/domain/playback_record.dart';
+import '../../../domain/playback_record.dart';
 import '../../trakt/data/trakt_library.dart';
 import '../../trakt/domain/trakt_models.dart';
 import '../domain/emby_library.dart';

@@ -19,6 +19,8 @@ import '../domain/music_radio.dart';
 import '../data/music_repository.dart';
 import '../domain/music_library.dart';
 
+part 'music_queue.dart';
+
 final musicRepositoryProvider = Provider<MusicRepository>((ref) {
   final repository = MusicRepository(
     ref.watch(sourceRepositoryProvider),
@@ -172,8 +174,7 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
   Future<void> _tail = Future.value();
   Future<void>? _shutdown;
   final _random = Random();
-  final _played = <MediaIdentity>{};
-  final _back = <MediaIdentity>[];
+  late final _queue = _MusicQueue(_random);
   bool _closing = false;
   bool _ended = false;
   bool _ownsPlayback = false;
@@ -305,7 +306,6 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
   MusicTrack? _gaplessTrack() {
     final current = state.current;
     final index = state._index;
-    final queue = state.queue;
     if (current == null ||
         current.remote ||
         current.networkFile ||
@@ -318,11 +318,7 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
         _completed) {
       return null;
     }
-    final next = index + 1 < queue.length
-        ? queue[index + 1]
-        : state.repeatMode == MusicRepeatMode.all
-        ? queue.first
-        : null;
+    final next = _MusicQueue.nextInOrder(state);
     return next == null ||
             next.remote ||
             next.networkFile ||
@@ -511,7 +507,7 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
           );
           _saveLater();
         }
-        _resetShuffle();
+        _queue.reset();
         await _open(track);
       });
 
@@ -560,7 +556,7 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
     bool stillOpening() => _active && opening == _generation;
     _ended = false;
     _completed = false;
-    if (state.shuffle) _played.add(track.identity);
+    if (state.shuffle) _queue.markPlayed(track.identity);
     state = state._copy(
       current: track,
       playing: false,
@@ -704,51 +700,13 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
   Future<void> next() => _run(() => _advance(automatic: false));
 
   Future<void> previous() => _run(() async {
-    final queue = state.queue;
-    if (queue.isEmpty) return;
-    MusicTrack? target;
-    if (state.shuffle) {
-      while (_back.isNotEmpty && target == null) {
-        final id = _back.removeLast();
-        target = queue.where((track) => track.identity == id).firstOrNull;
-      }
-      if (target != null) _played.remove(state.current?.identity);
-    } else if (state._index > 0) {
-      target = queue[state._index - 1];
-    } else if (state.repeatMode == MusicRepeatMode.all) {
-      target = queue.last;
-    }
+    final target = _queue.previous(state);
     if (target != null) await _open(target);
   });
 
   Future<void> _advance({required bool automatic}) async {
     final current = state.current;
-    final queue = state.queue;
-    MusicTrack? next;
-    if (automatic && state.repeatMode == MusicRepeatMode.one) {
-      next = current;
-    } else if (state.shuffle) {
-      var candidates = queue
-          .where((track) => !_played.contains(track.identity))
-          .toList();
-      if (candidates.isEmpty && state.repeatMode == MusicRepeatMode.all) {
-        _played.clear();
-        if (current != null && queue.length > 1) _played.add(current.identity);
-        candidates = queue
-            .where((track) => !_played.contains(track.identity))
-            .toList();
-      }
-      if (candidates.isNotEmpty) {
-        next = candidates[_random.nextInt(candidates.length)];
-        if (current != null && current.identity != next.identity) {
-          _back.add(current.identity);
-        }
-      }
-    } else if (state._index + 1 < queue.length) {
-      next = queue[state._index + 1];
-    } else if (queue.isNotEmpty && state.repeatMode == MusicRepeatMode.all) {
-      next = queue.first;
-    }
+    final next = _queue.next(state, automatic: automatic);
     if (next != null) {
       final prepared = _successor;
       final engine = _engine;
@@ -810,7 +768,7 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
       (item) => item.identity == state.current?.identity,
     );
     queue.insert(current + 1, track);
-    _played.remove(track.identity);
+    _queue.markUnplayed(track.identity);
     await _updateQueue(queue);
   });
 
@@ -823,9 +781,7 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
 
   Future<void> _updateQueue(List<MusicTrack> queue) async {
     state = state._copy(queue: queue);
-    _updateNavigation();
-    _saveLater();
-    await _refreshGapless();
+    await _queueChanged();
   }
 
   Future<void> cycleRepeat() => _run(() async {
@@ -833,37 +789,29 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
     state = state._copy(
       repeatMode: modes[(state.repeatMode.index + 1) % modes.length],
     );
-    _updateNavigation();
-    _saveLater();
-    await _refreshGapless();
+    await _queueChanged();
   });
 
   Future<void> toggleShuffle() => _run(() async {
-    _resetShuffle();
+    _queue.reset();
     state = state._copy(shuffle: !state.shuffle);
     final current = state.current;
-    if (state.shuffle && current != null) _played.add(current.identity);
+    if (state.shuffle && current != null) _queue.markPlayed(current.identity);
+    await _queueChanged();
+  });
+
+  Future<void> _queueChanged() async {
     _updateNavigation();
     _saveLater();
     await _refreshGapless();
-  });
+  }
 
   void _updateNavigation() {
     if (!state.shuffle) return;
-    final queue = state.queue;
     state = state._copy(
-      canShuffleNext:
-          queue.any((item) => !_played.contains(item.identity)) ||
-          (queue.isNotEmpty && state.repeatMode == MusicRepeatMode.all),
-      canShufflePrevious: _back.any(
-        (id) => queue.any((item) => item.identity == id),
-      ),
+      canShuffleNext: _queue.canShuffleNext(state),
+      canShufflePrevious: _queue.canShufflePrevious(state),
     );
-  }
-
-  void _resetShuffle() {
-    _played.clear();
-    _back.clear();
   }
 
   Future<void> _releaseFtpPlayback() async {
@@ -885,7 +833,7 @@ class MusicPlayback extends Notifier<MusicPlaybackState> {
         await _releaseFtpPlayback();
       }
       if (!_active) return;
-      _resetShuffle();
+      _queue.reset();
       _ownsPlayback = false;
       _ended = false;
       _completed = false;

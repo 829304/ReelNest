@@ -5,9 +5,10 @@ import 'dart:math';
 
 import 'package:drift/drift.dart';
 
-import '../../../api/emby/emby_client.dart';
+import '../../../api/remote_media_client.dart';
+import '../../../api/remote_media_models.dart';
 import '../../../api/emby/emby_detail.dart';
-import '../../../api/emby/emby_download.dart';
+import '../../../api/remote_download.dart';
 import '../../../api/emby/emby_item.dart';
 import '../../../api/emby/emby_playback.dart';
 import '../../../api/emby/emby_quality.dart';
@@ -18,7 +19,7 @@ import '../../../domain/source_options.dart';
 import '../../../storage/credential_store.dart';
 import '../../../storage/library_database.dart';
 import '../../playback/data/playback_repository.dart';
-import '../../playback/domain/playback_record.dart';
+import '../../../domain/playback_record.dart';
 import 'emby_library_repository.dart';
 import 'source_repository.dart';
 
@@ -73,18 +74,73 @@ class EmbyConnectionRepository {
     this.playbackReportTimeout = const Duration(seconds: 5),
   });
   final SourceRepository sources;
-  final Future<EmbyClient> client;
-  final Future<EmbyClient>? plexClient;
-  Future<EmbyClient> _clientFor(MediaSourceKind kind) =>
+  final Future<RemoteMediaClient> client;
+  final Future<RemoteMediaClient>? plexClient;
+  Future<RemoteMediaClient> _clientFor(MediaSourceKind kind) =>
       kind == MediaSourceKind.plex
       ? (plexClient ?? Future.error(const SourceFailure('Plex 连接器未初始化。')))
       : client;
   final EmbyCredentialStores stores;
   final Duration playbackReportTimeout;
   final _operations = <String, Future<void>>{};
+  final _policies = <String, RemoteMediaPolicy>{};
+  final _policyChanges = StreamController<String>.broadcast();
+  Stream<String> get policyChanges => _policyChanges.stream;
+  RemoteMediaPolicy policyFor(String id) =>
+      _policies[id] ?? const RemoteMediaPolicy();
+
+  void _publishPolicy(String id, RemoteMediaPolicy policy) {
+    if (_disposed || _policies[id] == policy) return;
+    _policies[id] = policy;
+    _policyChanges.add(id);
+  }
+
+  Future<RemoteMediaPolicy> savedPolicy(String id) async {
+    final source = await sources.source(id, includeCounts: false);
+    if (!source.kind.isEmbyCompatible) return const RemoteMediaPolicy();
+    final config = await _readConfig('connector.${source.kind.name}.$id');
+    final policy = const RemoteMediaPolicy().updated(config?['policy']);
+    _publishPolicy(id, policy);
+    return policy;
+  }
+
+  // Record the request start so a slow response from another window cannot
+  // replace a more recent validation. Never rewrite credentials for a policy.
+  Future<RemoteMediaPolicy> _recordPolicy(
+    String id,
+    EmbySession session,
+    RemoteMediaPolicy policy,
+    int started,
+  ) async {
+    if (!session.kind.isEmbyCompatible) return policy;
+    final key = 'connector.${session.kind.name}.$id';
+    final current = await sources.database.transaction(() async {
+      final config = await _readConfig(key);
+      if (config == null ||
+          config['userId'] != session.userId ||
+          config['server'] != session.server.toString()) {
+        throw const SourceFailure('媒体源连接已变更，请重新打开。');
+      }
+      final previous = const RemoteMediaPolicy().updated(config['policy']);
+      if ((config['policyCheckedAt'] as int? ?? 0) > started) return previous;
+      final merged = previous.updated(policy.toJson());
+      config['policy'] = merged.toJson();
+      config['policyCheckedAt'] = started;
+      await sources.database.customStatement(
+        'UPDATE player_preferences SET value = ? WHERE key = ?',
+        [jsonEncode(config), key],
+      );
+      return merged;
+    });
+    _publishPolicy(id, current);
+    return current;
+  }
+
   bool _disposed = false;
   void dispose() {
     _disposed = true;
+    _policies.clear();
+    unawaited(_policyChanges.close());
   }
 
   void _check() {
@@ -139,15 +195,21 @@ class EmbyConnectionRepository {
 
   Future<String> _configKey(String id) async =>
       'connector.${(await sources.source(id, includeCounts: false)).kind.name}.$id';
-  Future<EmbySession> _configuration(String id) async {
+  Future<Map<String, dynamic>?> _readConfig(String key) async {
     final row = await sources.database
         .customSelect(
           'SELECT value FROM player_preferences WHERE key = ?',
-          variables: [Variable(await _configKey(id))],
+          variables: [Variable(key)],
         )
         .getSingleOrNull();
-    if (row == null) throw const SourceFailure('远程媒体库连接配置缺失，请重新添加媒体源。');
-    final data = jsonDecode(row.read<String>('value')) as Map<String, dynamic>;
+    return row == null
+        ? null
+        : jsonDecode(row.read<String>('value')) as Map<String, dynamic>;
+  }
+
+  Future<EmbySession> _configuration(String id) async {
+    final data = await _readConfig(await _configKey(id));
+    if (data == null) throw const SourceFailure('远程媒体库连接配置缺失，请重新添加媒体源。');
     return EmbySession(
       server: embyServerUri(data['server'] as String),
       username: data['username'] as String,
@@ -179,7 +241,7 @@ class EmbyConnectionRepository {
     try {
       await _save(id, _Credential(session, password));
       _check();
-      return await sources.database.transaction(() async {
+      final connected = await sources.database.transaction(() async {
         final source = await sources.add(
           sourceId: id,
           kind: kind,
@@ -208,6 +270,8 @@ class EmbyConnectionRepository {
         await EmbyLibraryRepository(sources).replaceViews(source.id, views);
         return source;
       });
+      _publishPolicy(id, session.policy);
+      return connected;
     } catch (_) {
       try {
         await stores(id).clear();
@@ -227,12 +291,15 @@ class EmbyConnectionRepository {
   Future<void> reauthenticatePlex(String id, String token) =>
       reauthenticate(id, '', token);
 
-  Future<T> _authenticated<T>(
+  /// Only Emby and Jellyfin can refresh with the stored password.
+  bool _canRefresh(EmbyFailure error, _Credential credential) =>
+      error.kind == EmbyError.authentication &&
+      credential.session.kind != MediaSourceKind.plex;
+
+  Future<(_Credential, RemoteMediaClient)> _loadClient(
     String id,
-    Future<T> Function(EmbyClient, EmbySession) action, {
     ScanCancellation? cancellation,
-  }) async {
-    cancellation?.check();
+  ) async {
     final credential = await awaitWithCancellation(
       cancellation,
       () => _load(id),
@@ -241,17 +308,25 @@ class EmbyConnectionRepository {
       cancellation,
       () => _clientFor(credential.session.kind),
     );
+    return (credential, api);
+  }
+
+  Future<T> _authenticated<T>(
+    String id,
+    Future<T> Function(RemoteMediaClient, EmbySession) action, {
+    ScanCancellation? cancellation,
+  }) async {
+    cancellation?.check();
+    final (credential, api) = await _loadClient(id, cancellation);
     cancellation?.check();
     try {
       final result = await action(api, credential.session);
       _check();
       return result;
     } on EmbyFailure catch (error) {
-      if (error.kind != EmbyError.authentication ||
-          credential.session.kind == MediaSourceKind.plex) {
-        rethrow;
-      }
+      if (!_canRefresh(error, credential)) rethrow;
       cancellation?.check();
+      final started = DateTime.now().microsecondsSinceEpoch;
       final refreshed = await api.authenticate(
         credential.session.server.toString(),
         credential.session.username,
@@ -269,7 +344,13 @@ class EmbyConnectionRepository {
       cancellation?.check();
       await _save(id, _Credential(refreshed, credential.password));
       // Retry the failed request exactly once, including a Views 401.
-      final result = await action(api, refreshed);
+      final policy = await _recordPolicy(
+        id,
+        refreshed,
+        refreshed.policy,
+        started,
+      );
+      final result = await action(api, refreshed.withPolicy(policy));
       _check();
       return result;
     }
@@ -279,20 +360,13 @@ class EmbyConnectionRepository {
   /// Only credential refresh is serialized; ordinary reads do not mutate auth.
   Future<T> _foreground<T>(
     String id,
-    Future<T> Function(EmbyClient, EmbySession) action, {
+    Future<T> Function(RemoteMediaClient, EmbySession) action, {
     ScanCancellation? cancellation,
   }) async {
     _check();
     cancellation?.check();
     await awaitWithCancellation(cancellation, () => _requireSource(id));
-    final credential = await awaitWithCancellation(
-      cancellation,
-      () => _load(id),
-    );
-    final api = await awaitWithCancellation(
-      cancellation,
-      () => _clientFor(credential.session.kind),
-    );
+    final (credential, api) = await _loadClient(id, cancellation);
     cancellation?.check();
     try {
       final result = await action(api, credential.session);
@@ -301,10 +375,7 @@ class EmbyConnectionRepository {
       await _requireSource(id);
       return result;
     } on EmbyFailure catch (error) {
-      if (error.kind != EmbyError.authentication ||
-          credential.session.kind == MediaSourceKind.plex) {
-        rethrow;
-      }
+      if (!_canRefresh(error, credential)) rethrow;
       return awaitWithCancellation(
         cancellation,
         () => _serial(id, () async {
@@ -365,8 +436,14 @@ class EmbyConnectionRepository {
   Future<EmbySession> session(String id) => _serial(id, () async {
     await _requireSource(id);
     return _authenticated(id, (api, value) async {
-      await api.validate(value);
-      return value;
+      final started = DateTime.now().microsecondsSinceEpoch;
+      final policy = await _recordPolicy(
+        id,
+        value,
+        await api.validate(value.withPolicy(const RemoteMediaPolicy())),
+        started,
+      );
+      return value.withPolicy(policy);
     });
   });
   Future<List<EmbyLibrary>> libraries(
@@ -616,25 +693,42 @@ class EmbyConnectionRepository {
       throw const SourceFailure('此片源不支持所选画质。');
     }
     return _foreground(id, (api, session) async {
-      return api.preparePlayback(
-        session,
-        item.remote!,
-        cancellation: cancellation,
-        audio: item.type == 'music',
-        quality: selected,
-        start: start,
-        playSessionId: playSessionId ?? newEmbyIdentity(),
+      final started = DateTime.now().microsecondsSinceEpoch;
+      late final EmbyPlaybackResource resource;
+      try {
+        resource = await api.preparePlayback(
+          session.withPolicy(const RemoteMediaPolicy()),
+          item.remote!,
+          cancellation: cancellation,
+          audio: item.type == 'music',
+          quality: selected,
+          start: start,
+          playSessionId: playSessionId ?? newEmbyIdentity(),
+        );
+      } on EmbyFailure catch (error) {
+        if (error.policy != null) {
+          await _recordPolicy(id, session, error.policy!, started);
+        }
+        rethrow;
+      }
+      final policy = await _recordPolicy(id, session, resource.policy, started);
+      cancellation?.check();
+      policy.requireAccess(transcode: !selected.original);
+      return EmbyPlaybackResource(
+        resource.uri,
+        resource.mediaSourceId,
+        policy: policy,
       );
     }, cancellation: cancellation);
   }
 
-  Future<EmbyDownloadProgress> downloadVideo(
+  Future<RemoteDownloadProgress> downloadVideo(
     IndexedMedia item,
     File destination,
     ScanCancellation cancellation, {
     EmbyVideoQuality quality = EmbyVideoQuality.source,
     String? etag,
-    void Function(EmbyDownloadProgress)? onProgress,
+    void Function(RemoteDownloadProgress)? onProgress,
   }) async {
     for (var attempt = 0; ; attempt++) {
       cancellation.check();
@@ -651,6 +745,10 @@ class EmbyConnectionRepository {
             },
           );
       cancellation.check();
+      resource.policy.requireAccess(
+        caching: true,
+        transcode: !quality.original,
+      );
       try {
         final kind = (await sources.source(
           item.identity.sourceId,
@@ -769,6 +867,7 @@ class EmbyConnectionRepository {
         await _requireSource(id);
         final old = await _configuration(id);
         final api = await _clientFor(old.kind);
+        final started = DateTime.now().microsecondsSinceEpoch;
         final refreshed = await api.authenticate(
           old.server.toString(),
           username,
@@ -795,6 +894,7 @@ class EmbyConnectionRepository {
         await api.libraries(refreshed);
         _check();
         await _save(id, _Credential(refreshed, password));
+        await _recordPolicy(id, refreshed, refreshed.policy, started);
       });
   Future<void> remove(String id) => _idle(id, () async {
     await _requireSource(id);
@@ -813,6 +913,7 @@ class EmbyConnectionRepository {
           [configKey],
         );
       });
+      _policies.remove(id);
     } catch (_) {
       if (old != null) await stores(id).write(old);
       rethrow;

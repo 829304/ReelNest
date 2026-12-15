@@ -15,9 +15,7 @@ class SourceWizardSteps extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Semantics(
       container: true,
       label: '添加媒体源，第 ${current + 1} 步，共 3 步',

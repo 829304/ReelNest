@@ -936,9 +936,7 @@ class _SourceRowIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
@@ -1005,9 +1003,7 @@ class _SourceCardSurfaceState extends State<_SourceCardSurface> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final fill = _pressed
         ? Color.lerp(palette.staticSurface, widget.accent, .13)!
@@ -1300,9 +1296,7 @@ class _SourcesLoadingStateState extends State<_SourcesLoadingState>
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return FadeTransition(
       opacity: _controller,
       child: Container(
@@ -1466,9 +1460,7 @@ class _SourcesEmptyStateState extends State<_SourcesEmptyState> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return AnimatedOpacity(
       key: const ValueKey('sources-empty-state'),

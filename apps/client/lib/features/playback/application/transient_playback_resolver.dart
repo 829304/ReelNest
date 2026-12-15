@@ -1,7 +1,5 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart';
-
 import 'package:path/path.dart' as p;
 
 import '../../../domain/media_source.dart';
@@ -71,15 +69,8 @@ Future<MediaIdentity?> indexedFileIdentity(
     final relative = p.posix.joinAll(
       p.split(p.relative(absolute, from: source.location)),
     );
-    final row = await sources.database
-        .customSelect(
-          "SELECT local_id FROM media WHERE source_id=? AND local_id=? ${Platform.isWindows ? 'COLLATE NOCASE' : ''} AND is_series=0 AND type NOT IN ('music','photo')",
-          variables: [Variable(source.id), Variable(relative)],
-        )
-        .getSingleOrNull();
-    if (row != null) {
-      return (sourceId: source.id, localId: row.read<String>('local_id'));
-    }
+    final localId = await sources.indexedVideoFileId(source.id, relative);
+    if (localId != null) return (sourceId: source.id, localId: localId);
   }
   return null;
 }

@@ -274,9 +274,7 @@ class _TmdbSearchDialogState extends ConsumerState<TmdbSearchDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return PopScope(
       canPop: !_applying,
       child: CallbackShortcuts(

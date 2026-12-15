@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/api/emby/emby_client.dart';
@@ -18,27 +17,11 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/sources/domain/emby_offline_subscription.dart';
 import 'package:reelnest/platform/network_status.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 VideoLibraryEntry episode(
   int n, {
@@ -279,7 +262,7 @@ void main() {
     late IndexedMedia series;
     late DateTime clock;
     var wifi = true, wifiProbes = 0, pathProbes = 0;
-    final stores = <String, _Store>{};
+    final stores = <String, MemoryCredentialStore>{};
     final bytes = List<int>.generate(32768, (i) => i % 251);
     Map<String, dynamic> remoteEpisode(int n) => {
       'Id': 'e$n',
@@ -345,16 +328,13 @@ void main() {
       await server.start();
       client = EmbyClient(
         deviceId: 'offline-device',
-        http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
+        http: fixtureHttpClient(),
       );
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      sources = memorySources();
       connections = EmbyConnectionRepository(
         sources: sources,
         client: Future.value(client),
-        stores: (id) => stores.putIfAbsent(id, _Store.new),
+        stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
       );
       source = await connections.connect(
         server.address,
@@ -405,6 +385,26 @@ void main() {
       }
       await directory.delete(recursive: true);
     });
+    test(
+      'revocation blocks resume and scheduled downloads but allows stopping',
+      () async {
+        await offline.save(series, OfflineMode.nextEpisode);
+        await offline.update(series.identity, pause: true);
+        server.policy = {'EnableContentDownloading': false};
+        await connections.session(source.id);
+        await expectLater(
+          offline.update(series.identity, pause: false),
+          throwsA(isA<EmbyFailure>()),
+        );
+        expect((await offline.rules()).single.paused(clock), isTrue);
+        clock = clock.add(const Duration(days: 8));
+        await offline.maintain();
+        expect(cache.tasks.value, isEmpty);
+        expect(offline.state.value.error, isNull);
+        await offline.stop(series.identity);
+        expect(await offline.rules(), isEmpty);
+      },
+    );
     test(
       'no subscriptions means no filesystem, Wi-Fi or server probes',
       () async {

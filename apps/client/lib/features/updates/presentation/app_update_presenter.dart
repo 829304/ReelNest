@@ -131,9 +131,7 @@ class _AppUpdateSheetState extends ConsumerState<_AppUpdateSheet> {
     final release = widget.release;
     final asset = release.download;
     final version = ref.watch(appVersionProvider).asData?.value.display ?? '—';
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final localizations = MaterialLocalizations.of(context);
     return PopScope(
       canPop: !_busy,
@@ -342,9 +340,7 @@ class _UpdateMeta extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Tooltip(
       message: value,
       child: Container(

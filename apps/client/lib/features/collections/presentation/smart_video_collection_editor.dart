@@ -93,9 +93,7 @@ class _SmartVideoCollectionEditorState
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Dialog(
       insetPadding: const EdgeInsets.all(24),
       backgroundColor: palette.card,

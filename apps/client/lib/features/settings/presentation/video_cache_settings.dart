@@ -103,9 +103,7 @@ class _VideoCacheSettingsState extends ConsumerState<VideoCacheSettings> {
   Widget build(BuildContext context) {
     final summary = ref.watch(videoCacheSummaryProvider);
     final repository = ref.watch(embyCacheProvider);
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -280,13 +278,15 @@ class _VideoCacheSettingsState extends ConsumerState<VideoCacheSettings> {
                           onPressed: () => repository.pause(task),
                           icon: const Icon(Icons.pause, size: 16),
                         ),
-                      if (task.state == VideoCacheTaskState.paused)
+                      if (task.state == VideoCacheTaskState.paused &&
+                          canRetryCacheTask(ref, task))
                         IconButton(
                           tooltip: '继续缓存',
                           onPressed: () => _run(() => repository.resume(task)),
                           icon: const Icon(Icons.play_arrow, size: 16),
                         ),
-                      if (task.state == VideoCacheTaskState.failed)
+                      if (task.state == VideoCacheTaskState.failed &&
+                          canRetryCacheTask(ref, task))
                         TextButton(
                           onPressed: () => _run(
                             () => repository.enqueue(task.item, task.quality),

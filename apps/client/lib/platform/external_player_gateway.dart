@@ -4,12 +4,25 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:win32/win32.dart';
 
 import '../domain/media_source.dart';
 import '../features/playback/domain/external_player_settings.dart';
+import 'windows_shell.dart';
+
+Future<String?> pickExternalPlayerPath() async {
+  final file = await openFile(
+    acceptedTypeGroups: [
+      if (Platform.isWindows)
+        const XTypeGroup(label: '播放器程序', extensions: ['exe']),
+      if (Platform.isMacOS)
+        const XTypeGroup(label: '播放器应用', extensions: ['app']),
+    ],
+  );
+  return file?.path;
+}
 
 abstract interface class ExternalPlayerGateway {
   Future<void> validateApplication(String path);
@@ -57,6 +70,20 @@ class DesktopExternalPlayerGateway implements ExternalPlayerGateway {
     String? customPath,
   }) async {
     final found = <ExternalPlayerApplication>[];
+    Future<void> addInstalled(String path) async {
+      try {
+        await validateApplication(path);
+        found.add(
+          ExternalPlayerApplication(
+            name: p.basenameWithoutExtension(path),
+            path: path,
+          ),
+        );
+      } catch (_) {
+        // Missing apps stay out of discovery. Settings retain the selected path.
+      }
+    }
+
     if (Platform.isMacOS) {
       final values = await _channel.invokeListMethod<dynamic>(
         'availablePlayers',
@@ -87,31 +114,11 @@ class DesktopExternalPlayerGateway implements ExternalPlayerGateway {
                 for (final name in ['vlc', 'mpv']) p.join(root, name),
             ];
       for (final path in paths.toSet()) {
-        try {
-          await validateApplication(path);
-          found.add(
-            ExternalPlayerApplication(
-              name: p.basenameWithoutExtension(path),
-              path: path,
-            ),
-          );
-        } catch (_) {
-          /* Not installed. */
-        }
+        await addInstalled(path);
       }
     }
     if (customPath != null && !found.any((a) => p.equals(a.path, customPath))) {
-      try {
-        await validateApplication(customPath);
-        found.add(
-          ExternalPlayerApplication(
-            name: p.basenameWithoutExtension(customPath),
-            path: customPath,
-          ),
-        );
-      } catch (_) {
-        /* The settings row retains a missing selected path. */
-      }
+      await addInstalled(customPath);
     }
     return found;
   }
@@ -210,13 +217,5 @@ bool _openWindows(String location) => using((arena) {
       return false;
     }
   }
-  return ShellExecute(
-        null,
-        'open'.toPcwstr(allocator: arena),
-        location.toPcwstr(allocator: arena),
-        null,
-        null,
-        SW_SHOWNORMAL,
-      ).address >
-      32;
+  return shellOpenWindows(location);
 });

@@ -1,7 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
@@ -22,12 +22,12 @@ import 'package:reelnest/features/playback/domain/playback_record.dart';
 import 'package:reelnest/features/playback/domain/video_screenshot.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/player/video_screenshot_engine.dart';
 import 'package:reelnest/player/video_engine.dart';
 
 import 'support/fake_video_engine.dart';
 import 'support/fake_online_subtitle_settings.dart';
+import 'support/test_database.dart';
 
 class _EmptySubtitleService extends OnlineSubtitleService {
   @override
@@ -56,7 +56,7 @@ void main() {
     await File(p.join(sandbox.path, 'Film.mkv'))
         .writeAsString('fake engine fixture');
     sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
       identityLookup: (_) async => mount,
     );
@@ -989,6 +989,18 @@ void main() {
       'failed close dialog: ${discard ? 'explicit discard' : 'failed retry stays usable and later closes'}',
       (tester) async {
         var closed = false;
+        Future<void> requestClose() async {
+          if (Platform.isMacOS) {
+            // The native traffic light calls this handler via PlayerWindowApp.
+            final page = tester.state<VideoPlayerPageState>(
+              find.byType(VideoPlayerPage),
+            );
+            unawaited(page.requestClose());
+          } else {
+            await tester.tap(find.byTooltip('关闭播放器'));
+          }
+        }
+
         Future<void> waitUntil(bool Function() done) async {
           for (var i = 0; i < 200; i++) {
             await tester.runAsync(
@@ -1029,7 +1041,7 @@ void main() {
               "CREATE TRIGGER reject_progress BEFORE INSERT ON playback_states BEGIN SELECT RAISE(ABORT, 'test failure'); END",
             ),
           );
-          await tester.tap(find.byTooltip('关闭播放器'));
+          await requestClose();
           await waitUntil(
             () => find
                 .byKey(const ValueKey('player-decision-dialog'))
@@ -1086,7 +1098,7 @@ void main() {
             PlaybackRecord? saved;
             await finish(records.read(film).then((record) => saved = record));
             expect(saved!.position.inSeconds, 27);
-            await tester.tap(find.byTooltip('关闭播放器'));
+            await requestClose();
             await waitUntil(() => closed);
             expect(engines.last.disposals, 1);
           }

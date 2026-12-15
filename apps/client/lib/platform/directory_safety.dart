@@ -8,6 +8,8 @@ import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart';
 
+import 'path_identity.dart';
+
 typedef DirectoryIdentityLookup = Future<String?> Function(String path);
 
 /// A readable directory is insufficient proof that a mounted filesystem is
@@ -342,10 +344,10 @@ Future<bool> fileDefinitelyMissing(String root, String path) async {
   final parts = context.split(context.relative(path, from: root));
   for (var i = 0; i < parts.length; i++) {
     FileSystemEntity? found;
-    final expected = Platform.isWindows ? parts[i].toLowerCase() : parts[i];
+    final expected = pathIdentity(parts[i]);
     await for (final entity in Directory(directory).list(followLinks: false)) {
       final name = context.basename(entity.path);
-      if ((Platform.isWindows ? name.toLowerCase() : name) == expected) {
+      if (pathIdentity(name) == expected) {
         found = entity;
         break;
       }

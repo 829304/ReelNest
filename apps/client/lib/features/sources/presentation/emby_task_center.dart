@@ -488,14 +488,16 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                               onPressed: () => cache.pause(task),
                               icon: Icons.pause_circle_outline,
                             ),
-                          if (task.state == VideoCacheTaskState.paused)
+                          if (task.state == VideoCacheTaskState.paused &&
+                              canRetryCacheTask(ref, task))
                             DashboardIconAction(
                               tooltip: '继续缓存',
                               onPressed: () =>
                                   unawaited(_run(() => cache.resume(task))),
                               icon: Icons.play_circle_outline,
                             ),
-                          if (task.state == VideoCacheTaskState.failed)
+                          if (task.state == VideoCacheTaskState.failed &&
+                              canRetryCacheTask(ref, task))
                             DashboardIconAction(
                               tooltip: '重试任务',
                               onPressed: () => unawaited(
@@ -592,9 +594,7 @@ class _TaskRow extends StatelessWidget {
   final List<Widget> actions;
   @override
   Widget build(BuildContext context) {
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     final tint = _taskStateTint(context, state, active);
     return DashboardPanel(
       margin: const EdgeInsets.only(bottom: 10),
@@ -799,22 +799,28 @@ class OfflineSubscriptionsSection extends ConsumerWidget {
                         ),
                         const SizedBox(width: 8),
                       ],
-                      DashboardIconAction(
-                        tooltip: rule.paused(DateTime.now())
-                            ? '继续自动缓存'
-                            : '暂停 7 天',
-                        onPressed: () => unawaited(
-                          run(
-                            () => repository.update(
-                              rule.series,
-                              pause: !rule.paused(DateTime.now()),
+                      if (!rule.paused(DateTime.now()) ||
+                          canResumeCache(
+                            ref,
+                            rule.series.sourceId,
+                            transcode: rule.qualityId != null,
+                          ))
+                        DashboardIconAction(
+                          tooltip: rule.paused(DateTime.now())
+                              ? '继续自动缓存'
+                              : '暂停 7 天',
+                          onPressed: () => unawaited(
+                            run(
+                              () => repository.update(
+                                rule.series,
+                                pause: !rule.paused(DateTime.now()),
+                              ),
                             ),
                           ),
+                          icon: rule.paused(DateTime.now())
+                              ? Icons.play_arrow_rounded
+                              : Icons.pause_rounded,
                         ),
-                        icon: rule.paused(DateTime.now())
-                            ? Icons.play_arrow_rounded
-                            : Icons.pause_rounded,
-                      ),
                       const SizedBox(width: 6),
                       DashboardIconAction(
                         tooltip: '停止自动缓存',
@@ -841,9 +847,7 @@ class EmbyCacheDashboard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final summary = ref.watch(embyCacheStorageProvider);
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     return DashboardPanel(
       margin: const EdgeInsets.only(bottom: 22),
       child: summary.when(

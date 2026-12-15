@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -23,11 +22,11 @@ import 'package:reelnest/features/home/presentation/widgets/home_runtime_status.
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 class _ControlledScan extends SourceRepository {
-  _ControlledScan()
-    : super(database: LibraryDatabase(NativeDatabase.memory()), adapters: {});
+  _ControlledScan() : super(database: memoryLibraryDatabase(), adapters: {});
   final entered = Completer<void>();
   final finish = Completer<void>();
   @override

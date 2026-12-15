@@ -25,10 +25,6 @@ class AppFailure implements Exception {
   final FailureKind kind;
   final String message;
 
-  static const invalidResponse = AppFailure(
-    FailureKind.invalidResponse,
-    '服务器返回的数据不符合 Mlink v1 协议。',
-  );
   static const sessionExpired = AppFailure(
     FailureKind.sessionExpired,
     '登录已过期，请重新输入密码登录。',

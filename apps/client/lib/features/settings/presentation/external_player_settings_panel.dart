@@ -1,10 +1,8 @@
-import 'dart:io';
-
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../platform/external_player_gateway.dart';
 import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/settings_surfaces.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
@@ -56,22 +54,13 @@ class _ExternalPlayerSettingsPanelState
   }
 
   Future<void> _selectApplication() async {
-    final groups = Platform.isWindows
-        ? const [
-            XTypeGroup(label: '播放器程序', extensions: ['exe']),
-          ]
-        : Platform.isMacOS
-        ? const [
-            XTypeGroup(label: '播放器应用', extensions: ['app']),
-          ]
-        : const <XTypeGroup>[];
     try {
-      final application = await openFile(acceptedTypeGroups: groups);
+      final application = await pickExternalPlayerPath();
       if (application == null || !mounted) return;
       await _change(
         () => ref
             .read(externalPlayerSettingsProvider.notifier)
-            .selectApplication(application.path),
+            .selectApplication(application),
       );
     } catch (error) {
       if (!mounted) return;

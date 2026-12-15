@@ -12,10 +12,6 @@ import '../features/health/presentation/library_health_page.dart';
 import '../features/music/domain/music_library.dart';
 import '../features/music/presentation/music_library_page.dart';
 import '../features/music/presentation/music_playlists_page.dart';
-import '../features/library/presentation/library_page.dart';
-import '../features/library/presentation/browse_page.dart';
-import '../features/library/presentation/media_detail_page.dart';
-import '../features/servers/presentation/servers_page.dart';
 import '../features/settings/presentation/settings_page.dart';
 import '../features/vault/presentation/vault_page.dart';
 import '../features/sources/presentation/sources_page.dart';
@@ -35,11 +31,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   return router;
 });
 
-// Legacy routes exist only for regression tests of the isolated Mlink prototype.
-GoRouter createRouter({
-  bool enableLegacyMlink = false,
-  String initialLocation = '/',
-}) => GoRouter(
+GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
   initialLocation: initialLocation,
   routes: [
     StatefulShellRoute.indexedStack(
@@ -280,40 +272,6 @@ GoRouter createRouter({
                 ),
               ],
             ),
-            if (enableLegacyMlink)
-              GoRoute(
-                path: '/servers',
-                builder: (context, state) => const ServersPage(),
-                routes: [
-                  GoRoute(
-                    path: 'library',
-                    builder: (context, state) => const LibraryPage(),
-                    routes: [
-                      GoRoute(
-                        name: 'media-browse',
-                        path: 'category/:type',
-                        builder: (context, state) => BrowsePage(
-                          key: state.pageKey,
-                          type: state.pathParameters['type']!,
-                        ),
-                        routes: [
-                          GoRoute(
-                            name: 'media-detail',
-                            path: 'item/:id',
-                            builder: (context, state) => MediaDetailPage(
-                              key: state.pageKey,
-                              type: state.pathParameters['type']!,
-                              id: state.pathParameters['id']!,
-                              isSeries:
-                                  state.uri.queryParameters['series'] == '1',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
           ],
         ),
         StatefulShellBranch(

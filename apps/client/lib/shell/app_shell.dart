@@ -1,11 +1,12 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../platform/file_picker.dart';
+import '../platform/open_files.dart';
 import '../domain/media_source.dart';
 import '../features/playback/application/transient_playback_providers.dart';
 import '../features/playback/domain/transient_playback_target.dart';
@@ -25,20 +26,32 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   bool _dropEnabled = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      listenForOpenedFiles((path, {securityBookmark}) async {
+        if (mounted) await _openFile(path, securityBookmark: securityBookmark);
+      }, onError: _showOpenError);
+    });
+  }
+
+  @override
+  void dispose() {
+    listenForOpenedFiles(null);
+    super.dispose();
+  }
 
   Future<void> _openSelectedFile() async {
     setState(() => _dropEnabled = false);
     try {
-      final file = await file_selector.openFile(
-        acceptedTypeGroups: [
-          file_selector.XTypeGroup(
-            label: '视频文件',
-            extensions: TransientPlaybackTarget.videoExtensions,
-          ),
-        ],
+      final path = await pickFilePath(
+        '视频文件',
+        TransientPlaybackTarget.videoExtensions,
       );
-      if (file == null) return;
-      await _openFile(file.path);
+      if (path == null) return;
+      await _openFile(path);
     } finally {
       if (mounted) setState(() => _dropEnabled = true);
     }

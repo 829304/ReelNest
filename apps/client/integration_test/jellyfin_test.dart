@@ -21,26 +21,15 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
 import 'package:reelnest/player/media_kit_video_engine.dart';
-import 'package:reelnest/storage/credential_store.dart';
+
+import '../test/support/memory_credential_store.dart';
+
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/runtime_storage_paths.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../test/support/emby_server_fixture.dart';
 import '../test/support/video_fixture.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-
-  @override
-  Future<String?> read() async => value;
-
-  @override
-  Future<void> write(String value) async => this.value = value;
-
-  @override
-  Future<void> clear() async => value = null;
-}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -85,11 +74,11 @@ void main() {
       final client = EmbyClient(
         deviceId: await embyDeviceIdentity(sources.database),
       );
-      final stores = <String, _Store>{};
+      final stores = <String, MemoryCredentialStore>{};
       final connections = EmbyConnectionRepository(
         sources: sources,
         client: Future.value(client),
-        stores: (id) => stores.putIfAbsent(id, _Store.new),
+        stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
       );
       final container = ProviderContainer(
         overrides: [

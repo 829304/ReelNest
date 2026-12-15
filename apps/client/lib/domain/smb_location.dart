@@ -10,6 +10,8 @@ class SmbLocation {
   final String host, share;
   final List<String> _folders;
 
+  List<String> get folders => List.unmodifiable(_folders);
+
   String get shareRoot => '\\\\$host\\$share';
   String get directory => [shareRoot, ..._folders].join(r'\');
 

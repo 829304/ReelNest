@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,9 +18,9 @@ import 'package:reelnest/features/settings/presentation/external_player_settings
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/external_playback_actions.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _Launcher implements ExternalPlaybackLauncher {
   MediaIdentity? library;
@@ -64,10 +63,7 @@ void main() {
   late SourceRepository sources;
 
   setUp(() {
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
   });
 
   tearDown(() => sources.close());

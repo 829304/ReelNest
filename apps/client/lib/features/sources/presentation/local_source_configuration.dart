@@ -31,9 +31,7 @@ class LocalSourceConfiguration extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final summary = locations.isEmpty
         ? '尚未选择目录'
         : locations.length == 1

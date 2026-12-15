@@ -34,13 +34,15 @@ class LibraryDatabase extends GeneratedDatabase {
   final _transactions = <Future<void>>{};
   Future<void>? _closing;
 
+  bool get inTransaction =>
+      (Zone.current[_transactionZone] as _TransactionLifetime?)?.active == true;
+
   @override
   Future<T> transaction<T>(
     Future<T> Function() action, {
     bool requireNew = false,
   }) {
-    if ((Zone.current[_transactionZone] as _TransactionLifetime?)?.active ==
-        true) {
+    if (inTransaction) {
       return super.transaction(action, requireNew: requireNew);
     }
     if (_closing != null) {
@@ -69,8 +71,7 @@ class LibraryDatabase extends GeneratedDatabase {
 
   @override
   Future<void> close() {
-    if ((Zone.current[_transactionZone] as _TransactionLifetime?)?.active ==
-        true) {
+    if (inTransaction) {
       return Future.error(StateError('Cannot close inside a transaction'));
     }
     return _closing ??= _closeAfterTransactions();

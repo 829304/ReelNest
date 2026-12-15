@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +20,6 @@ import 'package:reelnest/features/sources/data/ftp_source_repository.dart'
 import 'package:reelnest/sources/ftp/ftp_client.dart';
 import 'package:reelnest/sources/ftp/ftp_playback_proxy.dart';
 import 'package:reelnest/sources/ftp/ftp_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/features/playback/application/external_playback_service.dart';
 import 'package:reelnest/features/playback/application/quick_preview_provider.dart';
 import 'package:reelnest/features/playback/data/external_player_settings_repository.dart';
@@ -31,7 +29,8 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/platform/external_player_gateway.dart';
 
 import 'support/fake_video_engine.dart';
-import 'support/smoke_fixtures.dart' show MemoryCredentialStore;
+import 'support/memory_credential_store.dart';
+import 'support/test_database.dart';
 
 void main() {
   const tlsFixture = String.fromEnvironment('REELNEST_FTP_TLS_FIXTURE');
@@ -111,7 +110,7 @@ void main() {
       password: 'test:pass',
     );
     final repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {
         MediaSourceKind.ftp: FtpSourceAdapter(client, (_) async => credentials),
       },
@@ -183,7 +182,7 @@ void main() {
         MemoryCredentialStore store(String key) =>
             stores.putIfAbsent(key, MemoryCredentialStore.new);
         final sources = SourceRepository(
-          database: LibraryDatabase(NativeDatabase.memory()),
+          database: memoryLibraryDatabase(),
           adapters: {
             MediaSourceKind.ftp: FtpSourceAdapter(
               client,
@@ -416,7 +415,7 @@ void main() {
       password: 'test:pass',
     );
     final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {
         MediaSourceKind.ftp: FtpSourceAdapter(client, (_) async => credentials),
       },

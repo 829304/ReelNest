@@ -10,17 +10,19 @@ import 'package:reelnest/features/metadata/data/video_nfo_writer.dart';
 import 'package:reelnest/features/metadata/domain/nfo_metadata_update.dart';
 import 'package:reelnest/platform/atomic_nfo_publish.dart';
 
+import 'support/test_directories.dart';
+
 void main() {
   late Directory root;
   late File target;
   const original =
       '<movie custom="keep"><title language="zh">Old</title><studio id="42">Studio</studio><uniqueid type="imdb">tt123</uniqueid><!--keep--><plot><![CDATA[old text]]></plot></movie>';
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('reelnest-nfo-writer-');
+    root = await testTempRoot.createTemp('reelnest-nfo-writer-');
     target = File(p.join(root.path, 'Feature.nfo'));
   });
   tearDown(() async {
-    expect(p.isWithin(Directory.systemTemp.path, root.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, root.path), isTrue);
     expect(p.basename(root.path), startsWith('reelnest-nfo-writer-'));
     await root.delete(recursive: true);
   });

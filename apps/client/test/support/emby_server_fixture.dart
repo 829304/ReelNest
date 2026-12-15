@@ -12,6 +12,7 @@ class EmbyServerFixture {
   String get basePath => jellyfin ? '/proxy/jellyfin/' : '/proxy/emby/';
   bool _closing = false;
   late HttpServer server;
+  Map<String, bool>? policy;
   int loginCount = 0, viewsCount = 0, userCount = 0;
   int loginStatus = 200, viewsStatus = 200;
   String userId = 'user-1';
@@ -109,7 +110,7 @@ class EmbyServerFixture {
           jsonEncode(
             loginStatus == 200
                 ? {
-                    'User': {'Id': userId, 'Name': 'tester'},
+                    'User': {'Id': userId, 'Name': 'tester', 'Policy': ?policy},
                     'AccessToken': validToken,
                   }
                 : {'error': 'fixture'},
@@ -210,7 +211,7 @@ class EmbyServerFixture {
       } else if (route == '/proxy/emby/Users/$userId') {
         userCount++;
         request.response.statusCode = token == validToken ? 200 : 401;
-        request.response.write(jsonEncode({'Id': userId}));
+        request.response.write(jsonEncode({'Id': userId, 'Policy': ?policy}));
       } else {
         request.response.statusCode = 404;
         request.response.write('{}');

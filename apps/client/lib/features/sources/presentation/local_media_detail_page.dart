@@ -30,7 +30,6 @@ import 'emby_media_actions.dart';
 import 'emby_video_context_menu.dart';
 import 'external_playback_actions.dart';
 import 'marker_analysis_menu.dart';
-import 'url_video_context_menu.dart';
 import 'url_video_cache_actions.dart';
 import '../../../api/emby/emby_detail.dart';
 import '../application/emby_providers.dart';
@@ -117,9 +116,7 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
     final source = sources.value
         ?.where((s) => s.id == widget.identity.sourceId)
         .firstOrNull;
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): _back,
@@ -390,9 +387,7 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
   }
 
   List<Widget> _series(MediaSource source, IndexedMedia item) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final foreground =
         source.kind.isRemoteVideoSource && source.lastScan == null
         ? ref.watch(embySeriesEpisodesProvider(item.identity))
@@ -886,9 +881,7 @@ class _DetailHero extends ConsumerWidget {
     final correction = latest?.isLoading == false
         ? latest?.asData?.value
         : null;
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final landscape = item.type == 'episode';
     final remote = item.remote;
     final metadata = <({IconData icon, String label})>[
@@ -1368,9 +1361,7 @@ class _SeasonHeader extends StatelessWidget {
   final Widget? actions;
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Container(
       height: 40,
       decoration: BoxDecoration(
@@ -1502,9 +1493,7 @@ class _EpisodeRow extends ConsumerWidget {
   final VoidCallback onSelect;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     Future<void> play() async {
       if (!source.kind.isDirectorySource && !source.kind.isRemoteVideoSource) {
         return;
@@ -1836,82 +1825,50 @@ class _RemoteFileStatus extends ConsumerWidget {
   final EmbyDetail? detail;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final technical = detail?.technical;
     final video = technical?.videoCodec ?? item.remote?.videoCodec;
     final audio = technical?.audioCodec ?? item.remote?.audioCodec;
     final bitrate = technical?.bitrate ?? item.remote?.bitrate;
     final size = technical?.size ?? item.bytes;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border, width: .8),
+    return _fileStatusCard(
+      palette,
+      icon: Icon(
+        source.kind == MediaSourceKind.url
+            ? Icons.link_rounded
+            : Icons.cloud_outlined,
+        size: 17,
+        color: palette.selectedTint,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '文件',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: palette.iconChip,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  source.kind == MediaSourceKind.url
-                      ? Icons.link_rounded
-                      : Icons.cloud_outlined,
-                  size: 17,
-                  color: palette.selectedTint,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  source.kind == MediaSourceKind.url
-                      ? '网络视频 · ${item.title}'
-                      : '${source.kind.label} 流媒体 · ${item.title}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              SourceSheetButton(
-                label: '打开',
-                icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                height: 32,
-                horizontalPadding: 11,
-                outlined: true,
-                onPressed: () async {
-                  try {
-                    await ref
-                        .read(playbackLauncherProvider)
-                        .open(item.identity);
-                  } catch (_) {
-                    if (context.mounted) {
-                      showAppToast(
-                        context,
-                        '无法打开播放器，请重试。',
-                        kind: AppFeedbackKind.error,
-                      );
-                    }
-                  }
-                },
-              ),
-            ],
-          ),
-          if (video != null || audio != null || bitrate != null || size > 0)
-            Text(
+      label: Text(
+        source.kind == MediaSourceKind.url
+            ? '网络视频 · ${item.title}'
+            : '${source.kind.label} 流媒体 · ${item.title}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      action: SourceSheetButton(
+        label: '打开',
+        icon: const Icon(Icons.play_arrow_rounded, size: 16),
+        height: 32,
+        horizontalPadding: 11,
+        outlined: true,
+        onPressed: () async {
+          try {
+            await ref.read(playbackLauncherProvider).open(item.identity);
+          } catch (_) {
+            if (context.mounted) {
+              showAppToast(
+                context,
+                '无法打开播放器，请重试。',
+                kind: AppFeedbackKind.error,
+              );
+            }
+          }
+        },
+      ),
+      details: video != null || audio != null || bitrate != null || size > 0
+          ? Text(
               [
                 if (video != null) video.toUpperCase(),
                 if (audio != null) audio.toUpperCase(),
@@ -1920,9 +1877,8 @@ class _RemoteFileStatus extends ConsumerWidget {
                 if (size > 0) '${(size / 1024 / 1024).toStringAsFixed(1)} MiB',
               ].join(' · '),
               style: TextStyle(fontSize: 12, color: palette.secondary),
-            ),
-        ],
-      ),
+            )
+          : null,
     );
   }
 }
@@ -1958,62 +1914,74 @@ class _LocalFileStatusState extends State<_LocalFileStatus> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return FutureBuilder<bool>(
       future: _exists,
-      builder: (context, snapshot) => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: palette.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: palette.border, width: .8),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '文件',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: palette.iconChip,
-                    borderRadius: BorderRadius.circular(10),
+      builder: (context, snapshot) => _fileStatusCard(
+        palette,
+        icon: Center(
+          child: snapshot.connectionState != ConnectionState.done
+              ? SizedBox.square(
+                  dimension: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: palette.selectedTint,
                   ),
-                  child: Center(
-                    child: snapshot.connectionState != ConnectionState.done
-                        ? SizedBox.square(
-                            dimension: 15,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: palette.selectedTint,
-                            ),
-                          )
-                        : SourceLineIcon(
-                            snapshot.data == true
-                                ? SourceGlyph.checkCircle
-                                : SourceGlyph.warning,
-                            size: 18,
-                            color: snapshot.data == true
-                                ? palette.selectedTint
-                                : Colors.orange,
-                          ),
-                  ),
+                )
+              : SourceLineIcon(
+                  snapshot.data == true
+                      ? SourceGlyph.checkCircle
+                      : SourceGlyph.warning,
+                  size: 18,
+                  color: snapshot.data == true
+                      ? palette.selectedTint
+                      : Colors.orange,
                 ),
-                const SizedBox(width: 10),
-                Expanded(child: SelectableText(_path, maxLines: 1)),
-              ],
-            ),
-          ],
         ),
+        label: SelectableText(_path, maxLines: 1),
       ),
     );
   }
 }
+
+Widget _fileStatusCard(
+  SourceSheetPalette palette, {
+  required Widget icon,
+  required Widget label,
+  Widget? action,
+  Widget? details,
+}) => Container(
+  padding: const EdgeInsets.all(16),
+  decoration: BoxDecoration(
+    color: palette.card,
+    borderRadius: BorderRadius.circular(16),
+    border: Border.all(color: palette.border, width: .8),
+  ),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text(
+        '文件',
+        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: palette.iconChip,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: icon,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: label),
+          ?action,
+        ],
+      ),
+      ?details,
+    ],
+  ),
+);

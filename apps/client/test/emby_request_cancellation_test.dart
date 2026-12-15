@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
 
+import 'support/fixture_http_client.dart';
+
 class _ConnectingHttp implements HttpClient {
   final opened = Completer<HttpClientRequest>();
   bool started = false;
@@ -33,8 +35,6 @@ class _LateRequest implements HttpClientRequest {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _RealHttp extends HttpOverrides {}
-
 void main() {
   const credential = 'fixture-only';
   EmbySession session(Uri server) => EmbySession(
@@ -43,6 +43,32 @@ void main() {
     userId: 'user',
     token: credential,
   );
+  test('error classification reads only the first 8192 bytes', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final prefix = request.uri.path.contains('inside') ? 8183 : 8184;
+      final body = 'x' * prefix + 'forbidden';
+      request.response
+        ..statusCode = HttpStatus.badRequest
+        ..contentLength = body.length
+        ..write(body);
+      await request.response.close();
+    });
+    final client = EmbyClient(deviceId: 'fixture', http: fixtureHttpClient());
+    addTearDown(client.close);
+    final local = session(Uri.parse('http://127.0.0.1:${server.port}'));
+    for (final (id, expected) in [
+      ('inside', EmbyError.restricted),
+      ('outside', EmbyError.response),
+    ]) {
+      await expectLater(
+        client.artwork(local, id),
+        throwsA(isA<EmbyFailure>().having((e) => e.kind, 'kind', expected)),
+      );
+    }
+  });
+
   test('cancel during connection setup returns promptly and aborts a late request before headers', () async {
     final http = _ConnectingHttp();
     final client = EmbyClient(deviceId: 'fixture', http: http);
@@ -94,10 +120,7 @@ void main() {
         await request.response.close();
       } catch (_) {}
     });
-    final client = EmbyClient(
-      deviceId: 'fixture',
-      http: HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()),
-    );
+    final client = EmbyClient(deviceId: 'fixture', http: fixtureHttpClient());
     final token = ScanCancellation();
     final pending = client.artwork(
       session(Uri.parse('http://127.0.0.1:${server.port}')),

@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -12,7 +11,6 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/features/music/application/music_providers.dart';
 import 'package:reelnest/features/music/data/music_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/features/music/application/music_output_settings_provider.dart';
 import 'package:reelnest/features/music/data/music_engine.dart';
 import 'package:reelnest/features/music/data/music_output_preferences.dart';
@@ -20,9 +18,9 @@ import 'package:reelnest/features/music/domain/music_library.dart';
 import 'package:reelnest/features/music/domain/music_output_settings.dart';
 import 'package:reelnest/features/music/domain/music_radio.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/player/mpv_node_property.dart';
+
+import 'support/test_database.dart';
 
 const _mpv = String.fromEnvironment('REELNEST_MPV_PATH');
 
@@ -177,10 +175,7 @@ void main() {
   test('native queue drops stale preload on shuffle or reorder and adopts manual next', () async {
     MediaKit.ensureInitialized(libmpv: _mpv);
     final sandbox = await Directory.systemTemp.createTemp('reelnest-queue-');
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-    );
+    final sources = localMemorySources();
     final repository = MusicRepository(sources);
     final player = Player(
       configuration: const PlayerConfiguration(muted: false),
@@ -288,10 +283,7 @@ void main() {
   test(
     'saves music settings independently and consecutive edits merge',
     () async {
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final repository = memorySources();
       final container = ProviderContainer(
         overrides: [sourceRepositoryProvider.overrideWithValue(repository)],
       );

@@ -2,32 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
+import 'support/test_database.dart';
 
 Map<String, dynamic> _movie(String id, {int size = 360}) => {
   'Id': id,
@@ -138,11 +121,8 @@ void main() {
     () async {
       server.catalog['movies'] = [for (var i = 0; i < 7; i++) _movie('$i')];
       server.catalog['shows'] = [];
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
-      final store = _Store();
+      final sources = memorySources();
+      final store = MemoryCredentialStore();
       final connections = EmbyConnectionRepository(
         sources: sources,
         client: Future.value(client),
@@ -182,11 +162,8 @@ void main() {
 
   test('server ignoring Limit fails finitely and preserves previous complete index', () async {
     server.catalog['movies'] = [_movie('old', size: 0)];
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
-    final store = _Store();
+    final sources = memorySources();
+    final store = MemoryCredentialStore();
     final connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),

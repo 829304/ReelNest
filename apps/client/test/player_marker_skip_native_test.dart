@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
@@ -9,13 +8,11 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/domain/playback_marker.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_engine.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
 import 'support/track_video_fixture.dart';
+import 'support/test_database.dart';
 
 /// Real decoder clock/seek with stubbed track controls and no Flutter surface.
 /// This checks the session's skip dispatch; it is not a native window UI test.
@@ -80,11 +77,7 @@ void main() {
       final directory = await Directory.systemTemp.createTemp(
         'reelnest-native-marker-',
       );
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'native-fixture-volume',
-      );
+      final sources = localMemorySources(volume: 'native-fixture-volume');
       final native = Player(
         configuration: const PlayerConfiguration(muted: true),
       );

@@ -11,13 +11,13 @@ import '../../../domain/source_options.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/app_sheet.dart';
+import '../../../ui/widgets/source_sheet_frame.dart';
 import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/source_policy_switch.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/ftp_providers.dart';
 import '../application/network_device_providers.dart';
 import '../application/source_providers.dart';
-import 'emby_sheets.dart';
 import 'ftp_directory_sheet.dart';
 import 'media_type_grid_picker.dart';
 import 'source_behavior_settings_panel.dart';
@@ -130,17 +130,31 @@ class _NetworkDeviceAddSheetState extends ConsumerState<NetworkDeviceAddSheet> {
     SourceOptions options,
   ) async {
     final location = SmbLocation.parse(_address.text);
-    final service = ref.read(networkDeviceProvider);
-    final initialDirectory = await service.connect(
-      location,
-      username: username,
-      password: password,
-    );
+    final mac = ref.read(macosNetworkShareProvider);
+    final initialDirectory = mac == null
+        ? await ref
+              .read(networkDeviceProvider)
+              .connect(location, username: username, password: password)
+        : await mac.mount(location, username: username, password: password);
     if (!mounted) return null;
     final directory = await ref.read(networkDeviceDirectoryPickerProvider)(
       initialDirectory,
     );
     if (!mounted || directory == null) return null;
+    if (mac != null) {
+      final selected = await mac.validate(initialDirectory, directory);
+      if (!mounted) return null;
+      return ref
+          .read(sourceRepositoryProvider)
+          .add(
+            kind: MediaSourceKind.mountedNas,
+            name: 'SMB ${location.host}',
+            location: selected,
+            mediaType: _mediaType,
+            options: options,
+          );
+    }
+    final service = ref.read(networkDeviceProvider);
     return service.add(
       location,
       directory: directory,
@@ -179,11 +193,9 @@ class _NetworkDeviceAddSheetState extends ConsumerState<NetworkDeviceAddSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final settings = _step == _NetworkDeviceStep.settings;
-    return EmbySheetFrame(
+    return SourceSheetFrame(
       title: '添加媒体源',
       subtitle: settings ? '确认扫描、健康检查和元数据策略。' : '填写网络设备地址，连接后选择扫描目录。',
       busy: _busy,
@@ -317,7 +329,9 @@ class _NetworkDeviceAddSheetState extends ConsumerState<NetworkDeviceAddSheet> {
       ),
       const SizedBox(height: 14),
       AppInfoNote(
-        text: 'SMB 通过 Windows 选择共享目录，FTP 和 FTPS 可在 ReelNest 中直接浏览。',
+        text: ref.watch(macosNetworkShareProvider) != null
+            ? 'SMB 通过 macOS 挂载后选择共享目录，FTP 和 FTPS 可在 ReelNest 中直接浏览。'
+            : 'SMB 通过 Windows 选择共享目录，FTP 和 FTPS 可在 ReelNest 中直接浏览。',
         icon: Icon(Icons.lan_outlined, size: 12, color: palette.selectedTint),
         surface: palette.staticSurface,
         border: palette.border,

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,28 +22,13 @@ import 'package:reelnest/features/sources/presentation/emby_detail_extras.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/platform/external_links.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/pointer_inspect_tilt.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/test_window.dart';
+import 'support/fixture_http_client.dart';
 
 Map<String, dynamic> fixtureDetail(String id) => {
   'Id': id,
@@ -115,7 +99,7 @@ void main() {
   late EmbySyncRepository sync;
   late EmbyDetailRepository details;
   late MediaSource source;
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   var time = DateTime.utc(2026, 10, 9);
   MediaIdentity id(String key) => (sourceId: source.id, localId: key);
   int getRequests() =>
@@ -125,18 +109,12 @@ void main() {
     stores.clear();
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(
-      deviceId: 'details-test',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    client = EmbyClient(deviceId: 'details-test', http: fixtureHttpClient());
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
     source = await connections.connect(server.address, 'tester', 'fixture');
     server.catalog['movies'] = [
@@ -339,15 +317,25 @@ void main() {
     };
     final blocker = connections.libraries(source.id);
     await entered.future;
-    server.validToken = 'expired';
+    // Wait for the rejected request, not an assumed SQLite/HTTP latency.
+    final rejected = Completer<void>();
+    server.detailHandler = (r) async {
+      server.validToken = 'expired';
+      r.response.statusCode = HttpStatus.unauthorized;
+      await r.response.close();
+      rejected.complete();
+    };
     final token = ScanCancellation();
     final request = details.load(id('film'), cancellation: token);
     final expected = expectLater(request, throwsA(isA<ScanCancelled>()));
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-    token.cancel();
-    await expected.timeout(const Duration(milliseconds: 200));
-    release.complete();
-    await blocker;
+    try {
+      await rejected.future.timeout(const Duration(seconds: 5));
+      token.cancel();
+      await expected.timeout(const Duration(milliseconds: 200));
+    } finally {
+      release.complete();
+      await blocker;
+    }
     expect(getRequests(), 1);
     expect(await details.read(id('film')), isNull);
   });
@@ -414,10 +402,7 @@ void main() {
   testWidgets(
     'desktop detail renders metadata, people, artwork, collapse and browser links',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 900));
       await tester.runAsync(() async {
         final current = await sources.source(source.id);
         time = current.lastScan!.add(const Duration(days: 1));

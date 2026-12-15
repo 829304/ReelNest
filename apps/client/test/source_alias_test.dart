@@ -8,6 +8,8 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/source_alias_dialog.dart';
 import 'package:reelnest/storage/library_database.dart';
 
+import 'support/test_database.dart';
+
 void main() {
   Future<MediaSource> addSource(SourceRepository repository) => repository.add(
     kind: MediaSourceKind.emby,
@@ -43,10 +45,7 @@ void main() {
   testWidgets('blank alias cannot save and cancel preserves the source', (
     tester,
   ) async {
-    final repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    final repository = memorySources();
     addTearDown(repository.close);
     final source = await addSource(repository);
     await openEditor(tester, repository, source);
@@ -70,7 +69,7 @@ void main() {
   testWidgets(
     'failed persistence retains input and allows a successful retry',
     (tester) async {
-      final database = LibraryDatabase(NativeDatabase.memory());
+      final database = memoryLibraryDatabase();
       final repository = SourceRepository(database: database, adapters: {});
       addTearDown(repository.close);
       final source = await addSource(repository);

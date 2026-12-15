@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,10 +15,9 @@ import 'package:reelnest/features/playback/presentation/player_shortcut_router.d
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_display_settings_engine.dart';
 import 'package:reelnest/player/video_track_shortcut_engine.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _Engine extends FakeVideoEngine
     implements VideoDisplayEngine, VideoTrackShortcutEngine {
@@ -247,11 +245,7 @@ void main() {
       root = await Directory.systemTemp.createTemp('reelnest-shortcuts-test-');
       await File(p.join(root.path, 'Film.mkv')).writeAsString('video');
       await File(p.join(root.path, 'Other.mkv')).writeAsString('video');
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture-volume',
-      );
+      sources = localMemorySources(volume: 'fixture-volume');
       final source = await sources.add(
         kind: MediaSourceKind.localFolder,
         name: 'Test',

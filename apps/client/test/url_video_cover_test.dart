@@ -17,8 +17,12 @@ import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/runtime_storage_paths.dart';
 
 import 'support/tmdb_fixture.dart' show tmdbFixturePng;
+import 'support/test_directories.dart';
+import 'support/transient_access_fixture.dart';
+import 'support/test_database.dart';
 
 void main() {
+  useTransientAccessFixture();
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late SourceRepository sources;
@@ -57,11 +61,8 @@ void main() {
 
   setUp(() async {
     services.clear();
-    root = await Directory.systemTemp.createTemp('reelnest-url-artwork-');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    root = await testTempRoot.createTemp('reelnest-url-artwork-');
+    sources = memorySources();
     urls = UrlVideoRepository(sources);
     artwork = TmdbArtworkStore(library: () async => root);
     await urls.add('https://host/film.mkv?secret=fixture');

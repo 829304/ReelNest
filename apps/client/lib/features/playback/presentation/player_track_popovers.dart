@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../platform/file_picker.dart';
 import '../../../ui/widgets/slider_overlay_scope.dart';
 import '../../../domain/media_source.dart';
 
@@ -957,24 +957,17 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
       setState(() => _filePickerError = null);
     }
     try {
-      final file = await openFile(
-        acceptedTypeGroups: [
-          const XTypeGroup(
-            label: '字幕文件',
-            extensions: [
-              'srt',
-              'ass',
-              'ssa',
-              'sub',
-              'vtt',
-              'sup',
-              'idx',
-              'smi',
-            ],
-          ),
-        ],
-      );
-      if (file != null && mounted) await session.addSubtitle(file.path);
+      final path = await pickFilePath('字幕文件', const [
+        'srt',
+        'ass',
+        'ssa',
+        'sub',
+        'vtt',
+        'sup',
+        'idx',
+        'smi',
+      ]);
+      if (path != null && mounted) await session.addSubtitle(path);
     } catch (_) {
       if (mounted) {
         setState(() => _filePickerError = '无法选择字幕文件，请重试。');

@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -12,12 +11,14 @@ import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/domain/transient_playback_target.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_directories.dart';
+import 'support/transient_access_fixture.dart';
+import 'support/test_database.dart';
 
 void main() {
+  useTransientAccessFixture();
   late Directory sandbox;
   late SourceRepository sources;
   late PlaybackRepository records;
@@ -27,12 +28,8 @@ void main() {
   setUp(() async {
     engines.clear();
     failNext = false;
-    sandbox = await Directory.systemTemp.createTemp('reelnest-transient-');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture',
-    );
+    sandbox = await testTempRoot.createTemp('reelnest-transient-');
+    sources = localMemorySources(volume: 'fixture');
     records = PlaybackRepository(sources.database);
     session = PlaybackSession(
       sources: sources,
@@ -49,7 +46,7 @@ void main() {
     await session.close(discardProgress: true);
     session.dispose();
     await sources.close();
-    expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, sandbox.path), isTrue);
     expect(p.basename(sandbox.path), startsWith('reelnest-transient-'));
     await sandbox.delete(recursive: true);
   });
@@ -341,11 +338,19 @@ void main() {
         },
         openTransient: (target) async {
           await Future<void>.delayed(Duration.zero);
+          if (Platform.isMacOS && target.location == video.path) {
+            expect(target.securityBookmark, isNotEmpty);
+          }
           calls.add(target.item.title);
         },
       );
       await launcher.openFile(video.path);
-      expect(calls, [source.id]);
+      if (Platform.isMacOS) {
+        // Pass the grant to the player, which resolves the indexed identity.
+        expect(calls, ['Indexed']);
+      } else {
+        expect(calls, [source.id]);
+      }
       final first = launcher.openStream('https://host/First.mp4');
       final second = launcher.openStream('https://host/Second.mp4');
       await Future.wait([first, second]);

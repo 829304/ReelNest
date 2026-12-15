@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:crypto/crypto.dart';
 
+import '../../../platform/path_identity.dart';
 import '../../../domain/media_source.dart';
 
 /// An opaque, session-only identity. Neither a URL nor a path is used as a key.
@@ -70,7 +71,7 @@ class TransientPlaybackTarget {
     return TransientPlaybackTarget._(
       path,
       true,
-      _id('file:${Platform.isWindows ? path.toLowerCase() : path}'),
+      _id('file:${pathIdentity(path)}'),
     );
   }
 

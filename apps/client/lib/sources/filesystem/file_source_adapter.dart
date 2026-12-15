@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:path/path.dart' as p;
 
+import '../../platform/path_identity.dart';
 import '../../domain/media_source.dart';
 import '../../domain/source_media_type.dart';
 import '../../domain/source_scan.dart';
@@ -79,9 +80,7 @@ class FileSourceAdapter implements SourceAdapter {
       path == null ? null : _relative(path, root);
 
   String _seriesId(String directoryOrTitle) {
-    final key = Platform.isWindows
-        ? directoryOrTitle.toLowerCase()
-        : directoryOrTitle;
+    final key = pathIdentity(directoryOrTitle);
     // No dot/extension: cannot collide with a supported file's relative key.
     return 'series:${base64Url.encode(utf8.encode(key)).replaceAll('=', '')}';
   }

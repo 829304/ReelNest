@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/library_health.dart';
@@ -15,7 +14,8 @@ import 'package:reelnest/features/library/data/video_preferences_repository.dart
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 class _Folders implements SourceAdapter {
   final scanGate = Completer<void>();
@@ -82,7 +82,7 @@ void main() {
     directory = await Directory.systemTemp.createTemp('reelnest-duplicates-');
     folders = _Folders();
     repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {MediaSourceKind.localFolder: folders},
     );
     for (final id in ['a', 'b', 'c']) {

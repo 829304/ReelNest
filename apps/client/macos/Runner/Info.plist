@@ -4,6 +4,36 @@
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ReelNest 需要连接你指定的局域网媒体服务器，读取媒体库。</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Video</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>mp4</string>
+				<string>mkv</string>
+				<string>avi</string>
+				<string>mov</string>
+				<string>m4v</string>
+				<string>wmv</string>
+				<string>flv</string>
+				<string>ts</string>
+				<string>m2ts</string>
+				<string>webm</string>
+				<string>mpg</string>
+				<string>mpeg</string>
+				<string>rmvb</string>
+				<string>rm</string>
+				<string>3gp</string>
+				<string>vob</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>

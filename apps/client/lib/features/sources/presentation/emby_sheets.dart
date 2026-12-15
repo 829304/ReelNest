@@ -8,6 +8,8 @@ import '../../../domain/source_options.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/app_sheet.dart';
+import '../../../ui/widgets/source_sheet_frame.dart';
+import '../../../ui/widgets/settings_surfaces.dart';
 import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/source_policy_switch.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
@@ -30,10 +32,8 @@ class _SourceKindSheetState extends State<SourceKindSheet> {
   MediaSourceKind _kind = MediaSourceKind.localFolder;
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return EmbySheetFrame(
+    final palette = SourceSheetPalette.of(context);
+    return SourceSheetFrame(
       title: '添加媒体源',
       subtitle: '选择要接入 ReelNest 的来源类型。',
       actions: [
@@ -237,70 +237,6 @@ class _SourceKindCardState extends State<_SourceKindCard> {
   }
 }
 
-class EmbySheetFrame extends StatelessWidget {
-  const EmbySheetFrame({
-    required this.title,
-    required this.subtitle,
-    required this.children,
-    required this.actions,
-    this.busy = false,
-    super.key,
-  });
-  final String title, subtitle;
-  final List<Widget> children, actions;
-  final bool busy;
-  @override
-  Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return PopScope(
-      canPop: !busy,
-      child: Dialog(
-        backgroundColor: palette.page,
-        elevation: 0,
-        insetPadding: const EdgeInsets.all(12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: palette.border),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 700),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AppSheetHeader(
-                  title: title,
-                  subtitle: subtitle,
-                  icon: const SourceTitleIcon(),
-                ),
-                const SizedBox(height: 16),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(top: 8, bottom: 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: children,
-                    ),
-                  ),
-                ),
-                AppSheetActionFooter(
-                  panelBorder: palette.panelBorder,
-                  solarLightTint: palette.solar,
-                  actions: actions,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class EmbyConnectionSheet extends StatefulWidget {
   const EmbyConnectionSheet({
     required this.repository,
@@ -393,11 +329,9 @@ class _EmbyConnectionSheetState extends State<EmbyConnectionSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reauth = widget.source != null;
-    return EmbySheetFrame(
+    return SourceSheetFrame(
       title: reauth ? '$_brand 重新认证' : '添加媒体源',
       subtitle: _settings
           ? '确认扫描、健康检查和同步策略。'
@@ -528,11 +462,11 @@ class _EmbyConnectionSheetState extends State<EmbyConnectionSheet> {
         ),
         if (_busy) ...[
           const SizedBox(height: 12),
-          _SheetStatusNotice(message: '正在连接 $_brand，请稍候…'),
+          AppSettingsNotice(sourceSheet: true, message: '正在连接 $_brand，请稍候…'),
         ],
         if (_error != null) ...[
           const SizedBox(height: 12),
-          _SheetStatusNotice(message: _error!, error: true),
+          AppSettingsNotice(sourceSheet: true, message: _error!, error: true),
         ],
       ],
     );
@@ -717,10 +651,8 @@ class _EmbyLibrarySheetState extends State<EmbyLibrarySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return EmbySheetFrame(
+    final palette = SourceSheetPalette.of(context);
+    return SourceSheetFrame(
       title: '媒体源设置',
       subtitle: widget.source.name,
       busy: _saving,
@@ -799,7 +731,8 @@ class _EmbyLibrarySheetState extends State<EmbyLibrarySheet> {
       );
     }
     if (_error case final error?) {
-      return _SheetStatusNotice(
+      return AppSettingsNotice(
+        sourceSheet: true,
         key: const ValueKey('remote-libraries-error'),
         message: '媒体库列表读取失败\n$error',
         error: true,
@@ -881,9 +814,7 @@ class _RemoteLibraryChoiceRowState extends State<_RemoteLibraryChoiceRow> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final active = widget.enabled && (_hovered || _focused);
     final indicator = widget.radio
@@ -994,9 +925,7 @@ class _RemoteLibraryLoadingState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Container(
       constraints: const BoxConstraints(minHeight: 130),
       alignment: Alignment.center,
@@ -1035,9 +964,7 @@ class _RemoteLibrariesEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Container(
       constraints: const BoxConstraints(minHeight: 150),
       alignment: Alignment.center,
@@ -1068,84 +995,6 @@ class _RemoteLibrariesEmptyState extends StatelessWidget {
             style: TextStyle(fontSize: 12, color: palette.secondary),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SheetStatusNotice extends StatelessWidget {
-  const _SheetStatusNotice({
-    required this.message,
-    this.error = false,
-    this.actionLabel,
-    this.onAction,
-    super.key,
-  });
-
-  final String message;
-  final bool error;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = SourceSheetPalette(theme.brightness == Brightness.dark);
-    final tint = error ? theme.colorScheme.error : palette.selectedTint;
-    return Semantics(
-      liveRegion: true,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: tint.withValues(alpha: .065),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: tint.withValues(alpha: .14)),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 26,
-              height: 26,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: tint.withValues(alpha: .10),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: SourceLineIcon(
-                error ? SourceGlyph.warning : SourceGlyph.info,
-                size: 13,
-                color: tint,
-              ),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 3),
-                child: Text(
-                  message,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.4,
-                    color: error ? tint : palette.secondary,
-                  ),
-                ),
-              ),
-            ),
-            if (actionLabel != null) ...[
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: onAction,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, 30),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(actionLabel!),
-              ),
-            ],
-          ],
-        ),
       ),
     );
   }

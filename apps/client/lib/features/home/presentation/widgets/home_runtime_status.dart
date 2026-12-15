@@ -41,9 +41,7 @@ class HomeRuntimeStatus extends ConsumerWidget {
     final reachability = ref.watch(observedReachabilityProvider);
     final health = ref.watch(homeRuntimeHealthProvider);
     final tasks = ref.watch(homeRuntimeTasksProvider);
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     final groups = [
       for (final source in visible)
         (

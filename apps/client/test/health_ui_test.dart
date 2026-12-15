@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
 
-import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -40,6 +39,9 @@ import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 
 import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_tmdb_settings.dart';
+
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 void main() {
   Finder settingsPageScroll() => find
@@ -83,12 +85,9 @@ void main() {
     int count = 1,
     bool complete = false,
   }) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1088, 720);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(1088, 720));
     final repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {
         MediaSourceKind.localFolder: _Files(count: count, complete: complete),
       },
@@ -359,10 +358,7 @@ void main() {
   testWidgets(
     'duplicate series rows distinguish source aliases and series directories',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 720);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 720));
       final now = DateTime.utc(2026);
       final primary = MediaSource(
         id: 'series-primary',
@@ -416,10 +412,7 @@ void main() {
         ],
         evaluationComplete: true,
       );
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: const {},
-      );
+      final repository = memorySources(adapters: const {});
       addTearDown(repository.close);
       await tester.pumpWidget(
         ProviderScope(
@@ -524,10 +517,7 @@ void main() {
   testWidgets(
     'detail-only metadata gaps keep the supplement entry and detail action',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 720);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 720));
       final now = DateTime.utc(2026, 11, 11);
       final source = MediaSource(
         id: 'detail-source',
@@ -556,10 +546,7 @@ void main() {
         },
         evaluationComplete: true,
       );
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: const {},
-      );
+      final repository = memorySources(adapters: const {});
       addTearDown(repository.close);
       await tester.pumpWidget(
         ProviderScope(
@@ -648,10 +635,7 @@ void main() {
   testWidgets(
     'missing index confirmation cancels and then removes only the index',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 720);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 720));
       final root = await tester.runAsync(
         () => Directory.systemTemp.createTemp('reelnest-cleanup-ui-'),
       );
@@ -663,7 +647,7 @@ void main() {
         }
       });
       final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
+        database: memoryLibraryDatabase(),
         adapters: {MediaSourceKind.localFolder: _Files()},
         identityLookup: (_) async => 'ui-test-volume',
       );
@@ -744,14 +728,8 @@ void main() {
   testWidgets(
     'empty database shows empty states without probes or endless progress',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 720);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      setTestWindow(tester, const Size(1088, 720));
+      final repository = memorySources();
       addTearDown(repository.close);
       var probes = 0;
       await tester.pumpWidget(
@@ -799,10 +777,7 @@ void main() {
   testWidgets(
     'database failure is explicit on both pages and never pretends to be empty',
     (tester) async {
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final repository = memorySources();
       addTearDown(repository.close);
       await tester.pumpWidget(
         ProviderScope(

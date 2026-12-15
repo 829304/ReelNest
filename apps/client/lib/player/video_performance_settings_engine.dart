@@ -1,4 +1,5 @@
 import '../features/playback/domain/video_performance_settings.dart';
+import 'mpv_property_transaction.dart';
 
 abstract interface class VideoPerformanceEngine {
   VideoPerformanceSettings get performanceSettings;
@@ -64,32 +65,14 @@ class MpvPerformanceCommands {
     throw StateError('Incomplete native buffering profile');
   }
 
-  Future<void> apply(VideoPerformanceSettings value) async {
-    final before = await _snapshot();
-    final touched = <String>[];
-    try {
-      for (final entry in properties(value).entries) {
-        if (_matches(before[entry.key]!, entry.value)) continue;
-        // Include a rejected write: a command may mutate before returning an
-        // error, or succeed while a platform silently clamps the value.
-        touched.add(entry.key);
-        await command(['set', entry.key, entry.value]);
-        if (!_matches(await read(entry.key), entry.value)) {
-          throw StateError('Performance setting rejected: ${entry.key}');
-        }
-      }
-    } catch (error, stack) {
-      var failed = false;
-      for (final name in touched.reversed) {
-        try {
-          await command(['set', name, before[name]!]);
-          if (!_matches(await read(name), before[name]!)) failed = true;
-        } catch (_) {
-          failed = true;
-        }
-      }
-      if (failed) throw const VideoPerformanceRollbackFailure();
-      Error.throwWithStackTrace(error, stack);
-    }
-  }
+  Future<void> apply(VideoPerformanceSettings value) => applyMpvProperties(
+    properties(value),
+    command: command,
+    read: read,
+    matches: (_, actual, expected) => _matches(actual, expected),
+    encode: (value) => value,
+    matchesPrevious: _matches,
+    rejectionMessage: (name) => 'Performance setting rejected: $name',
+    rollbackFailure: const VideoPerformanceRollbackFailure(),
+  );
 }

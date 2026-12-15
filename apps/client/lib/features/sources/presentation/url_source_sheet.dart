@@ -7,6 +7,7 @@ import '../../../domain/media_source.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/app_sheet.dart';
+import '../../../ui/widgets/source_sheet_frame.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/source_providers.dart';
 import '../application/url_video_cover_service.dart';
@@ -62,10 +63,10 @@ class _UrlSourceAddSheetState extends ConsumerState<UrlSourceAddSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return _UrlSheetFrame(
+    final palette = SourceSheetPalette.of(context);
+    return SourceSheetFrame(
+      maxHeight: 720,
+      icon: _urlSheetIcon(palette),
       title: '添加 URL 媒体源',
       subtitle: '添加一个网络视频地址，名称可选填。',
       busy: _busy,
@@ -292,15 +293,15 @@ class _UrlSourceManagementSheetState
   Widget build(BuildContext context) {
     final videos = ref.watch(urlVideosProvider);
     final health = ref.watch(urlVideoHealthProvider);
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final addable = _addableCount(
       _newUrl.text,
       videos.value?.map((item) => item.url).toSet() ?? const {},
     );
     final batch = addable > 1;
-    return _UrlSheetFrame(
+    return SourceSheetFrame(
+      maxHeight: 720,
+      icon: _urlSheetIcon(palette),
       title: 'URL 媒体源',
       subtitle: '管理网络视频地址，增删改查会同步到「其他视频」分类。',
       busy: _busy,
@@ -800,9 +801,7 @@ class _UrlThumbnail extends ConsumerWidget {
         ?.where((candidate) => candidate.id == identity.sourceId)
         .firstOrNull;
     final item = ref.watch(sourceMediaDetailProvider(identity)).value;
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final placeholder = ColoredBox(
       color: palette.iconChip,
       child: Icon(Icons.play_circle_outline_rounded, color: palette.accent),
@@ -900,9 +899,7 @@ class _UrlTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return TextField(
       controller: controller,
       enabled: enabled,
@@ -941,81 +938,13 @@ class _UrlTextField extends StatelessWidget {
   }
 }
 
-class _UrlSheetFrame extends StatelessWidget {
-  const _UrlSheetFrame({
-    required this.title,
-    required this.subtitle,
-    required this.children,
-    required this.actions,
-    this.busy = false,
-  });
-  final String title;
-  final String subtitle;
-  final List<Widget> children;
-  final List<Widget> actions;
-  final bool busy;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return PopScope(
-      canPop: !busy,
-      child: Dialog(
-        backgroundColor: palette.page,
-        elevation: 0,
-        insetPadding: const EdgeInsets.all(12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: palette.border),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 720),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AppSheetHeader(
-                  title: title,
-                  subtitle: subtitle,
-                  icon: Container(
-                    width: 52,
-                    height: 52,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: palette.iconChip,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Icon(
-                      Icons.link_rounded,
-                      size: 26,
-                      color: palette.accent,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(top: 8, bottom: 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: children,
-                    ),
-                  ),
-                ),
-                AppSheetActionFooter(
-                  panelBorder: palette.panelBorder,
-                  solarLightTint: palette.solar,
-                  actions: actions,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+Widget _urlSheetIcon(SourceSheetPalette palette) => Container(
+  width: 52,
+  height: 52,
+  alignment: Alignment.center,
+  decoration: BoxDecoration(
+    color: palette.iconChip,
+    borderRadius: BorderRadius.circular(15),
+  ),
+  child: Icon(Icons.link_rounded, size: 26, color: palette.accent),
+);

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -18,10 +17,10 @@ import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/data/url_video_repository.dart';
 import 'package:reelnest/features/vault/application/vault_controller.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
 
 const identity = (sourceId: 'fixture', localId: 'one.mkv');
 
@@ -120,18 +119,13 @@ void main() {
   });
 
   test('provider resolves local, URL and all three servers without playback writes', () async {
-    final folder = await Directory.systemTemp.createTemp(
-      'reelnest-preview-test-',
-    );
+    final folder = await testTempRoot.createTemp('reelnest-preview-test-');
     addTearDown(() async {
-      expect(p.isWithin(Directory.systemTemp.path, folder.path), isTrue);
+      expect(p.isWithin(testTempRoot.path, folder.path), isTrue);
       expect(p.basename(folder.path), startsWith('reelnest-preview-test-'));
       await folder.delete(recursive: true);
     });
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-    );
+    final sources = localMemorySources();
     addTearDown(sources.close);
     final connections = _PreviewConnections(sources);
     addTearDown(connections.dispose);

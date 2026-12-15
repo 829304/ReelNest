@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,8 +16,9 @@ import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/context_menu_shortcut.dart';
+
+import 'support/test_database.dart';
 
 const _ftpTracks = [
   MusicTrack(
@@ -38,10 +38,7 @@ class _PagedLocalRepository extends SourceRepository {
     this.kind = MediaSourceKind.localFolder,
     this.name = '本地媒体库',
     this.mediaType = SourceMediaType.auto,
-  }) : super(
-         database: LibraryDatabase(NativeDatabase.memory()),
-         adapters: const {},
-       );
+  }) : super(database: memoryLibraryDatabase(), adapters: const {});
 
   final int total;
   final MediaSourceKind kind;

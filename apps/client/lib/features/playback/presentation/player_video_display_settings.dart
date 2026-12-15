@@ -284,7 +284,8 @@ class PlayerVideoDisplaySettings extends StatelessWidget {
   }) => _controls.row(
     title,
     icon,
-    _ColorAdjustmentControls(
+    PlayerAdjustmentControls(
+      colorAdjustment: true,
       value: _colorValueText(value),
       keyPrefix: 'video-color-$keyPrefix',
       palette: palette,
@@ -308,106 +309,4 @@ class PlayerVideoDisplaySettings extends StatelessWidget {
     final rounded = value.round();
     return rounded == 0 ? '0' : '${rounded > 0 ? '+' : ''}$rounded';
   }
-}
-
-class _ColorAdjustmentControls extends StatelessWidget {
-  const _ColorAdjustmentControls({
-    required this.value,
-    required this.keyPrefix,
-    required this.palette,
-    required this.onDecrease,
-    required this.onReset,
-    required this.onIncrease,
-  });
-
-  final String value;
-  final String keyPrefix;
-  final PlayerPalette palette;
-  final VoidCallback onDecrease;
-  final VoidCallback onReset;
-  final VoidCallback onIncrease;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    spacing: 6,
-    children: [
-      _ColorAdjustmentButton(
-        key: ValueKey('$keyPrefix-decrease'),
-        tooltip: '减少',
-        icon: Icons.remove_rounded,
-        palette: palette,
-        onPressed: onDecrease,
-      ),
-      Container(
-        key: ValueKey('$keyPrefix-value'),
-        width: 76,
-        height: 26,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: palette.choiceFill,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: palette.rowStroke, width: .8),
-        ),
-        child: Text(
-          value,
-          maxLines: 1,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
-            color: palette.primary,
-          ),
-        ),
-      ),
-      _ColorAdjustmentButton(
-        key: ValueKey('$keyPrefix-reset'),
-        tooltip: '恢复默认',
-        icon: Icons.refresh_rounded,
-        palette: palette,
-        onPressed: onReset,
-      ),
-      _ColorAdjustmentButton(
-        key: ValueKey('$keyPrefix-increase'),
-        tooltip: '增加',
-        icon: Icons.add_rounded,
-        palette: palette,
-        onPressed: onIncrease,
-      ),
-    ],
-  );
-}
-
-class _ColorAdjustmentButton extends StatelessWidget {
-  const _ColorAdjustmentButton({
-    required this.tooltip,
-    required this.icon,
-    required this.palette,
-    required this.onPressed,
-    super.key,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final PlayerPalette palette;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: tooltip,
-    child: SizedBox(
-      width: 28,
-      height: 26,
-      child: PlayerMenuRowSurface(
-        palette: palette,
-        radius: 8,
-        minHeight: 26,
-        padding: EdgeInsets.zero,
-        fill: palette.choiceFill,
-        stroke: palette.rowStroke,
-        onTap: onPressed,
-        child: Center(child: Icon(icon, size: 13, color: palette.secondary)),
-      ),
-    ),
-  );
 }

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,10 +11,9 @@ import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/domain/video_scrubber_preview_mode.dart';
 import 'package:reelnest/features/playback/presentation/video_player_page.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -37,11 +35,7 @@ void main() {
       );
       final video = File(p.join(directory.path, 'Film.mkv'));
       await video.writeAsString('fake decoder fixture');
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture-volume',
-      );
+      sources = localMemorySources(volume: 'fixture-volume');
       source = await sources.add(
         kind: MediaSourceKind.localFolder,
         name: 'Fixture',

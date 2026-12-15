@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/runtime_observations.dart';
 import '../../../api/emby/emby_client.dart';
 import '../../../api/plex/plex_client.dart';
+import '../../../api/remote_media_client.dart';
+import '../../../platform/emby_device.dart';
 import '../../../platform/secure_credential_store.dart';
 import '../data/emby_connection_repository.dart';
 import '../data/emby_sync_repository.dart';
@@ -24,11 +26,14 @@ final embyCredentialStoresProvider = Provider<EmbyCredentialStores>(
         key: 'io.github.user829304.reelnest.emby.source.$id',
       ),
 );
-final embyClientProvider = FutureProvider<EmbyClient>((ref) async {
+final embyClientProvider = FutureProvider<RemoteMediaClient>((ref) async {
   final device = await embyDeviceIdentity(
     ref.watch(sourceRepositoryProvider).database,
   );
-  final client = EmbyClient(deviceId: device);
+  final client = EmbyClient(
+    deviceId: device,
+    deviceName: await embyDeviceName(),
+  );
   if (!ref.mounted) {
     client.close();
     throw const SourceClosedException();
@@ -37,7 +42,7 @@ final embyClientProvider = FutureProvider<EmbyClient>((ref) async {
   return client;
 });
 
-final plexClientProvider = FutureProvider<EmbyClient>((ref) async {
+final plexClientProvider = FutureProvider<RemoteMediaClient>((ref) async {
   final device = await embyDeviceIdentity(
     ref.watch(sourceRepositoryProvider).database,
   );
@@ -64,6 +69,30 @@ final embyConnectionProvider = Provider<EmbyConnectionRepository>((ref) {
   ref.onDispose(repository.dispose);
   return repository;
 });
+
+final remotePolicyProvider = FutureProvider.autoDispose
+    .family<RemoteMediaPolicy, String>((ref, id) {
+      final connections = ref.watch(embyCacheProvider).connections;
+      final subscription = connections.policyChanges.listen((sourceId) {
+        if (sourceId == id && ref.mounted) ref.invalidateSelf();
+      });
+      ref.onDispose(subscription.cancel);
+      return connections.savedPolicy(id);
+    });
+
+bool canResumeCache(WidgetRef ref, String sourceId, {required bool transcode}) {
+  final policy = ref.watch(remotePolicyProvider(sourceId)).value;
+  return policy?.canDownload != false &&
+      (!transcode || policy?.canTranscode != false);
+}
+
+bool canRetryCacheTask(WidgetRef ref, VideoCacheTask task) =>
+    task.item.remote == null ||
+    canResumeCache(
+      ref,
+      task.item.identity.sourceId,
+      transcode: !task.quality.original,
+    );
 
 final embySyncProvider = Provider<EmbySyncRepository>(
   (ref) => EmbySyncRepository(

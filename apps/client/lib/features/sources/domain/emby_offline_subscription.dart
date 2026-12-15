@@ -1,5 +1,6 @@
+import '../../../domain/media_order.dart';
 import '../../../domain/media_source.dart';
-import 'emby_library.dart';
+import '../../../domain/video_library.dart';
 
 enum OfflineMode { nextEpisode, nextUnwatched, season, fullSeries }
 
@@ -80,14 +81,7 @@ List<VideoLibraryEntry> offlineCandidates(
           )
           .toList()
         ..sort((a, b) {
-          var result = (a.item.seasonNumber ?? 0).compareTo(
-            b.item.seasonNumber ?? 0,
-          );
-          if (result == 0) {
-            result = (a.item.episodeNumber ?? 0).compareTo(
-              b.item.episodeNumber ?? 0,
-            );
-          }
+          final result = compareEpisodeNumbers(a.item, b.item);
           return result == 0
               ? libraryTitleCompare(a.item.title, b.item.title)
               : result;

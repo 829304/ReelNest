@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,14 +8,26 @@ import 'package:reelnest/features/onboarding/application/onboarding_controller.d
 import 'package:reelnest/features/onboarding/presentation/onboarding_gate.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
 
+import 'support/test_database.dart';
+
 void main() {
+  void expectUndecoratedText(WidgetTester tester, String label) {
+    final paragraph = tester.widget<RichText>(
+      find.descendant(of: find.text(label), matching: find.byType(RichText)),
+    );
+    expect(
+      paragraph.text.style?.decoration ?? TextDecoration.none,
+      TextDecoration.none,
+      reason: label,
+    );
+  }
+
   testWidgets('first run supports keyboard steps and persists completion', (
     tester,
   ) async {
-    final database = LibraryDatabase(NativeDatabase.memory());
+    final database = memoryLibraryDatabase();
     final repository = SourceRepository(database: database, adapters: const {});
     final container = ProviderContainer(
       overrides: [sourceRepositoryProvider.overrideWithValue(repository)],
@@ -47,6 +58,9 @@ void main() {
 
     expect(find.byKey(const ValueKey('onboarding-surface')), findsOneWidget);
     expect(find.text('你好，欢迎使用 ReelNest'), findsOneWidget);
+    expectUndecoratedText(tester, '你好，欢迎使用 ReelNest');
+    expectUndecoratedText(tester, '你的电影、剧集和动漫，从此有一个家。');
+    expectUndecoratedText(tester, '本地来源只读取文件，不移动或改写视频');
     expect(find.text('应用内容'), findsOneWidget);
     expect(
       tester
@@ -65,6 +79,8 @@ void main() {
       await tester.pump();
     }
     expect(find.text('可以开始了'), findsOneWidget);
+    expectUndecoratedText(tester, '可以开始了');
+    expectUndecoratedText(tester, '现在添加媒体源');
     final writeHeld = Completer<void>();
     final releaseWrite = Completer<void>();
     final transaction = database.transaction(() async {
@@ -99,7 +115,7 @@ void main() {
     tester.view.physicalSize = const Size(2176, 1440);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
-    final database = LibraryDatabase(NativeDatabase.memory());
+    final database = memoryLibraryDatabase();
     final repository = SourceRepository(database: database, adapters: const {});
     final container = ProviderContainer(
       overrides: [sourceRepositoryProvider.overrideWithValue(repository)],
@@ -133,6 +149,7 @@ void main() {
     final surface = tester.getRect(
       find.byKey(const ValueKey('onboarding-surface')),
     );
+    expectUndecoratedText(tester, '你好，欢迎使用 ReelNest');
     expect(surface.left, greaterThanOrEqualTo(24));
     expect(surface.right, lessThanOrEqualTo(1064));
     expect(surface.top, greaterThanOrEqualTo(24));

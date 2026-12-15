@@ -346,9 +346,7 @@ class _MusicBatchTagsDialogState extends ConsumerState<_MusicBatchTagsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final selected = _rows.where((row) => row.selected).length;
     final idle = _work == null;
     return PopScope(

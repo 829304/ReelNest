@@ -5,10 +5,10 @@ import '../../../domain/media_source.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/app_sheet.dart';
+import '../../../ui/widgets/source_sheet_frame.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/ftp_providers.dart';
 import '../application/source_providers.dart';
-import 'emby_sheets.dart';
 
 class FtpDirectorySheet extends StatefulWidget {
   const FtpDirectorySheet({
@@ -64,9 +64,7 @@ class _FtpDirectorySheetState extends State<FtpDirectorySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final parent = _parent;
     final scheme = _location.server.scheme.toUpperCase();
     return FutureBuilder<List<FtpFolder>>(
@@ -80,7 +78,7 @@ class _FtpDirectorySheetState extends State<FtpDirectorySheet> {
                 for (final folder in snapshot.data ?? const <FtpFolder>[])
                   if (_child(folder) case final child?) (folder.name, child),
               ];
-        return EmbySheetFrame(
+        return SourceSheetFrame(
           title: '选择远程目录',
           subtitle: '$scheme · ${_location.server.host}',
           actions: [

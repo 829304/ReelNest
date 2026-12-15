@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:xml/xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
@@ -20,28 +19,12 @@ import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/fake_video_engine.dart';
 import 'support/plex_fixture.dart';
-
-class _Http extends HttpOverrides {}
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -51,7 +34,7 @@ void main() {
   late SourceRepository sources;
   late EmbyConnectionRepository connections;
   late MediaSource source;
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   setUp(() async {
     stores.clear();
     server = PlexFixture();
@@ -59,18 +42,15 @@ void main() {
     client = PlexClient(
       accountEndpoint: server.accountEndpoint,
       deviceId: 'plex-device',
-      http: HttpOverrides.runWithHttpOverrides(HttpClient.new, _Http()),
+      http: fixtureHttpClient(),
     );
     emby = EmbyClient(deviceId: 'emby-device');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(emby),
       plexClient: Future.value(client),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
     source = await connections.connectPlex(server.serverUri, server.token);
   });
@@ -485,7 +465,7 @@ void main() {
         accountEndpoint: server.accountEndpoint,
         deviceId: 'bounded',
         maxResponseBytes: 4096,
-        http: HttpOverrides.runWithHttpOverrides(HttpClient.new, _Http()),
+        http: fixtureHttpClient(),
       );
       addTearDown(small.close);
       final session = await small.authenticate(

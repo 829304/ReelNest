@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:drift/drift.dart' show Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -18,8 +17,8 @@ import 'package:reelnest/features/playback/domain/marker_analysis_task.dart';
 import 'package:reelnest/features/playback/domain/playback_marker.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/data/remote_index_writer.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 class _ControlledAnalysis extends MarkerAnalysisRepository {
   _ControlledAnalysis(super.sources);
@@ -111,11 +110,7 @@ void main() {
     ]) {
       await File(p.join(directory.path, name)).writeAsString('fixture');
     }
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'batch-fixture-volume',
-    );
+    sources = localMemorySources(volume: 'batch-fixture-volume');
     source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'Test',

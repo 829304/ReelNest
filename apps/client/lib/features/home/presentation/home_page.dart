@@ -22,6 +22,7 @@ import 'widgets/home_hero.dart';
 import 'widgets/home_page_background.dart';
 import 'widgets/home_header.dart';
 import 'widgets/home_search_results.dart';
+import 'widgets/home_inline_notice.dart';
 import 'widgets/home_runtime_status.dart';
 import 'widgets/home_layout_editor.dart';
 import 'widgets/home_music_module.dart';
@@ -92,9 +93,7 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return HomePageBackground(
       color: palette.page,
       child: ref
@@ -258,7 +257,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(36, 12, 36, 0),
                   sliver: SliverToBoxAdapter(
-                    child: _HomeInlineNotice(
+                    child: HomeInlineNotice(
                       icon: Icons.sync_rounded,
                       message: loading
                           ? '正在整理媒体库… 已有内容可先浏览。'
@@ -270,7 +269,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(36, 12, 36, 0),
                   sliver: SliverToBoxAdapter(
-                    child: _HomeInlineNotice(
+                    child: HomeInlineNotice(
                       icon: Icons.error_outline_rounded,
                       message: errors.values.join('\n'),
                       actionLabel: '重试',
@@ -552,9 +551,7 @@ class _HomeBootstrapState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(36),
@@ -629,63 +626,6 @@ class _HomeBootstrapState extends StatelessWidget {
   }
 }
 
-class _HomeInlineNotice extends StatelessWidget {
-  const _HomeInlineNotice({
-    required this.icon,
-    required this.message,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  final IconData icon;
-  final String message;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
-      decoration: BoxDecoration(
-        color: palette.cleanPanelFill,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 17, color: palette.accent),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: palette.secondary,
-              ),
-            ),
-          ),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(width: 10),
-            TextButton(
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                foregroundColor: palette.accent,
-                minimumSize: const Size(0, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-              ),
-              child: Text(actionLabel!),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 class _HomeStatCard extends StatefulWidget {
   const _HomeStatCard({
     required this.width,
@@ -710,9 +650,7 @@ class _HomeStatCardState extends State<_HomeStatCard> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reduced = MediaQuery.disableAnimationsOf(context);
     final companion = Color.lerp(widget.color, const Color(0xFF36BFFA), .38)!;
     final gradient = LinearGradient(colors: [widget.color, companion]);

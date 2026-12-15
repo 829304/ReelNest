@@ -18,9 +18,7 @@ class SourcePolicySwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final enabled = onChanged != null;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero

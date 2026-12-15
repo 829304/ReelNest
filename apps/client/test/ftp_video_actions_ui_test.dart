@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,10 +13,10 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/external_playback_actions.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/marker_analysis_menu.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 void main() {
   for (final scheme in ['ftp', 'ftps']) {
@@ -168,7 +167,7 @@ class _VideoRepository extends SourceRepository {
         createdAt: DateTime(2026),
         updatedAt: DateTime(2026),
       ),
-      super(database: LibraryDatabase(NativeDatabase.memory()), adapters: {});
+      super(database: memoryLibraryDatabase(), adapters: {});
 
   final MediaSource sourceRecord;
 

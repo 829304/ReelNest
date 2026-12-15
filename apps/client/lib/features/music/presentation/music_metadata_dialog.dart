@@ -252,9 +252,7 @@ class _MusicMetadataDialogState extends ConsumerState<_MusicMetadataDialog> {
   @override
   Widget build(BuildContext context) {
     final idle = _work == null && !_saved;
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     const fields = {
       'title': '歌曲名',
       'artist': '艺术家',

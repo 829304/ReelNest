@@ -81,11 +81,201 @@ class MusicLibraryPage extends ConsumerStatefulWidget {
   ConsumerState<MusicLibraryPage> createState() => _MusicLibraryPageState();
 }
 
-class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
+abstract class _MusicBrowser<T extends ConsumerStatefulWidget>
+    extends ConsumerState<T> {
+  MusicLibrarySection get _section;
+  bool get _remote;
+  Future<void> _scan();
+  String get _prefix => _remote ? 'emby-music' : 'music';
+  bool get _searching =>
+      _remote ? _search.text.trim().isNotEmpty : _search.text.isNotEmpty;
   final _search = TextEditingController();
   MusicGroup? _group;
   (String, String)? _restoreGroupFocus;
   bool _scanning = false;
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _closeGroup() {
+    final group = _group;
+    if (group == null) return;
+    setState(() {
+      _restoreGroupFocus =
+          FocusManager.instance.highlightMode == FocusHighlightMode.traditional
+          ? _musicGroupKey(group, _section == MusicLibrarySection.artists)
+          : null;
+      _group = null;
+    });
+  }
+
+  void _play(
+    MusicTrack track,
+    List<MusicTrack> queue, {
+    bool forceQueue = true,
+  }) {
+    final playback = ref.read(musicPlaybackProvider);
+    final alreadyQueued = playback.queue.any(
+      (item) => item.identity == track.identity,
+    );
+    unawaited(
+      ref
+          .read(musicPlaybackProvider.notifier)
+          .play(track, queue: !forceQueue && alreadyQueued ? null : queue),
+    );
+  }
+
+  List<MusicTrack> _filterTracks(List<MusicTrack> tracks) {
+    final query = _search.text.trim().toLowerCase();
+    if (!_remote && query.isEmpty) return tracks;
+    return tracks
+        .where(
+          (track) =>
+              query.isEmpty ||
+              track.title.toLowerCase().contains(query) ||
+              track.displayArtist.toLowerCase().contains(query) ||
+              track.displayAlbum.toLowerCase().contains(query),
+        )
+        .toList(growable: false);
+  }
+
+  List<MusicGroup> _filterGroups(List<MusicGroup> groups) {
+    final query = _search.text.trim().toLowerCase();
+    if (!_remote && query.isEmpty) return groups;
+    return groups
+        .where(
+          (group) =>
+              query.isEmpty ||
+              group.title.toLowerCase().contains(query) ||
+              group.subtitle.toLowerCase().contains(query),
+        )
+        .toList(growable: false);
+  }
+
+  List<MusicTrack> _sortTracks(List<MusicTrack> source) =>
+      _filterTracks(source);
+  List<MusicGroup> _sortGroups(List<MusicGroup> source) =>
+      _filterGroups(source);
+
+  Widget _body(MusicLibrarySnapshot snapshot, SourceSheetPalette palette) {
+    final artists = _section == MusicLibrarySection.artists;
+    final groups = artists ? snapshot.artists : snapshot.albums;
+    if (_group case final group?) {
+      final current = groups
+          .where(
+            (item) =>
+                item.title == group.title &&
+                (artists || item.subtitle == group.subtitle),
+          )
+          .firstOrNull;
+      return _tracksPanel(
+        current?.tracks ?? const [],
+        palette,
+        forceQueue: true,
+      );
+    }
+    if (artists || _section == MusicLibrarySection.albums) {
+      return _groupsGrid(_sortGroups(groups), palette, artists: artists);
+    }
+    final queue = _section == MusicLibrarySection.recent
+        ? snapshot.recent
+        : snapshot.tracks;
+    return _tracksPanel(queue, palette, forceQueue: false);
+  }
+
+  Widget _tracksPanel(
+    List<MusicTrack> queue,
+    SourceSheetPalette palette, {
+    required bool forceQueue,
+  }) {
+    final tracks = _sortTracks(queue);
+    if (tracks.isEmpty) {
+      final searching = _searching;
+      final recent = _remote && _section == MusicLibrarySection.recent;
+      final canScan = !_remote && !searching;
+      return SliverToBoxAdapter(
+        child: LibraryStatusPanel(
+          key: ValueKey('$_prefix-empty'),
+          palette: palette,
+          icon: searching
+              ? Icons.search_off_rounded
+              : recent
+              ? Icons.history_rounded
+              : Icons.library_music_outlined,
+          title: searching
+              ? '没有匹配的歌曲'
+              : recent
+              ? '还没有播放记录'
+              : '还没有音乐',
+          message: searching
+              ? '请尝试其他曲名、艺术家或专辑名。'
+              : _remote
+              ? '扫描后，该来源的音乐会归类到这里。'
+              : '添加或扫描包含音频的媒体源后，歌曲会显示在这里。',
+          actionLabel: canScan ? '扫描音乐库' : null,
+          onAction: canScan ? () => unawaited(_scan()) : null,
+        ),
+      );
+    }
+    return _MusicTrackTable(
+      key: ValueKey('$_prefix-track-list'),
+      tracks: tracks,
+      palette: palette,
+      onPlay: (track) => _play(track, queue, forceQueue: forceQueue),
+    );
+  }
+
+  Widget _groupsGrid(
+    List<MusicGroup> groups,
+    SourceSheetPalette palette, {
+    required bool artists,
+  }) {
+    if (groups.isEmpty) {
+      final searching = _searching;
+      final noun = artists ? '艺术家' : '专辑';
+      return SliverToBoxAdapter(
+        child: LibraryStatusPanel(
+          key: ValueKey('$_prefix-empty'),
+          palette: palette,
+          icon: _remote && searching
+              ? Icons.search_off_rounded
+              : artists
+              ? Icons.person_outline
+              : Icons.album_outlined,
+          title: searching
+              ? '没有匹配结果'
+              : _remote
+              ? '暂无$noun'
+              : '还没有$noun',
+          message: searching
+              ? '请尝试其他关键词。'
+              : _remote
+              ? '扫描后，该来源的音乐会归类到这里。'
+              : '扫描音乐库后，这里会按音频标签自动整理。',
+        ),
+      );
+    }
+    return _MusicGroupsSliver(
+      key: ValueKey(artists ? '$_prefix-artist-grid' : '$_prefix-album-grid'),
+      groups: groups,
+      palette: palette,
+      artists: artists,
+      restoreFocus: _restoreGroupFocus,
+      onFocusRestored: () => _restoreGroupFocus = null,
+      onOpen: (group) => setState(() => _group = group),
+      onPlay: (group) => _play(group.tracks.first, group.tracks),
+    );
+  }
+}
+
+class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
+  @override
+  MusicLibrarySection get _section => widget.section;
+  @override
+  bool get _remote => false;
+
   bool _startingArtistRadio = false;
 
   @override
@@ -100,23 +290,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   }
 
   @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
-  }
-
-  void _closeGroup() {
-    final group = _group;
-    if (group == null) return;
-    setState(() {
-      _restoreGroupFocus =
-          FocusManager.instance.highlightMode == FocusHighlightMode.traditional
-          ? _musicGroupKey(group, widget.section == MusicLibrarySection.artists)
-          : null;
-      _group = null;
-    });
-  }
-
   Future<void> _scan() async {
     if (_scanning) return;
     setState(() => _scanning = true);
@@ -151,22 +324,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
-  }
-
-  void _play(
-    MusicTrack track,
-    List<MusicTrack> queue, {
-    bool forceQueue = true,
-  }) {
-    final playback = ref.read(musicPlaybackProvider);
-    final alreadyQueued = playback.queue.any(
-      (item) => item.identity == track.identity,
-    );
-    unawaited(
-      ref
-          .read(musicPlaybackProvider.notifier)
-          .play(track, queue: !forceQueue && alreadyQueued ? null : queue),
-    );
   }
 
   Future<void> _startArtistRadio(String artist) async {
@@ -217,9 +374,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final library = ref.watch(musicLibraryProvider);
     final snapshot = _scope(library.value);
     final artist = _radioArtist(snapshot);
@@ -411,138 +566,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
       ),
     );
   }
-
-  Widget _body(MusicLibrarySnapshot snapshot, SourceSheetPalette palette) {
-    final query = _search.text.trim().toLowerCase();
-    if (_group case final group?) {
-      final currentGroups = widget.section == MusicLibrarySection.artists
-          ? snapshot.artists
-          : snapshot.albums;
-      final current = currentGroups
-          .where(
-            (item) =>
-                item.title == group.title &&
-                (widget.section == MusicLibrarySection.artists ||
-                    item.subtitle == group.subtitle),
-          )
-          .firstOrNull;
-      final queue = current?.tracks ?? const <MusicTrack>[];
-      return _tracksPanel(
-        _filterTracks(queue, query),
-        queue,
-        palette,
-        forceQueue: true,
-      );
-    }
-    return switch (widget.section) {
-      MusicLibrarySection.songs => _tracksPanel(
-        _filterTracks(snapshot.tracks, query),
-        snapshot.tracks,
-        palette,
-        forceQueue: false,
-      ),
-      MusicLibrarySection.recent => _tracksPanel(
-        _filterTracks(snapshot.recent, query),
-        snapshot.recent,
-        palette,
-        forceQueue: false,
-      ),
-      MusicLibrarySection.albums => _groupsGrid(
-        _filterGroups(snapshot.albums, query),
-        palette,
-        artists: false,
-      ),
-      MusicLibrarySection.artists => _groupsGrid(
-        _filterGroups(snapshot.artists, query),
-        palette,
-        artists: true,
-      ),
-    };
-  }
-
-  List<MusicTrack> _filterTracks(List<MusicTrack> tracks, String query) =>
-      query.isEmpty
-      ? tracks
-      : tracks
-            .where(
-              (track) =>
-                  track.title.toLowerCase().contains(query) ||
-                  track.displayArtist.toLowerCase().contains(query) ||
-                  track.displayAlbum.toLowerCase().contains(query),
-            )
-            .toList(growable: false);
-
-  List<MusicGroup> _filterGroups(List<MusicGroup> groups, String query) =>
-      query.isEmpty
-      ? groups
-      : groups
-            .where(
-              (group) =>
-                  group.title.toLowerCase().contains(query) ||
-                  group.subtitle.toLowerCase().contains(query),
-            )
-            .toList(growable: false);
-
-  Widget _tracksPanel(
-    List<MusicTrack> tracks,
-    List<MusicTrack> queue,
-    SourceSheetPalette palette, {
-    required bool forceQueue,
-  }) {
-    if (tracks.isEmpty) {
-      return SliverToBoxAdapter(
-        child: LibraryStatusPanel(
-          key: const ValueKey('music-empty'),
-          palette: palette,
-          icon: _search.text.isEmpty
-              ? Icons.library_music_outlined
-              : Icons.search_off_rounded,
-          title: _search.text.isEmpty ? '还没有音乐' : '没有匹配的歌曲',
-          message: _search.text.isEmpty
-              ? '添加或扫描包含音频的媒体源后，歌曲会显示在这里。'
-              : '请尝试其他曲名、艺术家或专辑名。',
-          actionLabel: _search.text.isEmpty ? '扫描音乐库' : null,
-          onAction: _search.text.isEmpty ? () => unawaited(_scan()) : null,
-        ),
-      );
-    }
-    return _MusicTrackTable(
-      key: const ValueKey('music-track-list'),
-      tracks: tracks,
-      palette: palette,
-      onPlay: (track) => _play(track, queue, forceQueue: forceQueue),
-    );
-  }
-
-  Widget _groupsGrid(
-    List<MusicGroup> groups,
-    SourceSheetPalette palette, {
-    required bool artists,
-  }) {
-    if (groups.isEmpty) {
-      return SliverToBoxAdapter(
-        child: LibraryStatusPanel(
-          key: const ValueKey('music-empty'),
-          palette: palette,
-          icon: artists ? Icons.person_outline : Icons.album_outlined,
-          title: _search.text.isEmpty
-              ? (artists ? '还没有艺术家' : '还没有专辑')
-              : '没有匹配结果',
-          message: _search.text.isEmpty ? '扫描音乐库后，这里会按音频标签自动整理。' : '请尝试其他关键词。',
-        ),
-      );
-    }
-    return _MusicGroupsSliver(
-      key: ValueKey(artists ? 'music-artist-grid' : 'music-album-grid'),
-      groups: groups,
-      palette: palette,
-      artists: artists,
-      restoreFocus: _restoreGroupFocus,
-      onFocusRestored: () => _restoreGroupFocus = null,
-      onOpen: (group) => setState(() => _group = group),
-      onPlay: (group) => _play(group.tracks.first, group.tracks),
-    );
-  }
 }
 
 enum _RemoteMusicSort {
@@ -590,15 +613,13 @@ class EmbyMusicLibraryPage extends ConsumerStatefulWidget {
       _EmbyMusicLibraryPageState();
 }
 
-class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
-  final _search = TextEditingController();
+class _EmbyMusicLibraryPageState extends _MusicBrowser<EmbyMusicLibraryPage> {
+  @override
+  bool get _remote => true;
+  @override
   late MusicLibrarySection _section = widget.initialSection;
-  MusicGroup? _group;
-  (String, String)? _restoreGroupFocus;
   _RemoteMusicSort _sort = _RemoteMusicSort.title;
   bool _reverse = false;
-  bool _scanning = false;
-
   @override
   void didUpdateWidget(covariant EmbyMusicLibraryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -612,24 +633,6 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
         _reverse = false;
       }
     }
-  }
-
-  void _closeGroup() {
-    final group = _group;
-    if (group == null) return;
-    setState(() {
-      _restoreGroupFocus =
-          FocusManager.instance.highlightMode == FocusHighlightMode.traditional
-          ? _musicGroupKey(group, _section == MusicLibrarySection.artists)
-          : null;
-      _group = null;
-    });
-  }
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
   }
 
   List<_RemoteMusicSort> get _sorts => switch (_section) {
@@ -678,6 +681,7 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
     });
   }
 
+  @override
   Future<void> _scan() async {
     if (_scanning) return;
     setState(() => _scanning = true);
@@ -699,22 +703,6 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
     }
   }
 
-  void _play(
-    MusicTrack track,
-    List<MusicTrack> queue, {
-    required bool forceQueue,
-  }) {
-    final playback = ref.read(musicPlaybackProvider);
-    final alreadyQueued = playback.queue.any(
-      (item) => item.identity == track.identity,
-    );
-    unawaited(
-      ref
-          .read(musicPlaybackProvider.notifier)
-          .play(track, queue: !forceQueue && alreadyQueued ? null : queue),
-    );
-  }
-
   void _retry() {
     ref.invalidate(embyMusicImportProvider(widget.sourceId));
     ref.invalidate(embyMusicLibraryProvider(widget.sourceId));
@@ -732,9 +720,7 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final library = ref.watch(embyMusicLibraryProvider(widget.sourceId));
     final importing = ref.watch(embyMusicImportProvider(widget.sourceId));
     final hasPlayer = ref.watch(
@@ -1016,53 +1002,6 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
     );
   }
 
-  Widget _body(MusicLibrarySnapshot snapshot, SourceSheetPalette palette) {
-    if (_group case final group?) {
-      final currentGroups = _section == MusicLibrarySection.artists
-          ? snapshot.artists
-          : snapshot.albums;
-      final current = currentGroups
-          .where(
-            (item) =>
-                item.title == group.title &&
-                (_section == MusicLibrarySection.artists ||
-                    item.subtitle == group.subtitle),
-          )
-          .firstOrNull;
-      final queue = current?.tracks ?? const <MusicTrack>[];
-      return _remoteTracksPanel(
-        _sortTracks(queue),
-        queue,
-        palette,
-        forceQueue: true,
-      );
-    }
-    return switch (_section) {
-      MusicLibrarySection.songs => _remoteTracksPanel(
-        _sortTracks(snapshot.tracks),
-        snapshot.tracks,
-        palette,
-        forceQueue: false,
-      ),
-      MusicLibrarySection.recent => _remoteTracksPanel(
-        _sortTracks(snapshot.recent),
-        snapshot.recent,
-        palette,
-        forceQueue: false,
-      ),
-      MusicLibrarySection.albums => _remoteGroupsGrid(
-        _sortGroups(snapshot.albums),
-        palette,
-        artists: false,
-      ),
-      MusicLibrarySection.artists => _remoteGroupsGrid(
-        _sortGroups(snapshot.artists),
-        palette,
-        artists: true,
-      ),
-    };
-  }
-
   int _itemCount(MusicLibrarySnapshot? snapshot) {
     if (snapshot == null) return 0;
     return switch (_section) {
@@ -1073,17 +1012,9 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
     };
   }
 
+  @override
   List<MusicTrack> _sortTracks(List<MusicTrack> source) {
-    final query = _search.text.trim().toLowerCase();
-    final tracks = source
-        .where(
-          (track) =>
-              query.isEmpty ||
-              track.title.toLowerCase().contains(query) ||
-              track.displayArtist.toLowerCase().contains(query) ||
-              track.displayAlbum.toLowerCase().contains(query),
-        )
-        .toList(growable: false);
+    final tracks = _filterTracks(source);
     int compare(MusicTrack a, MusicTrack b) {
       final epoch = DateTime.fromMillisecondsSinceEpoch(0);
       final result = switch (_sort) {
@@ -1111,16 +1042,9 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
     return tracks..sort(compare);
   }
 
+  @override
   List<MusicGroup> _sortGroups(List<MusicGroup> source) {
-    final query = _search.text.trim().toLowerCase();
-    final groups = source
-        .where(
-          (group) =>
-              query.isEmpty ||
-              group.title.toLowerCase().contains(query) ||
-              group.subtitle.toLowerCase().contains(query),
-        )
-        .toList(growable: false);
+    final groups = _filterGroups(source);
     final epoch = DateTime.fromMillisecondsSinceEpoch(0);
     DateTime recent(MusicGroup group) => group.tracks
         .map((track) => track.lastPlayedAt ?? epoch)
@@ -1146,77 +1070,6 @@ class _EmbyMusicLibraryPageState extends ConsumerState<EmbyMusicLibraryPage> {
     }
 
     return groups..sort(compare);
-  }
-
-  Widget _remoteTracksPanel(
-    List<MusicTrack> tracks,
-    List<MusicTrack> queue,
-    SourceSheetPalette palette, {
-    required bool forceQueue,
-  }) {
-    if (tracks.isEmpty) {
-      final searching = _search.text.trim().isNotEmpty;
-      final recent = _section == MusicLibrarySection.recent;
-      return SliverToBoxAdapter(
-        child: LibraryStatusPanel(
-          key: const ValueKey('emby-music-empty'),
-          palette: palette,
-          icon: searching
-              ? Icons.search_off_rounded
-              : recent
-              ? Icons.history_rounded
-              : Icons.library_music_outlined,
-          title: searching
-              ? '没有匹配的歌曲'
-              : recent
-              ? '还没有播放记录'
-              : '还没有音乐',
-          message: searching ? '请尝试其他曲名、艺术家或专辑名。' : '扫描后，该来源的音乐会归类到这里。',
-        ),
-      );
-    }
-    return _MusicTrackTable(
-      key: const ValueKey('emby-music-track-list'),
-      tracks: tracks,
-      palette: palette,
-      onPlay: (track) => _play(track, queue, forceQueue: forceQueue),
-    );
-  }
-
-  Widget _remoteGroupsGrid(
-    List<MusicGroup> groups,
-    SourceSheetPalette palette, {
-    required bool artists,
-  }) {
-    if (groups.isEmpty) {
-      final searching = _search.text.trim().isNotEmpty;
-      return SliverToBoxAdapter(
-        child: LibraryStatusPanel(
-          key: const ValueKey('emby-music-empty'),
-          palette: palette,
-          icon: searching
-              ? Icons.search_off_rounded
-              : artists
-              ? Icons.person_outline
-              : Icons.album_outlined,
-          title: searching ? '没有匹配结果' : (artists ? '暂无艺术家' : '暂无专辑'),
-          message: searching ? '请尝试其他关键词。' : '扫描后，该来源的音乐会归类到这里。',
-        ),
-      );
-    }
-    return _MusicGroupsSliver(
-      key: ValueKey(
-        artists ? 'emby-music-artist-grid' : 'emby-music-album-grid',
-      ),
-      groups: groups,
-      artists: artists,
-      palette: palette,
-      restoreFocus: _restoreGroupFocus,
-      onFocusRestored: () => _restoreGroupFocus = null,
-      onOpen: (group) => setState(() => _group = group),
-      onPlay: (group) =>
-          _play(group.tracks.first, group.tracks, forceQueue: true),
-    );
   }
 }
 

@@ -5,11 +5,11 @@ import 'dart:typed_data';
 
 import 'package:reelnest/features/metadata/data/tmdb_client.dart';
 
+import 'fixture_http_client.dart';
+
 final tmdbFixturePng = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
 );
-
-class _RealHttp extends HttpOverrides {}
 
 class TmdbFixture {
   TmdbFixture._(this.server) {
@@ -39,8 +39,7 @@ class TmdbFixture {
         imageBase: base.resolve('t/p/'),
         allowInsecureForTesting: true,
         timeout: timeout,
-        createHttpClient: () =>
-            HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()),
+        createHttpClient: () => fixtureHttpClient(),
       );
   Map<String, dynamic> candidate(int id) => {
     'id': id,

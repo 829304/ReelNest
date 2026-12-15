@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_quality.dart';
@@ -7,9 +6,9 @@ import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/presentation/player_track_popovers.dart';
 import 'package:reelnest/features/playback/presentation/player_visuals.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _QualitySession extends PlaybackSession {
   _QualitySession(SourceRepository sources)
@@ -51,10 +50,7 @@ void main() {
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.resetPhysicalSize);
           addTearDown(tester.view.resetDevicePixelRatio);
-          final sources = SourceRepository(
-            database: LibraryDatabase(NativeDatabase.memory()),
-            adapters: {},
-          );
+          final sources = memorySources();
           final session = _QualitySession(sources);
           try {
             await tester.pumpWidget(

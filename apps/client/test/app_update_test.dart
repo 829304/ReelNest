@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -9,7 +8,8 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/updates/application/update_provider.dart';
 import 'package:reelnest/features/updates/data/github_release_client.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 AppVersion version(String value) => AppVersion.parse(value)!;
 
@@ -52,10 +52,7 @@ void main() {
     client = GitHubReleaseClient(
       endpoint: Uri.http('127.0.0.1:${server.port}', '/releases'),
     );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     container = ProviderContainer(
       overrides: [
         appVersionProvider.overrideWith((_) async => version('0.1.0+1')),

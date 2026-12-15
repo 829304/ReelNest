@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,7 +16,9 @@ import 'package:reelnest/features/sources/presentation/emby_task_center.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/url_video_cache_actions.dart';
 import 'package:reelnest/features/sources/presentation/url_video_context_menu.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 class _Scans extends SourceScans {
   @override
@@ -77,10 +78,7 @@ void main() {
   late IndexedMedia hlsVideo;
 
   setUp(() async {
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    sources = memorySources(adapters: const {});
     urls = UrlVideoRepository(sources);
     await urls.add('https://media.example/movie.mp4', title: 'HTTP 视频');
     await urls.add('rtsp://media.example/live', title: 'RTSP 视频');
@@ -193,10 +191,7 @@ void main() {
   testWidgets('URL detail action bar exposes the shared cache control', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1088, 820);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(1088, 820));
     await tester.pumpWidget(
       app(LocalMediaDetailPage(identity: httpVideo.identity)),
     );

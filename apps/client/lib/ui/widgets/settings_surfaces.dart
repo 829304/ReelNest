@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/source_sheet_palette.dart';
 import 'app_confirmation_dialog.dart';
 import 'source_sheet_button.dart';
+import 'source_icons.dart';
 
 class AppSettingsHeader extends StatelessWidget {
   const AppSettingsHeader({
@@ -18,9 +19,7 @@ class AppSettingsHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       child: Row(
@@ -93,9 +92,7 @@ class AppSettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 620;
@@ -182,9 +179,7 @@ class AppSettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Container(
       padding:
           padding ?? const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
@@ -221,9 +216,7 @@ class AppSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final label = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -306,9 +299,7 @@ class AppSettingsSubsectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Row(
       children: [
         Icon(icon, size: 14, color: palette.secondary),
@@ -333,9 +324,7 @@ class AppSettingsDescription extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(48, 10, 12, 10),
@@ -364,9 +353,7 @@ class AppSettingsPathText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Tooltip(
       message: text,
       waitDuration: const Duration(milliseconds: 650),
@@ -419,9 +406,7 @@ class AppSettingsTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final errorColor = Theme.of(context).colorScheme.error;
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
@@ -544,11 +529,7 @@ class AppSettingsDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 14),
-    child: Divider(
-      height: 1,
-      color: SourceSheetPalette(Theme.of(context).brightness == Brightness.dark)
-          .border,
-    ),
+    child: Divider(height: 1, color: SourceSheetPalette.of(context).border),
   );
 }
 
@@ -558,9 +539,11 @@ class AppSettingsNotice extends StatelessWidget {
     this.error = false,
     this.actionLabel,
     this.onAction,
+    this.sourceSheet = false,
     super.key,
   });
 
+  final bool sourceSheet;
   final String message;
   final bool error;
   final String? actionLabel;
@@ -578,7 +561,9 @@ class AppSettingsNotice extends StatelessWidget {
         decoration: BoxDecoration(
           color: tint.withValues(alpha: .065),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: tint.withValues(alpha: .15)),
+          border: Border.all(
+            color: tint.withValues(alpha: sourceSheet ? .14 : .15),
+          ),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -591,11 +576,17 @@ class AppSettingsNotice extends StatelessWidget {
                 color: tint.withValues(alpha: .10),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(
-                error ? Icons.error_outline : Icons.info_outline,
-                size: 15,
-                color: tint,
-              ),
+              child: sourceSheet
+                  ? SourceLineIcon(
+                      error ? SourceGlyph.warning : SourceGlyph.info,
+                      size: 13,
+                      color: tint,
+                    )
+                  : Icon(
+                      error ? Icons.error_outline : Icons.info_outline,
+                      size: 15,
+                      color: tint,
+                    ),
             ),
             const SizedBox(width: 9),
             Expanded(
@@ -613,13 +604,24 @@ class AppSettingsNotice extends StatelessWidget {
             ),
             if (actionLabel != null) ...[
               const SizedBox(width: 8),
-              SourceSheetButton(
-                label: actionLabel!,
-                height: 30,
-                horizontalPadding: 10,
-                outlined: true,
-                onPressed: onAction,
-              ),
+              if (sourceSheet)
+                TextButton(
+                  onPressed: onAction,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(actionLabel!),
+                )
+              else
+                SourceSheetButton(
+                  label: actionLabel!,
+                  height: 30,
+                  horizontalPadding: 10,
+                  outlined: true,
+                  onPressed: onAction,
+                ),
             ],
           ],
         ),

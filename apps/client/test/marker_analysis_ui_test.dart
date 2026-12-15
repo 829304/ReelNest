@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,10 +26,12 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_task_center.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/marker_analysis_menu.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
 import 'package:reelnest/ui/widgets/app_confirmation_dialog.dart';
 import 'package:reelnest/ui/widgets/dashboard_surfaces.dart';
+
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 class _Scans extends SourceScans {
   @override
@@ -190,15 +191,9 @@ void main() {
     })
   >
   fixture(WidgetTester tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1088, 720);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(1088, 720));
     return (await tester.runAsync(() async {
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final sources = memorySources();
       await sources.sources();
       final client = EmbyClient(deviceId: 'marker-analysis-ui');
       final connections = EmbyConnectionRepository(

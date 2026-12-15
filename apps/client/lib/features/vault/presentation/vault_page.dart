@@ -136,9 +136,7 @@ class _VaultUnlockedPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final media = ref.watch(_vaultMediaGridProvider);
     return ColoredBox(
       color: palette.page,

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../../platform/external_links.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_feedback.dart';
+import '../../../ui/widgets/media_detail_section.dart';
 import '../../sources/presentation/local_media_artwork.dart';
 import '../application/tmdb_providers.dart';
 import '../application/tmdb_video_service.dart';
@@ -92,11 +93,9 @@ class _ArtworkSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final hasPoster = artwork.any((image) => image.isPoster);
-    return _ExtrasSection(
+    return MediaDetailSection(
       title: '艺术照',
       icon: Icons.photo_library_outlined,
       palette: palette,
@@ -182,10 +181,8 @@ class _RecommendationSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return _ExtrasSection(
+    final palette = SourceSheetPalette.of(context);
+    return MediaDetailSection(
       title: '更多推荐',
       icon: Icons.auto_awesome_outlined,
       palette: palette,
@@ -267,55 +264,6 @@ class _RecommendationSection extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ExtrasSection extends StatelessWidget {
-  const _ExtrasSection({
-    required this.title,
-    required this.icon,
-    required this.palette,
-    required this.child,
-  });
-
-  final String title;
-  final IconData icon;
-  final SourceSheetPalette palette;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 16, color: palette.menuText),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 13),
-            child,
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 bool _hasArtworkScope(BuildContext context) {
@@ -466,53 +414,21 @@ class _PeopleSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: palette.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: palette.border),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(icon, size: 16, color: palette.menuText),
-                  const SizedBox(width: 8),
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 13),
-              SizedBox(
-                height: 150,
-                child: ListView.separated(
-                  key: ValueKey('tmdb-${title == '主创' ? 'crew' : 'cast'}'),
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 4,
-                  ),
-                  itemCount: people.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 14),
-                  itemBuilder: (_, index) =>
-                      _PersonCard(person: people[index], palette: palette),
-                ),
-              ),
-            ],
-          ),
+    final palette = SourceSheetPalette.of(context);
+    return MediaDetailSection(
+      title: title,
+      icon: icon,
+      palette: palette,
+      child: SizedBox(
+        height: 150,
+        child: ListView.separated(
+          key: ValueKey('tmdb-${title == '主创' ? 'crew' : 'cast'}'),
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+          itemCount: people.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 14),
+          itemBuilder: (_, index) =>
+              _PersonCard(person: people[index], palette: palette),
         ),
       ),
     );
@@ -593,9 +509,7 @@ class TmdbPersonPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final works = ref.watch(tmdbPersonWorksProvider(person.id));
     final detail = ref.watch(tmdbPersonDetailProvider(person.id));
     return Scaffold(
@@ -1049,57 +963,31 @@ class _TmdbRemoteWorksSection extends StatelessWidget {
   final SourceSheetPalette palette;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.movie_filter_outlined,
-                  size: 17,
-                  color: palette.menuText,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              height: 230,
-              child: ListView.separated(
-                key: const ValueKey('tmdb-person-known-for'),
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(2, 2, 2, 14),
-                itemCount: credits.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 14),
-                itemBuilder: (context, index) {
-                  final credit = credits[index];
-                  return _TmdbRemoteWorkCard(
-                    credit: credit,
-                    local: local['${credit.kind.name}|${credit.tmdbId}'],
-                    palette: palette,
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => MediaDetailSection(
+    title: title,
+    icon: Icons.movie_filter_outlined,
+    palette: palette,
+    bottomGap: 16,
+    headerGap: 14,
+    iconSize: 17,
+    titleSize: 15,
+    titleWeight: FontWeight.w700,
+    child: SizedBox(
+      height: 230,
+      child: ListView.separated(
+        key: const ValueKey('tmdb-person-known-for'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(2, 2, 2, 14),
+        itemCount: credits.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 14),
+        itemBuilder: (context, index) {
+          final credit = credits[index];
+          return _TmdbRemoteWorkCard(
+            credit: credit,
+            local: local['${credit.kind.name}|${credit.tmdbId}'],
+            palette: palette,
+          );
+        },
       ),
     ),
   );
@@ -1375,96 +1263,71 @@ class _TmdbPersonWorks extends StatelessWidget {
     final textScale = MediaQuery.textScalerOf(context).scale(1);
     final scaleDelta = (textScale - 1).clamp(0.0, 1.0).toDouble();
     final frameHeight = 230.0 + (scaleDelta * 34.0);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    final works = value.value;
+    return MediaDetailSection(
+      title: '库中作品',
+      icon: Icons.video_library_outlined,
+      palette: palette,
+      bottomGap: 0,
+      headerGap: 14,
+      iconSize: 17,
+      titleSize: 15,
+      titleWeight: FontWeight.w700,
+      headerTrailing: works == null
+          ? null
+          : Text(
+              '${works.length} 部 · 已穿透本地来源',
+              style: TextStyle(color: palette.secondary, fontSize: 11),
+            ),
+      child: SizedBox(
+        key: const ValueKey('tmdb-person-works-frame'),
+        height: frameHeight,
+        child: value.when(
+          loading: () => Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.video_library_outlined,
-                  size: 17,
-                  color: palette.menuText,
+                const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-                const SizedBox(width: 8),
-                const Text(
-                  '库中作品',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                ),
-                const Spacer(),
-                if (value.value case final works?)
-                  Text(
-                    '${works.length} 部 · 已穿透本地来源',
-                    style: TextStyle(color: palette.secondary, fontSize: 11),
-                  ),
+                const SizedBox(width: 10),
+                Text('正在读取人物作品…', style: TextStyle(color: palette.secondary)),
               ],
             ),
-            const SizedBox(height: 14),
-            SizedBox(
-              key: const ValueKey('tmdb-person-works-frame'),
-              height: frameHeight,
-              child: value.when(
-                loading: () => Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '正在读取人物作品…',
-                        style: TextStyle(color: palette.secondary),
-                      ),
-                    ],
-                  ),
-                ),
-                error: (_, _) => Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.error_outline_rounded,
-                        color: palette.secondary,
-                      ),
-                      const SizedBox(height: 8),
-                      const Text('人物作品读取失败。'),
-                      const SizedBox(height: 8),
-                      TextButton(onPressed: onRetry, child: const Text('重试')),
-                    ],
-                  ),
-                ),
-                data: (works) => works.isEmpty
-                    ? Center(
-                        child: Text(
-                          '当前媒体库范围内暂无${person.name}的已匹配作品。',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: palette.secondary),
-                        ),
-                      )
-                    : Scrollbar(
-                        scrollbarOrientation: ScrollbarOrientation.bottom,
-                        child: ListView.separated(
-                          key: const ValueKey('tmdb-person-works'),
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.fromLTRB(2, 2, 2, 14),
-                          itemCount: works.length,
-                          separatorBuilder: (_, _) => const SizedBox(width: 14),
-                          itemBuilder: (context, index) =>
-                              _TmdbPersonWorkCard(work: works[index]),
-                        ),
-                      ),
-              ),
+          ),
+          error: (_, _) => Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.error_outline_rounded, color: palette.secondary),
+                const SizedBox(height: 8),
+                const Text('人物作品读取失败。'),
+                const SizedBox(height: 8),
+                TextButton(onPressed: onRetry, child: const Text('重试')),
+              ],
             ),
-          ],
+          ),
+          data: (works) => works.isEmpty
+              ? Center(
+                  child: Text(
+                    '当前媒体库范围内暂无${person.name}的已匹配作品。',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: palette.secondary),
+                  ),
+                )
+              : Scrollbar(
+                  scrollbarOrientation: ScrollbarOrientation.bottom,
+                  child: ListView.separated(
+                    key: const ValueKey('tmdb-person-works'),
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(2, 2, 2, 14),
+                    itemCount: works.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 14),
+                    itemBuilder: (context, index) =>
+                        _TmdbPersonWorkCard(work: works[index]),
+                  ),
+                ),
         ),
       ),
     );

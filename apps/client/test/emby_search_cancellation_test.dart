@@ -1,7 +1,6 @@
 import 'dart:collection';
 import 'dart:isolate';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -9,9 +8,9 @@ import 'package:reelnest/features/playback/domain/playback_record.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 // Runs only when filtering inside the actual worker. Report its exit separately
 // so merely discarding the provider's result cannot make this regression pass.
@@ -38,10 +37,7 @@ class _BlockingTerms extends ListBase<String?> {
 
 void main() {
   test('disposing obsolete Emby search kills active worker; next search still completes', () async {
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    final sources = memorySources();
     addTearDown(sources.close);
     await sources.add(
       sourceId: 's',

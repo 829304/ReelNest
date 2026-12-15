@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,10 +8,10 @@ import 'package:reelnest/features/metadata/application/metadata_history_provider
 import 'package:reelnest/features/metadata/data/metadata_history_repository.dart';
 import 'package:reelnest/features/metadata/presentation/metadata_history_sheet.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
+
+import 'support/test_database.dart';
 
 const _identity = (sourceId: 'fixture', localId: 'sample');
 const _open = ValueKey('metadata-history-open');
@@ -137,10 +136,7 @@ void main() {
   });
 
   testWidgets('URL 视频详情撤销当前批次，并随索引刷新显示原名', (tester) async {
-    final database = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    final database = memorySources(adapters: const {});
     addTearDown(database.close);
     final now = DateTime(2026, 12, 6);
     final source = MediaSource(

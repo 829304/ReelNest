@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -17,10 +16,11 @@ import 'package:reelnest/features/sources/data/emby_browse_repository.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -46,19 +46,13 @@ void main() {
       ..catalog['a'] = [_track('2', 'A Title', 2), _track('1', 'Z Title', 1)]
       ..catalog['b'] = [_track('hidden', 'Hidden song', 1)];
     await server.start();
-    client = EmbyClient(
-      deviceId: 'music-test',
-      http: HttpOverrides.runWithHttpOverrides(HttpClient.new, _TestHttp()),
-    );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
-    final credentials = <String, _Store>{};
+    client = EmbyClient(deviceId: 'music-test', http: fixtureHttpClient());
+    sources = memorySources();
+    final credentials = <String, MemoryCredentialStore>{};
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (id) => credentials.putIfAbsent(id, _Store.new),
+      stores: (id) => credentials.putIfAbsent(id, MemoryCredentialStore.new),
     );
     source = await connections.connect(
       server.address,
@@ -362,16 +356,4 @@ Uint8List _wave(int seconds) {
     ..setUint32(36, 0x64617461)
     ..setUint32(40, size, Endian.little);
   return wave.buffer.asUint8List();
-}
-
-class _TestHttp extends HttpOverrides {}
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async => this.value = value;
-  @override
-  Future<void> clear() async => value = null;
 }

@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,14 +19,12 @@ import 'package:reelnest/features/sources/presentation/local_media_artwork.dart'
 import 'package:reelnest/features/sources/presentation/public_video_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/public_video_sidebar.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 class _PublicRepository extends SourceRepository {
   _PublicRepository(this.fixtures)
-    : super(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: const {},
-      );
+    : super(database: memoryLibraryDatabase(), adapters: const {});
 
   final List<MediaSource> fixtures;
 

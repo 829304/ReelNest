@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../../../domain/media_source.dart';
-import '../../sources/domain/emby_library.dart';
+import '../../../domain/media_order.dart';
 import 'home_snapshot.dart';
 
 /// HomeView.swift / HomeOverviewSnapshotBuilder. No networking or widget state.

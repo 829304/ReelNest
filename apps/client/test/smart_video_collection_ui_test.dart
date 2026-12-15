@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,9 +24,10 @@ import 'package:reelnest/features/sources/presentation/external_playback_actions
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/app_feedback.dart';
 import 'package:reelnest/ui/widgets/app_menu_control.dart';
+
+import 'support/test_database.dart';
 
 class _Launcher implements PlaybackLauncher {
   MediaIdentity? opened;
@@ -139,10 +139,7 @@ void main() {
   late EmbyLibraryRepository library;
 
   setUp(() async {
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    sources = memorySources(adapters: const {});
     library = EmbyLibraryRepository(sources);
     await _source(sources, 'local', MediaSourceKind.localFolder);
   });

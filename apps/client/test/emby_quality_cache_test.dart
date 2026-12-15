@@ -3,12 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/api/emby/emby_client.dart';
-import 'package:reelnest/api/emby/emby_download.dart';
+import 'package:reelnest/api/remote_download.dart';
 import 'package:reelnest/api/emby/emby_quality.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
@@ -24,28 +23,12 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
 import 'support/fake_video_engine.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String value) async {
-    this.value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    value = null;
-  }
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/fixture_http_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -58,7 +41,7 @@ void main() {
   late Directory directory;
   late MediaSource source;
   late IndexedMedia film;
-  final stores = <String, _Store>{};
+  final stores = <String, MemoryCredentialStore>{};
   final video = List<int>.generate(32768, (i) => i % 251);
   final png = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -134,16 +117,13 @@ void main() {
     stores.clear();
     server = EmbyServerFixture();
     await server.start();
-    http = HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http());
+    http = fixtureHttpClient();
     client = EmbyClient(deviceId: 'quality-device', http: http);
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
     source = await connections.connect(
       server.address,
@@ -176,6 +156,130 @@ void main() {
     await sources.close();
     await server.close();
     await directory.delete(recursive: true);
+  });
+
+  test('restricted account keeps original playback and blocks downloads before any bytes', () async {
+    server.policy = {
+      'EnableMediaPlayback': true,
+      'EnableVideoPlaybackTranscoding': false,
+      'EnableAudioPlaybackTranscoding': false,
+      'EnableContentDownloading': false,
+    };
+    final tier = EmbyVideoQuality.options(film).last;
+    final player = PlaybackSession(
+      sources: sources,
+      records: PlaybackRepository(sources.database),
+      emby: connections,
+      createEngine: FakeVideoEngine.new,
+    );
+    try {
+      await player.open(film.identity);
+      expect(player.error, isNull);
+      expect(player.qualityOptions, isEmpty);
+      final restricted = throwsA(
+        isA<EmbyFailure>().having((e) => e.kind, 'kind', EmbyError.restricted),
+      );
+      await expectLater(
+        connections.preparePlayback(film, quality: tier),
+        restricted,
+      );
+      await expectLater(
+        cache.enqueue(film, EmbyVideoQuality.source),
+        restricted,
+      );
+      expect(cache.tasks.value, isEmpty);
+      server.policy = {'EnableMediaPlayback': false};
+      await expectLater(connections.preparePlayback(film), restricted);
+      server.policy = {
+        'EnableMediaPlayback': true,
+        'EnableVideoPlaybackTranscoding': true,
+        'EnableAudioPlaybackTranscoding': true,
+        'EnableContentDownloading': true,
+      };
+      await connections.session(source.id);
+      expect(player.qualityOptions, isNotEmpty);
+      await player.selectQuality(tier);
+      expect(player.quality.id, tier.id);
+      server.policy = {'EnableVideoPlaybackTranscoding': false};
+      await expectLater(
+        connections.preparePlayback(film, quality: tier),
+        restricted,
+      );
+      expect(player.qualityOptions.map((q) => q.id), ['original', tier.id]);
+      await player.selectQuality(EmbyVideoQuality.source);
+      expect(player.quality.original, isTrue);
+      expect(player.qualityOptions, isEmpty);
+    } finally {
+      await player.close();
+      player.dispose();
+    }
+  });
+
+  test(
+    'another window restores restrictions without replacing login credentials',
+    () async {
+      final initial = await stores[source.id]!.read();
+      server.policy = {
+        'EnableContentDownloading': false,
+        'EnableMediaPlayback': false,
+      };
+      await expectLater(
+        connections.preparePlayback(film),
+        throwsA(isA<EmbyFailure>()),
+      );
+      final window = EmbyConnectionRepository(
+        sources: sources,
+        client: Future.value(client),
+        stores: (id) => stores[id]!,
+      );
+      addTearDown(window.dispose);
+      expect((await window.savedPolicy(source.id)).playback, isFalse);
+      server.policy = {'EnableMediaPlayback': true};
+      final resource = await window.preparePlayback(film);
+      expect(resource.policy.canDownload, isFalse);
+      expect((await connections.savedPolicy(source.id)).playback, isTrue);
+      expect(await stores[source.id]!.read(), initial);
+      server.policy = {'EnableVideoPlaybackTranscoding': false};
+      final other = await connections.connect(
+        server.address,
+        'tester',
+        'fixture-only',
+      );
+      expect((await window.savedPolicy(other.id)).canDownload, isTrue);
+      expect((await window.savedPolicy(other.id)).canTranscode, isFalse);
+      expect((await window.savedPolicy(source.id)).canDownload, isFalse);
+    },
+  );
+
+  test('late permission grant cannot replace a newer denial', () async {
+    final first = Completer<void>();
+    final release = Completer<void>();
+    server.override = (request) async {
+      final early = !first.isCompleted;
+      if (early) {
+        first.complete();
+        await release.future;
+      }
+      request.response.write(
+        jsonEncode({
+          'Id': server.userId,
+          'Policy': {'EnableMediaPlayback': early},
+        }),
+      );
+      await request.response.close();
+    };
+    final restricted = throwsA(
+      isA<EmbyFailure>().having((e) => e.kind, 'kind', EmbyError.restricted),
+    );
+    final pending = expectLater(connections.preparePlayback(film), restricted);
+    await first.future.timeout(const Duration(seconds: 3));
+    try {
+      await expectLater(connections.preparePlayback(film), restricted);
+    } finally {
+      release.complete();
+    }
+    await pending;
+    expect((await connections.savedPolicy(source.id)).playback, isFalse);
   });
 
   test('quality planner derives useful tiers, preserves proxy and absolute transcode start', () async {
@@ -312,6 +416,58 @@ void main() {
         }
         expect(await queue.run(() async => 42), 42);
         queue.dispose();
+      },
+    );
+  }
+
+  for (final paused in [false, true]) {
+    test(
+      'quality checkpoint failure restores playback and permits retry (paused=$paused)',
+      () async {
+        final engines = <FakeVideoEngine>[];
+        final player = PlaybackSession(
+          sources: sources,
+          records: PlaybackRepository(sources.database),
+          emby: connections,
+          createEngine: () {
+            final engine = FakeVideoEngine();
+            engines.add(engine);
+            return engine;
+          },
+        );
+        try {
+          await player.open(film.identity);
+          engines.single.emit(position: const Duration(seconds: 20));
+          if (paused) await player.toggle();
+          final target = player.qualityOptions.last;
+          await sources.database.customStatement(
+            "CREATE TRIGGER block_checkpoint BEFORE INSERT ON playback_states BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+          );
+          await player.selectQuality(target);
+          expect(player.saveError, isNotNull);
+          expect(player.engine, same(engines.single));
+          expect(player.quality.original, isTrue);
+          expect(player.clock.playing, !paused);
+          expect(player.clock.position.inSeconds, 20);
+          await sources.database.customStatement(
+            'DROP TRIGGER block_checkpoint',
+          );
+          server.validToken = 'expired';
+          final logins = server.loginCount;
+          await player.selectQuality(target);
+          expect(server.loginCount, logins + 1);
+          expect(player.saveError, isNull);
+          expect(player.quality.id, target.id);
+          expect(player.clock.position.inSeconds, 20);
+          expect(player.clock.playing, !paused);
+          await player.selectQuality(EmbyVideoQuality.source);
+          expect(player.quality.original, isTrue);
+          expect(player.clock.position.inSeconds, 20);
+          expect(player.clock.playing, !paused);
+        } finally {
+          await player.close(discardProgress: true);
+          player.dispose();
+        }
       },
     );
   }
@@ -1248,6 +1404,13 @@ void main() {
     expect(task.state, VideoCacheTaskState.paused);
     expect(await old.exists(), isTrue);
     release.complete();
+    server.policy = {'EnableContentDownloading': false};
+    await connections.session(source.id);
+    await expectLater(cache.resume(task), throwsA(isA<EmbyFailure>()));
+    expect(task.state, VideoCacheTaskState.paused);
+    expect(await old.exists(), isTrue);
+    server.policy = {'EnableContentDownloading': true};
+    await connections.session(source.id);
     await cache.resume(task);
     await waitFor(
       () =>
@@ -1314,7 +1477,7 @@ void main() {
     final file = File(p.join(directory.path, 'partial'));
     await file.writeAsBytes(video.take(100).toList());
     final uri = (await connections.preparePlayback(film)).uri;
-    final result = await streamEmbyDownload(
+    final result = await streamRemoteDownload(
       http,
       uri,
       file,
@@ -1337,7 +1500,7 @@ void main() {
       await r.response.close();
     };
     await expectLater(
-      streamEmbyDownload(http, uri, file, ScanCancellation(), etag: '"old"'),
+      streamRemoteDownload(http, uri, file, ScanCancellation(), etag: '"old"'),
       throwsA(isA<SourceFailure>()),
     );
     expect(await file.length(), 100);
@@ -1633,7 +1796,7 @@ void main() {
     // actual production artwork budget is 24 MiB, without allocating it here.
     final tiny = EmbyClient(
       deviceId: 'bounded',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
+      http: fixtureHttpClient(),
       maxArtworkBytes: 32,
     );
     final release = Completer<void>();
@@ -1675,7 +1838,12 @@ void main() {
       await r.response.close();
     };
     expect(
-      (await streamEmbyDownload(http, uri, file, ScanCancellation())).received,
+      (await streamRemoteDownload(
+        http,
+        uri,
+        file,
+        ScanCancellation(),
+      )).received,
       video.length,
     );
     server.streamHandler = (r) async {
@@ -1685,7 +1853,7 @@ void main() {
       await r.response.close();
     };
     expect(
-      (await streamEmbyDownload(
+      (await streamRemoteDownload(
         http,
         uri,
         file,

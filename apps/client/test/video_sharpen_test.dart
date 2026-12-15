@@ -1,10 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
@@ -17,9 +14,8 @@ import 'package:reelnest/player/mpv_owned_video_filters.dart';
 import 'package:reelnest/player/software_video_colors.dart';
 import 'package:reelnest/player/video_display_settings_engine.dart';
 import 'package:reelnest/player/video_sharpen_engine.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/video_library_fixture.dart';
 import 'support/fake_mpv_video_filters.dart';
 import 'support/fake_video_engine.dart';
 
@@ -255,7 +251,6 @@ void main() {
   );
 
   group('sharpen session and preferences', () {
-    late Directory sandbox;
     late SourceRepository sources;
     late _Preferences preferences;
     late PlaybackSession session;
@@ -276,33 +271,10 @@ void main() {
     setUp(() async {
       engines.clear();
       rejectInitial = false;
-      sandbox = await Directory.systemTemp.createTemp('reelnest-sharpen-');
-      for (final name in ['First.mkv', 'Second.mkv']) {
-        await File(p.join(sandbox.path, name)).writeAsString('fixture');
-      }
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture-volume',
-      );
-      final source = await sources.add(
-        kind: MediaSourceKind.localFolder,
-        name: 'Fixture',
-        location: sandbox.path,
-        minimumFileSize: 0,
-      );
-      await sources.scan(source.id);
-      film = (sourceId: source.id, localId: 'First.mkv');
+      (sources, film) = await indexedVideoPair('reelnest-sharpen-');
       preferences = _Preferences(sources.database);
       session = createSession();
-    });
-    tearDown(() async {
-      await session.close(discardProgress: true);
-      session.dispose();
-      await sources.close();
-      expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
-      expect(p.basename(sandbox.path), startsWith('reelnest-sharpen-'));
-      await sandbox.delete(recursive: true);
+      closeTestPlayerAfterTest(() => session);
     });
     test('persists globally and restores on next film and a new session without moving playback', () async {
       expect(await preferences.sharpenMode, VideoSharpenMode.off);

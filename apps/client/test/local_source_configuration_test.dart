@@ -8,15 +8,14 @@ import 'package:reelnest/features/sources/presentation/add_source_dialog.dart';
 import 'package:reelnest/platform/directory_access.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
 
+import 'support/test_window.dart';
+
 void main() {
   for (final dark in [false, true]) {
     testWidgets(
       'multi-directory selection, cancel and picker error retain draft (dark=$dark)',
       (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = const Size(1088, 720);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetPhysicalSize);
+        setTestWindow(tester, const Size(1088, 720));
         final picker = _Picker();
         SourceDraft? result;
         await tester.pumpWidget(

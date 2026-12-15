@@ -365,9 +365,7 @@ class _BatchMatchStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Semantics(
       key: const ValueKey('tmdb-batch-status'),
       liveRegion: true,
@@ -448,9 +446,7 @@ class _BatchCount extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    ).secondary;
+    final color = SourceSheetPalette.of(context).secondary;
     return Text(
       '$label $value',
       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: color),

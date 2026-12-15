@@ -20,7 +20,7 @@
 - 用户于 2026-10-08 确认：原版远程读取大小限制、缓存提交竞态、重下载丢失旧缓存和 FFmpeg 管道阻塞问题暂不修复旧仓库；迁移对应模块时必须避免重引入，并完成 `docs/design/ORIGINAL_DEFECT_GUARDS.zh-CN.md` 中的回归。功能一致不要求复制已确认的缺陷。
 - 当前开发仓库为 `C:\Users\hzx\workspace\829304\ReelNest`。原 MediaLib 仓库仅作只读参考；不要继续修改或部署此前试验产生的服务端扩展。
 - 项目尚处开发阶段，没有已发布的旧版数据库兼容要求。数据库只维护当前初始表结构，不为开发中间版本添加升级分支、历史 schema 或兼容测试；正式发布后有实际需求再设计升级。不要自动删除本机开发数据。
-- 用户于 2026-10-16 明确授权 Windows 绿色便携存储，优先于原版存储位置一致要求：根目录固定为 `resolvedExecutable.parent`，包含 `log/`、`userdata/library/reelnest.sqlite`、`userdata/credentials/`、`cache/`、`temp/`；不依赖 cwd、不写用户/系统环境变量、不回退 AppData。不可写或路径逃逸必须显示便携存储失败页。Windows 凭据使用当前账户 DPAPI 文件，不用 Credential Manager；换电脑需重新登录。采用空白便携配置，由用户重新添加 Emby；不保留旧配置导入或 schema 迁移兼容。一次性清理旧应用数据已获授权，普通运行不得自动清库；Roaming 下仍有 518 字节旧凭据 `.dat` 需用户手动删除，新版不读取或改写。发行包仅允许 `reelnest.exe`、`*.dll`、`data/`，排除 `log/`、`userdata/`、`cache/`、`temp/`、PDB，不得打包用户登录态。macOS/Linux 保持原平台存储约定，不宣称便携化完成。约束详见 `docs/PROJECT_SCOPE.zh-CN.md`、`docs/DATA_DICTIONARY.zh-CN.md`。
+- 用户于 2026-10-16 明确授权 Windows 绿色便携存储，优先于原版存储位置一致要求：根目录固定为 `resolvedExecutable.parent`，包含 `log/`、`userdata/library/reelnest.sqlite`、`userdata/credentials/`、`cache/`、`temp/`；不依赖 cwd、不写用户/系统环境变量、不回退 AppData。不可写或路径逃逸必须显示便携存储失败页。Windows 凭据使用当前账户 DPAPI 文件，不用 Credential Manager；换电脑需重新登录。采用空白便携配置，由用户重新添加 Emby；不保留旧配置导入或 schema 迁移兼容。一次性清理旧应用数据已获授权，普通运行不得自动清库；Roaming 下仍有 518 字节旧凭据 `.dat` 需用户手动删除，新版不读取或改写。发行包仅允许 `reelnest.exe`、`*.dll`、`data/`，排除 `log/`、`userdata/`、`cache/`、`temp/`、PDB，不得打包用户登录态。macOS/Linux 保持原平台存储约定，不宣称便携化完成。约束详见 `docs/PROJECT_SCOPE.zh-CN.md`、`docs/DATABASE.zh-CN.md`。
 
 详细边界与验收规则见 [项目边界](docs/PROJECT_SCOPE.zh-CN.md)。用户后续明确指令优先于本文。
 

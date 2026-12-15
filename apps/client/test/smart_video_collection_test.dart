@@ -18,6 +18,8 @@ import 'package:reelnest/features/sources/data/url_video_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/storage/library_database.dart';
 
+import 'support/test_database.dart';
+
 final _now = DateTime(2026, 11, 5, 12);
 HomeVideo _video({
   String type = 'movie',
@@ -307,10 +309,7 @@ void main() {
     late ProviderContainer container;
     late SmartVideoCollectionRepository repository;
     setUp(() async {
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      sources = memorySources();
       await _source(sources, 'local');
       container = ProviderContainer(
         overrides: [sourceRepositoryProvider.overrideWithValue(sources)],

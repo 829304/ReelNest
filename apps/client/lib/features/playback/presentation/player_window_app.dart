@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../platform/player_window_gateway.dart'
+    show hasNativePlayerWindowButtons;
 import '../../../player/media_kit_video_engine.dart';
 import '../../../player/playback_diagnostics.dart';
 import '../../../player/video_engine.dart';
@@ -191,7 +192,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     await windowManager.setPreventClose(true);
     await windowManager.setTitleBarStyle(
       TitleBarStyle.hidden,
-      windowButtonVisibility: Platform.isMacOS,
+      windowButtonVisibility: hasNativePlayerWindowButtons,
     );
     await widget.window.setWindowMethodHandler((call) async {
       if (call.method == 'play') {

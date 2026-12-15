@@ -18,6 +18,10 @@ jobs:
         working-directory: apps/client
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Report Dart code metrics
+        working-directory: .
+        continue-on-error: true
+        run: python3 scripts/code-metrics.py >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
       - run: dart format --output=none --set-exit-if-changed lib test

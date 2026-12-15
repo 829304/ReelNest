@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/library_health.dart';
@@ -18,8 +17,9 @@ import 'package:reelnest/features/health/domain/video_health_evaluator.dart';
 import 'package:reelnest/features/metadata/domain/metadata_supplement_state.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/preference_store.dart';
+
+import 'support/test_database.dart';
 
 class _DirectoryAdapter implements SourceAdapter {
   @override
@@ -68,7 +68,7 @@ void main() {
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('reelnest-maintenance-');
     sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {MediaSourceKind.localFolder: _DirectoryAdapter()},
       identityLookup: (_) async => 'fixture-volume',
     );

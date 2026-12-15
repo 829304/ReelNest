@@ -6,6 +6,10 @@ import '../widgets/app_sheet.dart';
 /// AppTheme.swift / AppColors.ResolvedColorSet; other presets migrate separately.
 class SourceSheetPalette {
   SourceSheetPalette(this.dark);
+
+  SourceSheetPalette.of(BuildContext context)
+    : this(Theme.of(context).brightness == Brightness.dark);
+
   final bool dark;
   static Color _mix(Color a, Color b, double fraction) =>
       Color.lerp(a, b, fraction)!;

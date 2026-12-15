@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,23 +5,18 @@ import 'package:reelnest/domain/automatic_scan_interval.dart';
 import 'package:reelnest/features/settings/presentation/automatic_scan_settings.dart';
 import 'package:reelnest/features/sources/application/automatic_scan_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/preference_store.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
+
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 void main() {
   testWidgets('automatic scan menu loads and saves every original interval', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(760, 520);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    final repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    setTestWindow(tester, const Size(760, 520));
+    final repository = memorySources(adapters: const {});
     addTearDown(repository.close);
     await repository.database.writePreference(
       AutomaticScanSettings.preferenceKey,
@@ -72,14 +66,8 @@ void main() {
   testWidgets('automatic scan menu remains usable at compact desktop width', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(420, 520);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    final repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    setTestWindow(tester, const Size(420, 520));
+    final repository = memorySources(adapters: const {});
     addTearDown(repository.close);
     await tester.pumpWidget(
       ProviderScope(

@@ -13,11 +13,11 @@ abstract interface class DirectoryAccess {
 
 class DesktopDirectoryAccess implements DirectoryAccess {
   @override
-  bool get supported => Platform.isWindows || Platform.isLinux;
+  bool get supported =>
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
   @override
-  String get unavailableReason =>
-      Platform.isMacOS ? 'macOS 目录的持久访问授权尚待接入。' : '此平台的文件授权入口尚待接入，暂不能添加目录。';
+  String get unavailableReason => '此平台的文件授权入口尚待接入，暂不能添加目录。';
 
   @override
   Future<String?> choose() async {

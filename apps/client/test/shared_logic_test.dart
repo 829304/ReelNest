@@ -1,17 +1,17 @@
 import 'dart:async';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/application/async_tasks.dart';
 import 'package:reelnest/domain/media_source.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/preference_store.dart';
+
+import 'support/test_database.dart';
 
 void main() {
   test(
     'raw preferences preserve empty/whitespace, delete null and roll back',
     () async {
-      final db = LibraryDatabase(NativeDatabase.memory());
+      final db = memoryLibraryDatabase();
       addTearDown(db.close);
       await db.writePreference('key', ' ');
       expect(await db.preferenceValue('key'), ' ');

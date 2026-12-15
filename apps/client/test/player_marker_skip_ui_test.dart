@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -12,10 +11,9 @@ import 'package:reelnest/features/playback/presentation/player_basic_settings.da
 import 'package:reelnest/features/playback/presentation/player_visuals.dart';
 import 'package:reelnest/features/playback/presentation/video_player_page.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -33,11 +31,7 @@ void main() {
     sandbox = await Directory.systemTemp.createTemp('reelnest-marker-skip-ui-');
     await File(p.join(sandbox.path, 'Film.mkv'))
         .writeAsString('marker skip fixture');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture-volume',
-    );
+    sources = localMemorySources(volume: 'fixture-volume');
     final source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'Test',

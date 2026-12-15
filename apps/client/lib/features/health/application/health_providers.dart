@@ -65,6 +65,8 @@ final rawLibraryHealthProvider = FutureProvider<LibraryHealthSnapshot>((
         (await repository.inventory(), await health.detailMetadataRows()),
   );
   cancellation.check();
+  await repository.directoryGrants?.restore(inventory.sources);
+  cancellation.check();
   final detailGaps = await readDetailGaps(detailRows);
   cancellation.check();
   return VideoHealthEvaluator(evaluator).evaluate(

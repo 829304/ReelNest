@@ -5,6 +5,8 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../api/emby/emby_quality.dart';
+import '../../../application/async_tasks.dart';
+import '../../../domain/media_order.dart';
 import '../../../domain/media_source.dart';
 import '../../../platform/network_status.dart';
 import '../../playback/data/player_preferences_repository.dart';
@@ -36,21 +38,17 @@ class EmbyOfflineRepository {
   final DateTime Function() now;
   final Future<bool> Function() wifiAvailable;
   final state = ValueNotifier<OfflineState>(const OfflineState());
-  Future<void> _operations = Future.value();
+  final _operations = SerialTaskQueue();
   Future<void>? _disposing;
   StreamSubscription<void>? _changes;
   Timer? _wake, _deadline, _networkTimer;
   bool _started = false, _disposed = false;
   final _plans = <MediaIdentity, String>{};
 
-  Future<T> _serial<T>(Future<T> Function() action) {
-    final next = _operations.then((_) {
-      if (_disposed) throw const SourceFailure('自动缓存已关闭。');
-      return action();
-    });
-    _operations = next.then<void>((_) {}, onError: (Object _) {});
-    return next;
-  }
+  Future<T> _serial<T>(Future<T> Function() action) => _operations.run(() {
+    if (_disposed) throw const SourceFailure('自动缓存已关闭。');
+    return action();
+  });
 
   Future<void> start() {
     if (_disposed || _started) return Future.value();
@@ -143,6 +141,12 @@ class EmbyOfflineRepository {
     if (!source.kind.isRemoteVideoSource) {
       throw const SourceFailure('这个系列没有可缓存的远程剧集。');
     }
+    if (source.kind.isEmbyCompatible) {
+      (await cache.connections.savedPolicy(source.id)).requireAccess(
+        caching: true,
+        transcode: qualityId != null && qualityId != 'original',
+      );
+    }
     final series = item.isSeries
         ? item
         : item.parentId == null
@@ -164,19 +168,7 @@ class EmbyOfflineRepository {
                   e.item.remote != null,
             )
             .toList()
-          ..sort(
-            (a, b) =>
-                (a.item.seasonNumber ?? 0).compareTo(
-                      b.item.seasonNumber ?? 0,
-                    ) ==
-                    0
-                ? (a.item.episodeNumber ?? 0).compareTo(
-                    b.item.episodeNumber ?? 0,
-                  )
-                : (a.item.seasonNumber ?? 0).compareTo(
-                    b.item.seasonNumber ?? 0,
-                  ),
-          );
+          ..sort((a, b) => compareEpisodeNumbers(a.item, b.item));
     if (episodes.isEmpty) throw const SourceFailure('这个系列没有可缓存的远程剧集。');
     final threshold = await PlayerPreferencesRepository(sources.database)
         .watchedThreshold;
@@ -207,11 +199,7 @@ class EmbyOfflineRepository {
       createdAt: existing?.createdAt ?? timestamp,
       updatedAt: timestamp,
     );
-    await _write(rule);
-    _plans.remove(rule.series);
-    await _publish();
-    sources.traceChanged();
-    request(delay: const Duration(milliseconds: 80));
+    await _saveRule(rule);
     return rule;
   });
 
@@ -255,6 +243,10 @@ class EmbyOfflineRepository {
   }) => _serial(() async {
     final old = (await rules()).where((r) => r.series == series).firstOrNull;
     if (old == null) return;
+    if (pause == false) {
+      (await cache.connections.savedPolicy(series.sourceId))
+          .requireAccess(caching: true, transcode: old.qualityId != null);
+    }
     final timestamp = now().toUtc();
     final rule = OfflineSubscription(
       id: old.id,
@@ -279,21 +271,27 @@ class EmbyOfflineRepository {
       createdAt: old.createdAt,
       updatedAt: timestamp,
     );
+    await _saveRule(rule);
+  });
+
+  Future<void> _saveRule(OfflineSubscription rule) async {
     await _write(rule);
+    await _ruleChanged(rule.series);
+    request(delay: const Duration(milliseconds: 80));
+  }
+
+  Future<void> _ruleChanged(MediaIdentity series) async {
     _plans.remove(series);
     await _publish();
     sources.traceChanged();
-    request(delay: const Duration(milliseconds: 80));
-  });
+  }
 
   Future<void> stop(MediaIdentity series) => _serial(() async {
     await sources.database.customStatement(
       'DELETE FROM video_offline_subscriptions WHERE source_id=? AND series_id=?',
       [series.sourceId, series.localId],
     );
-    _plans.remove(series);
-    await _publish();
-    sources.traceChanged();
+    await _ruleChanged(series);
     // Stopping a subscription does not remove completed copies or cancel jobs.
   });
 
@@ -324,14 +322,7 @@ class EmbyOfflineRepository {
         if (_disposed) return;
         final cached = (await cache.entries()).map((c) => c.identity).toSet();
         final queued = cache.tasks.value.values
-            .where(
-              (t) => [
-                VideoCacheTaskState.queued,
-                VideoCacheTaskState.downloading,
-                VideoCacheTaskState.saving,
-                VideoCacheTaskState.paused,
-              ].contains(t.state),
-            )
+            .where((task) => task.active)
             .map((t) => t.item.identity)
             .toSet();
         final threshold = await PlayerPreferencesRepository(sources.database)
@@ -344,6 +335,16 @@ class EmbyOfflineRepository {
             final snapshot = snapshots[rule.series.sourceId] ??=
                 await EmbyLibraryRepository(sources)
                     .snapshot(rule.series.sourceId);
+            if (snapshot.source.kind.isEmbyCompatible) {
+              final policy = await cache.connections.savedPolicy(
+                rule.series.sourceId,
+              );
+              if (!policy.canDownload ||
+                  (rule.qualityId != null && !policy.canTranscode)) {
+                _plans.remove(rule.series);
+                continue;
+              }
+            }
             final episodes = snapshot.entries
                 .where((e) => e.item.parentId == rule.series.localId)
                 .toList();
@@ -376,11 +377,7 @@ class EmbyOfflineRepository {
             for (final entry in candidates) {
               if (_disposed) return;
               final item = entry.item;
-              final quality =
-                  EmbyVideoQuality.options(item)
-                      .where((q) => q.id == rule.qualityId)
-                      .firstOrNull ??
-                  EmbyVideoQuality.source;
+              final quality = EmbyVideoQuality.resolve(item, rule.qualityId);
               await cache.enqueue(item, quality);
               queued.add(item.identity);
             }
@@ -412,7 +409,7 @@ class EmbyOfflineRepository {
     _deadline?.cancel();
     _networkTimer?.cancel();
     await _changes?.cancel();
-    await _operations;
+    await _operations.pending;
     state.dispose();
   }
 }

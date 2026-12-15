@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
-import '../../home/data/home_search_worker.dart';
+import 'video_library_filter_worker.dart';
 
 import '../data/emby_library_repository.dart';
 import '../domain/emby_library.dart';
@@ -83,13 +83,5 @@ final embyVideoResultsProvider = FutureProvider.autoDispose
             .toList();
       }
       final settings = query.settings;
-      // Original defers search/filter work for large snapshots. Isolates receive
-      // display models only, never a repository, credential, or HTTP client.
-      if (scoped.length > 180) {
-        return runHomeSearchWorker(
-          () => filterVideoLibrary(scoped, settings, threshold),
-          cancellation,
-        );
-      }
-      return filterVideoLibrary(scoped, settings, threshold);
+      return filterLibraryEntries(scoped, settings, threshold, cancellation);
     });

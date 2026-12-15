@@ -7,8 +7,11 @@ import 'package:xml/xml.dart';
 import 'package:crypto/crypto.dart';
 
 import '../../domain/media_source.dart';
+import '../remote_response_reader.dart';
 import '../../domain/remote_media_metadata.dart';
-import '../emby/emby_client.dart';
+import '../remote_media_client.dart';
+import '../remote_media_models.dart';
+import '../remote_download.dart';
 import '../emby/emby_detail.dart';
 import '../emby/emby_item.dart';
 import '../emby/emby_playback.dart';
@@ -18,16 +21,18 @@ import 'plex_item.dart';
 
 /// Plex protocol adapter for the shared remote-video data pipeline. No Emby
 /// endpoint, authentication scheme or streaming URL is used by this adapter.
-class PlexClient extends EmbyClient {
+class PlexClient implements RemoteMediaClient {
   PlexClient({
-    required super.deviceId,
-    super.http,
-    super.timeout,
-    super.maxResponseBytes,
-    super.maxArtworkBytes,
+    required this.deviceId,
+    HttpClient? http,
+    this.timeout = const Duration(seconds: 15),
+    this.maxResponseBytes = 4 * 1024 * 1024,
+    this.maxArtworkBytes = 24 * 1024 * 1024,
     Uri? accountEndpoint,
-  }) : _plexHttp = http ?? HttpClient(),
+  }) : _downloadHttp = http ?? HttpClient(),
+       _plexHttp = http ?? HttpClient(),
        _accountEndpoint = _accountUrl(accountEndpoint) {
+    _downloadHttp.connectionTimeout = timeout;
     _plexHttp.connectionTimeout = timeout;
   }
   static Uri _accountUrl(Uri? testEndpoint) {
@@ -44,6 +49,11 @@ class PlexClient extends EmbyClient {
     return testEndpoint;
   }
 
+  final String deviceId;
+  final Duration timeout;
+  final int maxResponseBytes;
+  final int maxArtworkBytes;
+  final HttpClient _downloadHttp;
   final HttpClient _plexHttp;
   // Fixed official realm in production. Injection is only for loopback tests;
   // never obtain this URL from the configured PMS or its responses.
@@ -201,11 +211,12 @@ class PlexClient extends EmbyClient {
   }
 
   @override
-  Future<void> validate(
+  Future<RemoteMediaPolicy> validate(
     EmbySession session, {
     ScanCancellation? cancellation,
   }) async {
     await libraries(session, cancellation: cancellation);
+    return session.policy;
   }
 
   @override
@@ -520,16 +531,6 @@ class PlexClient extends EmbyClient {
   }
 
   @override
-  EmbyPlaybackResource playbackResource(
-    EmbySession session,
-    RemoteMediaMetadata item, {
-    bool audio = false,
-    EmbyVideoQuality quality = EmbyVideoQuality.source,
-    Duration start = Duration.zero,
-    String? playSessionId,
-  }) => throw const SourceFailure('Plex 必须先读取媒体文件信息。');
-
-  @override
   Future<EmbyPlaybackResource> preparePlayback(
     EmbySession session,
     RemoteMediaMetadata item, {
@@ -699,13 +700,13 @@ class PlexClient extends EmbyClient {
   }) async {
     cancellation?.check();
     HttpClientRequest? active;
-    StreamIterator<List<int>>? reader;
+    final reader = RemoteResponseReader();
     var expired = false;
     final stopped = Completer<Uint8List>();
     void stop(Object error) {
       expired = true;
       active?.abort();
-      unawaited(reader?.cancel());
+      unawaited(reader.cancel());
       if (!stopped.isCompleted) stopped.completeError(error);
     }
 
@@ -776,23 +777,12 @@ class PlexClient extends EmbyClient {
             status: response.statusCode,
           );
         }
-        final limit = maxBytes ?? maxResponseBytes;
-        if (response.contentLength > limit) {
-          await response.take(0).drain<void>();
-          throw const EmbyFailure(EmbyError.tooLarge, 'Plex 响应超过安全读取上限。');
-        }
-        final bytes = BytesBuilder(copy: false);
-        reader = StreamIterator<List<int>>(response);
-        while (await reader!.moveNext()) {
-          cancellation?.check();
-          final chunk = reader!.current;
-          if (bytes.length + chunk.length > limit) {
-            throw const EmbyFailure(EmbyError.tooLarge, 'Plex 响应超过安全读取上限。');
-          }
-          bytes.add(chunk);
-        }
-        cancellation?.check();
-        return bytes.takeBytes();
+        return reader.read(
+          response,
+          limit: maxBytes ?? maxResponseBytes,
+          cancellation: cancellation,
+          tooLarge: const EmbyFailure(EmbyError.tooLarge, 'Plex 响应超过安全读取上限。'),
+        );
       }
       throw const EmbyFailure(EmbyError.response, 'Plex 重定向次数过多。');
     }
@@ -811,9 +801,25 @@ class PlexClient extends EmbyClient {
       timer.cancel();
       unlisten?.call();
       active?.abort();
-      await reader?.cancel();
+      await reader.cancel();
     }
   }
+
+  @override
+  Future<RemoteDownloadProgress> download(
+    EmbyPlaybackResource resource,
+    File destination,
+    ScanCancellation cancellation, {
+    String? etag,
+    void Function(RemoteDownloadProgress)? onProgress,
+  }) => streamRemoteDownload(
+    _downloadHttp,
+    resource.uri,
+    destination,
+    cancellation,
+    etag: etag,
+    onProgress: onProgress,
+  );
 
   @override
   void close() {
@@ -821,6 +827,6 @@ class PlexClient extends EmbyClient {
     _showCounts.clear();
     _pageLimits.clear();
     _plexHttp.close(force: true);
-    super.close();
+    if (!identical(_downloadHttp, _plexHttp)) _downloadHttp.close(force: true);
   }
 }

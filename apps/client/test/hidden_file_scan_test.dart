@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -8,8 +7,10 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/hidden_file_access.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:win32/win32.dart';
+
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
 
 void main() {
   late Directory root;
@@ -22,7 +23,7 @@ void main() {
   }
 
   SourceRepository store(FileSourceAdapter adapter) => SourceRepository(
-    database: LibraryDatabase(NativeDatabase.memory()),
+    database: memoryLibraryDatabase(),
     adapters: {MediaSourceKind.localFolder: adapter},
   );
 
@@ -34,12 +35,12 @@ void main() {
   );
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('reelnest-hidden-test-');
+    root = await testTempRoot.createTemp('reelnest-hidden-test-');
     repository = store(FileSourceAdapter());
   });
   tearDown(() async {
     await repository.close();
-    final temp = p.normalize(Directory.systemTemp.absolute.path);
+    final temp = p.normalize(await Directory.systemTemp.resolveSymbolicLinks());
     final target = p.normalize(root.absolute.path);
     if (!p.isWithin(temp, target) ||
         !p.basename(target).startsWith('reelnest-hidden-test-')) {
@@ -114,12 +115,32 @@ void main() {
     }
   }, skip: !Platform.isWindows);
 
+  test('macOS hidden flags apply to full and incremental scans', () async {
+    final movie = await media('hidden.mp4');
+    final child = await media('folder/child.mp4');
+    await media('visible.mp4');
+    final mark = await Process.run('/usr/bin/chflags', [
+      'hidden',
+      movie.path,
+      child.parent.path,
+    ]);
+    expect(mark.exitCode, 0, reason: mark.stderr.toString());
+    final source = await add();
+    await repository.scan(source.id);
+    expect((await repository.browse(source.id)).total, 1);
+    await repository.scan(source.id, changedPaths: {movie.path, child.path});
+    expect((await repository.browse(source.id)).total, 1);
+    await repository.updateSettings(source.id, ignoreHidden: false);
+    await repository.scan(source.id);
+    expect((await repository.browse(source.id)).total, 3);
+  }, skip: !Platform.isMacOS);
+
   test('native hidden lookup reports missing paths instead of treating them as visible', () async {
     await expectLater(
       hiddenFilePaths([p.join(root.path, 'missing.mp4')]),
       throwsA(isA<FileSystemException>()),
     );
-  }, skip: !Platform.isWindows);
+  }, skip: !Platform.isWindows && !Platform.isMacOS);
 
   test(
     'attribute failure preserves prior index and successful scan timestamp',

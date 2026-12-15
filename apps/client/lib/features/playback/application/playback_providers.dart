@@ -8,7 +8,7 @@ import '../../../domain/media_source.dart';
 import '../../music/application/music_providers.dart';
 import '../../sources/application/source_providers.dart';
 import '../data/playback_repository.dart';
-import '../domain/playback_record.dart';
+import '../../../domain/playback_record.dart';
 import '../domain/transient_playback_target.dart';
 import '../domain/external_player_settings.dart';
 import '../data/external_player_settings_repository.dart';

@@ -5,13 +5,14 @@ import 'package:reelnest/domain/automatic_scan_interval.dart';
 import 'package:reelnest/features/sources/application/automatic_source_scanner.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
 
 void main() {
   late Directory root;
@@ -25,10 +26,10 @@ void main() {
   }
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('reelnest-incremental-');
+    root = await testTempRoot.createTemp('reelnest-incremental-');
     identity = 'stable-volume';
     repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
       identityLookup: (_) async => identity,
     );
@@ -172,7 +173,7 @@ void main() {
 
   test('hidden ancestors and directory links cannot introduce media', () async {
     final hidden = await file('.hidden/A.mkv');
-    final external = await Directory.systemTemp.createTemp(
+    final external = await testTempRoot.createTemp(
       'reelnest-incremental-external-',
     );
     final link = Link(p.join(root.path, 'linked'));

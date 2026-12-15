@@ -116,9 +116,7 @@ class _Ring extends StatelessWidget {
   final Color tint;
   @override
   Widget build(BuildContext context) {
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     return Semantics(
       container: true,
       label: '$title $value $note',

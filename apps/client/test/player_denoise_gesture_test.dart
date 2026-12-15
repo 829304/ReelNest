@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -14,10 +13,10 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/mpv_owned_video_filters.dart';
 import 'package:reelnest/player/video_denoise_engine.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_mpv_video_filters.dart';
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _DenoiseEngine extends FakeVideoEngine implements VideoDenoiseEngine {
   @override
@@ -107,7 +106,7 @@ void main() {
       final directory = await Directory.systemTemp.createTemp(
         'reelnest-denoise-',
       );
-      final database = LibraryDatabase(NativeDatabase.memory());
+      final database = memoryLibraryDatabase();
       final sources = SourceRepository(
         database: database,
         adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},

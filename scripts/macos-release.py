@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Build and verify a local ReelNest macOS Release from any working directory."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CLIENT = ROOT / "apps/client"
+FLUTTER = ROOT / ".fvm/flutter_sdk/bin/flutter"
+APP = CLIENT / "build/macos/Build/Products/Release/ReelNest.app"
+FRAMEWORK = Path("Contents/Frameworks/App.framework")
+BUNDLE = "io.github.user829304.reelnest"
+
+
+def run(*args, **options):
+    return subprocess.run(args, cwd=CLIENT, check=True, **options)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def permissions(app):
+    data = run("codesign", "-d", "--entitlements", "-", "--xml", app, stdout=subprocess.PIPE)
+    # Use the raw plist rather than codesign's human-readable dump.
+    return plistlib.loads(data.stdout)
+
+
+def check_signature(app, repair):
+    # Level 1 reports the modified nested path used by the repair guard.
+    args = ["codesign", "--verify", "--deep", "--strict", "--verbose=1", app]
+    result = subprocess.run(args, capture_output=True, text=True)
+    if result.returncode:
+        errors = [line for line in result.stderr.splitlines() if not line.startswith("--")]
+        print(result.stderr, file=sys.stderr)
+        expected = [f"{app}: nested code is modified or invalid",
+                    f"file modified: {app / FRAMEWORK}"]
+        if not repair or errors != expected:
+            raise SystemExit("Signature check failed. No changes made to the signature.")
+        info = run("codesign", "-dvv", app, capture_output=True, text=True).stderr.splitlines()
+        if "Signature=adhoc" not in info or f"Identifier={BUNDLE}" not in info:
+            raise SystemExit("Refusing to change a non-local signature.")
+        run("codesign", "--verify", "--strict", app / FRAMEWORK)
+        before = permissions(app)
+        run("codesign", "--force", "--sign", "-",
+            "--preserve-metadata=identifier,entitlements,flags,runtime", app)
+        if permissions(app) != before:
+            raise SystemExit("Signing changed entitlements.")
+        run(*args, capture_output=True)
+    values = permissions(app)
+    for key in ("app-sandbox", "network.client", "files.user-selected.read-write",
+                "files.bookmarks.app-scope"):
+        if values.get("com.apple.security." + key) is not True:
+            raise SystemExit("Missing entitlement: " + key)
+    return values
+
+
+def smoke(entitlements):
+    # Reuse only this dedicated smoke-test container. Never open the user's app.
+    identifier = BUNDLE + ".qa.releasesmoke"
+    with tempfile.TemporaryDirectory(prefix="reelnest-smoke-") as tmp:
+        copy = Path(tmp).resolve() / "ReelNestSmoke.app"
+        run("ditto", APP, copy)
+        plist = copy / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info["CFBundleIdentifier"] = identifier
+        plist.write_bytes(plistlib.dumps(info))
+        grants = copy.parent / "entitlements.plist"
+        grants.write_bytes(plistlib.dumps(entitlements))
+        run("codesign", "--force", "--sign", "-", "--identifier", identifier,
+            "--entitlements", grants, copy)
+        if check_signature(copy, False) != entitlements:
+            raise SystemExit("Smoke copy has different entitlements.")
+        if digest(copy / FRAMEWORK / "App") != digest(APP / FRAMEWORK / "App"):
+            raise SystemExit("Smoke copy has different AOT code.")
+        run("swift", ROOT / "scripts/macos-smoke.swift", copy, identifier, timeout=90)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="Use cached pub packages")
+    parser.add_argument("--smoke", action="store_true", help="Launch an isolated copy")
+    parser.add_argument("--repair-adhoc", action="store_true",
+                        help="Repair only a stale local App.framework seal")
+    args = parser.parse_args()
+    if sys.platform != "darwin" or not FLUTTER.is_file():
+        raise SystemExit("Requires macOS and .fvm/flutter_sdk (see docs/DEVELOPMENT.zh-CN.md).")
+    version = json.loads(run(FLUTTER, "--version", "--machine", stdout=subprocess.PIPE).stdout)
+    if version["frameworkVersion"] != json.loads((ROOT / ".fvmrc").read_text())["flutter"]:
+        raise SystemExit("Flutter SDK does not match .fvmrc")
+    run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if args.offline else []))
+    run("ruby", "macos/test/media_kit_viewport_test.rb")
+    run(FLUTTER, "build", "macos", "--release", "--no-pub")
+    info = plistlib.loads((APP / "Contents/Info.plist").read_bytes())
+    if info["CFBundleIdentifier"] != BUNDLE:
+        raise SystemExit("Unexpected product bundle identifier")
+    grants = check_signature(APP, args.repair_adhoc)
+    print(APP, version["frameworkVersion"], info["CFBundleShortVersionString"], flush=True)
+    run("lipo", "-archs", APP / "Contents/MacOS/ReelNest")
+    for file in [APP / "Contents/MacOS/ReelNest", APP / FRAMEWORK / "App"]:
+        print("SHA256", digest(file), file.relative_to(APP), flush=True)
+    if args.smoke:
+        smoke(grants)
+
+
+if __name__ == "__main__":
+    main()

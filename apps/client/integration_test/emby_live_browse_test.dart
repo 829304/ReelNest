@@ -2,8 +2,6 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
@@ -13,6 +11,7 @@ import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/secure_credential_store.dart';
+import 'package:reelnest/platform/emby_device.dart';
 import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
 
@@ -39,9 +38,6 @@ void main() {
   testWidgets(
     'saved Emby: cold first page, actor works and series on an isolated index',
     (tester) async {
-      final previousPlatform = debugDefaultTargetPlatformOverride;
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = previousPlatform);
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(body: Center(child: Text('Emby 连接验证'))),
@@ -69,29 +65,28 @@ void main() {
             .where((s) => s.kind == MediaSourceKind.emby)
             .toList();
         expect(configured, isNotEmpty, reason: '请先在正式应用中登录 Emby；测试不会创建或清除登录。');
-        final keys = (await const FlutterSecureStorage().readAll()).keys;
-        final embyKeys = keys.where(
-          (key) => key.startsWith('io.github.user829304.reelnest.emby.source.'),
-        );
-        debugPrint(
-          'LIVE_STORAGE platform=${defaultTargetPlatform.name} keys=${keys.length} embyKeys=${embyKeys.length}',
-        );
-        final available = <({MediaSource source, String raw})>[];
+        // Use the same per-source backend as the app, including macOS Keychain.
+        // Stop as soon as we can test one source. Never enumerate other secrets.
+        ({MediaSource source, String raw})? available;
         for (final candidate in configured) {
           final stored = await SecureCredentialStore(
             key: 'io.github.user829304.reelnest.emby.source.${candidate.id}',
           ).read();
-          if (stored != null) available.add((source: candidate, raw: stored));
+          if (stored != null) {
+            available = (source: candidate, raw: stored);
+            break;
+          }
         }
         debugPrint(
-          'LIVE_EMBY_CONFIGURED sources=${configured.length} saved=${available.length}',
+          'LIVE_EMBY_CONFIGURED platform=${Platform.operatingSystem} sources=${configured.length} found=${available != null}',
         );
-        expect(available, isNotEmpty, reason: '已配置来源均没有可读取的登录凭据。');
-        final saved = available.first.source;
-        final raw = available.first.raw;
+        if (available == null) fail('已配置来源均没有可读取的登录凭据。');
+        final saved = available.source;
+        final raw = available.raw;
         final credential = _TransientCredential(raw);
         client = EmbyClient(
           deviceId: await embyDeviceIdentity(existing.database),
+          deviceName: await embyDeviceName(),
         );
         final source = await sources.add(
           sourceId: saved.id,

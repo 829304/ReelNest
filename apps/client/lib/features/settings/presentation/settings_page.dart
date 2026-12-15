@@ -84,9 +84,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   Widget build(BuildContext context) {
     super.build(context);
     final mode = ref.watch(appearanceProvider);
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return ColoredBox(
       color: palette.page,
       child: FocusTraversalGroup(
@@ -236,9 +234,7 @@ class _AppearanceSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final labels = {
       ThemeMode.system: '跟随系统',
       ThemeMode.light: '浅色',

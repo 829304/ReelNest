@@ -1,12 +1,13 @@
 import 'dart:async';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/features/home/application/home_layout_provider.dart';
 import 'package:reelnest/features/home/data/home_layout_repository.dart';
 import 'package:reelnest/features/home/domain/home_layout.dart';
 import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 class ControlledLayoutRepository extends HomeLayoutRepository {
   ControlledLayoutRepository(super.database);
@@ -120,7 +121,7 @@ void main() {
     late LibraryDatabase database;
     late HomeLayoutRepository repository;
     setUp(() {
-      database = LibraryDatabase(NativeDatabase.memory());
+      database = memoryLibraryDatabase();
       repository = HomeLayoutRepository(database);
     });
     tearDown(() => database.close());
@@ -169,7 +170,7 @@ void main() {
     late ControlledLayoutRepository repository;
     late ProviderContainer container;
     setUp(() {
-      database = LibraryDatabase(NativeDatabase.memory());
+      database = memoryLibraryDatabase();
       repository = ControlledLayoutRepository(database);
       container = ProviderContainer(
         overrides: [homeLayoutRepositoryProvider.overrideWithValue(repository)],

@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -14,12 +13,12 @@ import 'package:reelnest/features/playback/data/video_screenshot_store.dart';
 import 'package:reelnest/features/playback/domain/video_screenshot.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_screenshot_engine.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/pictures_directory.dart';
 import 'package:reelnest/storage/runtime_storage_paths.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -128,11 +127,10 @@ void main() {
 
   late Directory sandbox;
   setUp(
-    () async =>
-        sandbox = await Directory.systemTemp.createTemp('reelnest-screenshot-'),
+    () async => sandbox = await testTempRoot.createTemp('reelnest-screenshot-'),
   );
   tearDown(() async {
-    expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, sandbox.path), isTrue);
     expect(p.basename(sandbox.path), startsWith('reelnest-screenshot-'));
     await sandbox.delete(recursive: true);
   });
@@ -246,11 +244,7 @@ void main() {
       for (final name in ['First.mkv', 'Second.mkv']) {
         await File(p.join(sandbox.path, name)).writeAsString('fixture');
       }
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture',
-      );
+      sources = localMemorySources(volume: 'fixture');
       final source = await sources.add(
         kind: MediaSourceKind.localFolder,
         name: 'Test',

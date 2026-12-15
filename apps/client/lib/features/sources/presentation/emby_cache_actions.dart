@@ -56,7 +56,14 @@ class EmbyCacheActions extends ConsumerWidget {
         : [item];
     final ids = candidates.map((c) => c.identity).toSet();
     final entries = cached.where((c) => ids.contains(c.identity)).toList();
-    final options = EmbyVideoQuality.options(candidates.firstOrNull ?? item);
+    final policy = item.remote == null
+        ? null
+        : ref.watch(remotePolicyProvider(item.identity.sourceId)).asData?.value;
+    final downloadEnabled =
+        this.downloadEnabled && policy?.canDownload != false;
+    final options = !downloadEnabled || policy?.canTranscode == false
+        ? const <EmbyVideoQuality>[]
+        : EmbyVideoQuality.options(candidates.firstOrNull ?? item);
     return ValueListenableBuilder(
       valueListenable: repository.tasks,
       builder: (context, tasks, _) {
@@ -69,7 +76,9 @@ class EmbyCacheActions extends ConsumerWidget {
               VideoCacheTaskState.paused,
               VideoCacheTaskState.saving,
             ].contains(task.state);
-        final unavailable = disabledReason ?? '此视频不支持离线缓存';
+        final unavailable =
+            disabledReason ??
+            (policy?.canDownload == false ? '当前账号没有缓存权限' : '此视频不支持离线缓存');
         final title = item.isSeries && entries.isNotEmpty
             ? '${entries.length == candidates.length ? '已缓存' : '部分缓存'} ${entries.length}/${candidates.length} 集'
             : active
@@ -216,7 +225,11 @@ class EmbyCacheActions extends ConsumerWidget {
             ),
             EmbyOfflineMenu(item: item, compact: compact),
             if (active) ...[
-              if (task.state != VideoCacheTaskState.saving)
+              if (task.state != VideoCacheTaskState.saving &&
+                  (task.state != VideoCacheTaskState.paused ||
+                      (downloadEnabled &&
+                          (task.quality.original ||
+                              policy?.canTranscode != false))))
                 IconButton(
                   tooltip: task.state == VideoCacheTaskState.paused
                       ? '继续缓存'

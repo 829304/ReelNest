@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../player/video_playback_stats.dart';
 import 'player_visuals.dart';
+import 'player_info_fields.dart';
 
 /// Low-frequency, read-only mpv statistics shown inside playback information.
 /// The parent owns sampling; this widget only formats the latest snapshot.
@@ -22,6 +23,9 @@ class PlayerRealtimeStatsPanel extends StatelessWidget {
   final bool playing;
   final bool available;
   final PlayerPalette palette;
+
+  Widget _row(String title, IconData icon, String value) =>
+      playerInfoRow(palette, title, icon, value);
 
   @override
   Widget build(BuildContext context) => Column(
@@ -118,7 +122,9 @@ class PlayerRealtimeStatsPanel extends StatelessWidget {
   String get _forwardCache {
     final bytes = stats.forwardCacheBytes;
     final seconds = stats.forwardCacheSeconds;
-    final byteText = bytes == null || bytes < 0 ? '--' : _formatBytes(bytes);
+    final byteText = bytes == null || bytes < 0
+        ? '--'
+        : formatPlayerBytes(bytes);
     final durationText = seconds == null || !seconds.isFinite || seconds < 0
         ? '--'
         : '约 ${seconds.toStringAsFixed(1)} s';
@@ -158,74 +164,6 @@ class PlayerRealtimeStatsPanel extends StatelessWidget {
     final clean = value.replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
     return clean.length <= maximum ? clean : '${clean.substring(0, maximum)}…';
   }
-
-  String _formatBytes(int value) {
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    var number = value.toDouble();
-    var unit = 0;
-    while (number >= 1024 && unit < units.length - 1) {
-      number /= 1024;
-      unit++;
-    }
-    final digits = number >= 100 || unit == 0
-        ? 0
-        : number >= 10
-        ? 1
-        : 2;
-    return '${number.toStringAsFixed(digits)} ${units[unit]}';
-  }
-
-  Widget _row(String title, IconData icon, String value) => Row(
-    spacing: 10,
-    children: [
-      SizedBox(
-        width: 112,
-        child: Row(
-          spacing: 7,
-          children: [
-            SizedBox(
-              width: 20,
-              child: Icon(icon, size: 14, color: palette.secondary),
-            ),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: palette.secondary,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      Expanded(
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 29),
-          alignment: Alignment.centerLeft,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: palette.choiceFill,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: palette.rowStroke, width: .7),
-          ),
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: palette.primary,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ),
-    ],
-  );
 }
 
 class _StateBadge extends StatelessWidget {

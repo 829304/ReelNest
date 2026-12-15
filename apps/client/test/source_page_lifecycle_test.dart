@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,11 +16,11 @@ import 'package:reelnest/features/sources/presentation/emby_video_library_page.d
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
 import 'package:reelnest/features/sources/presentation/local_media_detail_page.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 class _DelayedSources extends SourceRepository {
-  _DelayedSources()
-    : super(database: LibraryDatabase(NativeDatabase.memory()), adapters: {});
+  _DelayedSources() : super(database: memoryLibraryDatabase(), adapters: {});
 
   Completer<void>? pending;
   Object? failure;

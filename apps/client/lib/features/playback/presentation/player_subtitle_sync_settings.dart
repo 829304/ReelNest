@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../application/playback_session.dart';
 import '../domain/video_subtitle_settings.dart';
 import 'player_visuals.dart';
+import 'player_setting_controls.dart';
 
 const _keepSubtitleFont = Object();
 
@@ -33,9 +34,9 @@ class PlayerSyncSettings extends StatelessWidget {
             title: '音频延迟',
             icon: Icons.volume_up_outlined,
             palette: palette,
-            control: _AdjustmentControls(
+            control: PlayerAdjustmentControls(
               value: _delayText(timing.audioDelay),
-              valueKey: const ValueKey('audio-delay-value'),
+
               palette: palette,
               onDecrease: () => unawaited(
                 session.audioDelay(
@@ -55,9 +56,9 @@ class PlayerSyncSettings extends StatelessWidget {
             title: '字幕延迟',
             icon: Icons.closed_caption_outlined,
             palette: palette,
-            control: _AdjustmentControls(
+            control: PlayerAdjustmentControls(
               value: _delayText(timing.subtitleDelay),
-              valueKey: const ValueKey('subtitle-delay-value'),
+
               palette: palette,
               onDecrease: () => unawaited(
                 session.subtitleDelay(
@@ -77,9 +78,9 @@ class PlayerSyncSettings extends StatelessWidget {
             title: '字幕大小',
             icon: Icons.format_size_rounded,
             palette: palette,
-            control: _AdjustmentControls(
+            control: PlayerAdjustmentControls(
               value: '${(timing.subtitleScale * 100).round()}%',
-              valueKey: const ValueKey('subtitle-scale-value'),
+
               palette: palette,
               onDecrease: () => unawaited(
                 session.subtitleScale(
@@ -99,9 +100,9 @@ class PlayerSyncSettings extends StatelessWidget {
             title: '字幕位置',
             icon: Icons.format_line_spacing_rounded,
             palette: palette,
-            control: _AdjustmentControls(
+            control: PlayerAdjustmentControls(
               value: '${timing.subtitlePosition.round()}%',
-              valueKey: const ValueKey('subtitle-position-value'),
+
               palette: palette,
               onDecrease: () => unawaited(
                 session.subtitlePosition(
@@ -260,9 +261,9 @@ class PlayerSubtitleStyleSettings extends StatelessWidget {
                 title: '描边',
                 icon: Icons.border_color_outlined,
                 palette: palette,
-                control: _AdjustmentControls(
+                control: PlayerAdjustmentControls(
                   value: style.borderSize.toStringAsFixed(1),
-                  valueKey: const ValueKey('subtitle-border-value'),
+
                   palette: palette,
                   onDecrease: () => adjustBorder(-.5),
                   onReset: () => update(borderSize: 3),
@@ -389,104 +390,6 @@ class _SettingsRow extends StatelessWidget {
   );
 }
 
-class _AdjustmentControls extends StatelessWidget {
-  const _AdjustmentControls({
-    required this.value,
-    required this.valueKey,
-    required this.palette,
-    required this.onDecrease,
-    required this.onReset,
-    required this.onIncrease,
-    required this.keyPrefix,
-  });
-
-  final String value;
-  final Key valueKey;
-  final PlayerPalette palette;
-  final VoidCallback onDecrease;
-  final VoidCallback onReset;
-  final VoidCallback onIncrease;
-  final String keyPrefix;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    spacing: 6,
-    children: [
-      _SmallButton(
-        key: ValueKey('$keyPrefix-decrease'),
-        tooltip: '减少',
-        icon: Icons.remove_rounded,
-        palette: palette,
-        onPressed: onDecrease,
-      ),
-      Container(
-        key: valueKey,
-        width: 72,
-        height: 26,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: palette.choiceFill,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: palette.rowStroke, width: .8),
-        ),
-        child: Text(
-          value,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: palette.primary,
-          ),
-        ),
-      ),
-      _SmallButton(
-        key: ValueKey('$keyPrefix-reset'),
-        tooltip: '恢复默认',
-        icon: Icons.refresh_rounded,
-        palette: palette,
-        onPressed: onReset,
-      ),
-      _SmallButton(
-        key: ValueKey('$keyPrefix-increase'),
-        tooltip: '增加',
-        icon: Icons.add_rounded,
-        palette: palette,
-        onPressed: onIncrease,
-      ),
-    ],
-  );
-}
-
-class _SmallButton extends StatelessWidget {
-  const _SmallButton({
-    required this.tooltip,
-    required this.icon,
-    required this.palette,
-    required this.onPressed,
-    super.key,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final PlayerPalette palette;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: 26,
-    child: PlayerControlSurface(
-      palette: palette,
-      enabled: true,
-      child: IconButton(
-        tooltip: tooltip,
-        padding: EdgeInsets.zero,
-        onPressed: onPressed,
-        icon: Icon(icon, size: 14, color: palette.primary),
-      ),
-    ),
-  );
-}
-
 class _ChoiceGroup<T> extends StatelessWidget {
   const _ChoiceGroup({
     required this.values,
@@ -565,31 +468,7 @@ class _SettingToggle extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     toggled: value,
     button: true,
-    child: InkWell(
-      onTap: () => onChanged(!value),
-      borderRadius: BorderRadius.circular(11),
-      child: Container(
-        width: 40,
-        height: 22,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: value ? palette.selectedFill : palette.choiceFill,
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: palette.rowStroke, width: .8),
-        ),
-        child: Align(
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: Container(
-            width: 16,
-            height: 16,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-            ),
-          ),
-        ),
-      ),
-    ),
+    child: playerSwitch(palette, value, onChanged),
   );
 }
 

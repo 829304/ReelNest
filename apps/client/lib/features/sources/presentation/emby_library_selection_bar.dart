@@ -30,9 +30,7 @@ class EmbyLibrarySelectionBar extends StatelessWidget {
   final ValueChanged<double?> onRating;
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final enabled = count > 0 && !busy;
     Widget button(String title, VoidCallback? action) => SizedBox(
       height: 30,

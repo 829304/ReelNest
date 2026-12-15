@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -17,7 +16,8 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/application/public_video_library_providers.dart';
 import 'package:reelnest/features/sources/data/url_video_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 void main() {
   late SourceRepository sources;
@@ -107,10 +107,7 @@ void main() {
   }
 
   setUp(() async {
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     home = HomeRepository(sources);
     prefs = VideoPreferencesRepository(sources);
     local = await source('local', file: true);

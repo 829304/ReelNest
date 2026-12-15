@@ -52,7 +52,14 @@ class EmbyOfflineMenu extends ConsumerWidget {
         ref.watch(embyCacheCandidatesProvider(series)).asData?.value ?? [];
     if (candidates.isEmpty) return const SizedBox.shrink();
     final repository = ref.watch(embyOfflineProvider);
-    final qualities = EmbyVideoQuality.options(candidates.first);
+    final permissions = ref
+        .watch(remotePolicyProvider(series.sourceId))
+        .asData
+        ?.value;
+    final allowed = permissions?.canDownload != false;
+    final qualities = permissions?.canTranscode == false
+        ? const <EmbyVideoQuality>[]
+        : EmbyVideoQuality.options(candidates.first);
     return ValueListenableBuilder(
       valueListenable: repository.state,
       builder: (context, state, _) {
@@ -126,9 +133,10 @@ class EmbyOfflineMenu extends ConsumerWidget {
           return result;
         }
 
+        if (!allowed && rule == null) return const SizedBox.shrink();
         final children = <Widget>[
-          ...presets(null),
-          if (qualities.length > 1) ...[
+          if (allowed) ...presets(null),
+          if (allowed && qualities.length > 1) ...[
             const Divider(),
             SubmenuButton(
               menuChildren: [
@@ -142,14 +150,18 @@ class EmbyOfflineMenu extends ConsumerWidget {
             ),
           ],
           if (rule != null) ...[
-            const Divider(),
-            action(
-              rule.paused(DateTime.now()) ? '继续自动缓存' : '暂停 7 天',
-              () => repository.update(
-                series,
-                pause: !rule.paused(DateTime.now()),
+            if (allowed) const Divider(),
+            if (!rule.paused(DateTime.now()) ||
+                (allowed &&
+                    (rule.qualityId == null ||
+                        permissions?.canTranscode != false)))
+              action(
+                rule.paused(DateTime.now()) ? '继续自动缓存' : '暂停 7 天',
+                () => repository.update(
+                  series,
+                  pause: !rule.paused(DateTime.now()),
+                ),
               ),
-            ),
             SubmenuButton(
               menuChildren: [
                 for (final policy in OfflineNetwork.values)
@@ -248,9 +260,7 @@ class _OfflineLimitSheetState extends State<OfflineLimitSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () =>

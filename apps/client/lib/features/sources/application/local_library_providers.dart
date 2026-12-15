@@ -3,11 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../domain/media_source.dart';
 import '../../home/application/home_providers.dart';
 import '../../home/data/home_repository.dart';
-import '../../home/data/home_search_worker.dart';
+import 'video_library_filter_worker.dart';
 import '../../home/domain/home_snapshot.dart';
 import '../../playback/data/playback_repository.dart';
 import '../data/source_repository.dart';
-import '../domain/emby_library.dart';
+import '../../../domain/video_library.dart';
 import 'emby_providers.dart';
 import 'source_providers.dart';
 
@@ -59,13 +59,12 @@ final localVideoLibraryResultsProvider = FutureProvider.autoDispose
             )
             .toList(growable: false);
       }
-      if (entries.length > 180) {
-        return runHomeSearchWorker(
-          () => filterVideoLibrary(entries, query.settings, threshold),
-          cancellation,
-        );
-      }
-      return filterVideoLibrary(entries, query.settings, threshold);
+      return filterLibraryEntries(
+        entries,
+        query.settings,
+        threshold,
+        cancellation,
+      );
     });
 
 /// Music/private sources are retained until their dedicated modules take over.

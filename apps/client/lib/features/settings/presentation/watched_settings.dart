@@ -63,9 +63,7 @@ class _WatchedSettingsState extends ConsumerState<WatchedSettings> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return AppSettingsSection(
       title: '视频播放与缓存',
       subtitle: '设置视频启动方式、观看规则和离线缓存。',

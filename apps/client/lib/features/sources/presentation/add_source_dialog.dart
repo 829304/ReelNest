@@ -121,9 +121,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final theme = Theme.of(context);
     return Theme(
       data: theme.copyWith(
@@ -339,9 +337,7 @@ class _LocalSourcePolicyStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Column(
       key: const ValueKey('local-source-policy-content'),
       crossAxisAlignment: CrossAxisAlignment.stretch,

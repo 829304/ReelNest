@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -10,9 +9,9 @@ import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/presentation/video_player_page.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_engine.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _NetworkPlaybackSession extends PlaybackSession {
   _NetworkPlaybackSession(
@@ -165,10 +164,7 @@ void main() {
     tester,
   ) async {
     Future<bool> render({required bool http}) async {
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final sources = memorySources();
       final fake = FakeVideoEngine();
       final session = _NetworkPlaybackSession(
         fake,
@@ -210,10 +206,7 @@ void main() {
   testWidgets(
     'page speed HUD follows auto-hide, wakes on mouse, and samples do not extend it',
     (tester) async {
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final sources = memorySources();
       final fake = FakeVideoEngine();
       final session = _NetworkPlaybackSession(fake, sources);
       const identity = (sourceId: 'emby', localId: 'remote-film');

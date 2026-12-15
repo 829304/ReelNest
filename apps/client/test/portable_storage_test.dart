@@ -12,6 +12,8 @@ import 'package:reelnest/storage/runtime_storage_paths.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/player/playback_diagnostics.dart';
 
+import 'support/test_directories.dart';
+
 Future<Link> _directoryAlias(String path, String target) async {
   if (!Platform.isWindows) return Link(path).create(target);
   // Directory junctions do not require Windows symbolic-link privileges.
@@ -42,12 +44,11 @@ void main() {
   );
   late Directory sandbox;
   setUp(
-    () async => sandbox = await Directory.systemTemp.createTemp(
-      'reelnest-portable-test-',
-    ),
+    () async =>
+        sandbox = await testTempRoot.createTemp('reelnest-portable-test-'),
   );
   tearDown(() async {
-    expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, sandbox.path), isTrue);
     expect(p.basename(sandbox.path), startsWith('reelnest-portable-test-'));
     await sandbox.delete(recursive: true);
   });
@@ -86,24 +87,29 @@ void main() {
   test(
     'database and default diagnostics use the injected portable directory',
     () async {
-      final paths = RuntimeStoragePaths.current;
-      final db = LibraryDatabase.open();
-      await db.customSelect('SELECT 1').get();
-      await db.close();
-      expect(
-        await File(
-          p.join((await paths.support()).path, 'library', 'reelnest.sqlite'),
-        ).exists(),
-        isTrue,
-      );
-      final logs = PlaybackDiagnostics(writerId: '123-456');
-      logs.begin().event('portable_test');
-      await logs.close();
-      expect(
-        await File(p.join((await paths.logs()).path, 'playback-123-456.jsonl'))
-            .exists(),
-        isTrue,
-      );
+      final paths = RuntimeStoragePaths(root: sandbox, portable: true);
+      await paths.prepare();
+      await runZoned(() async {
+        expect(RuntimeStoragePaths.current, same(paths));
+        final db = LibraryDatabase.open();
+        await db.customSelect('SELECT 1').get();
+        await db.close();
+        expect(
+          await File(
+            p.join((await paths.support()).path, 'library', 'reelnest.sqlite'),
+          ).exists(),
+          isTrue,
+        );
+        final logs = PlaybackDiagnostics(writerId: '123-456');
+        logs.begin().event('portable_test');
+        await logs.close();
+        expect(
+          await File(
+            p.join((await paths.logs()).path, 'playback-123-456.jsonl'),
+          ).exists(),
+          isTrue,
+        );
+      }, zoneValues: {RuntimeStoragePaths.zoneKey: paths});
     },
   );
 

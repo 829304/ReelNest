@@ -8,6 +8,7 @@ import '../application/playback_session.dart';
 import '../domain/video_display_settings.dart';
 import 'player_realtime_stats_panel.dart';
 import 'player_visuals.dart';
+import 'player_info_fields.dart';
 
 /// PlayerView's centered playback information sheet. It only renders metadata
 /// already available to the shared playback session; unavailable values stay
@@ -99,6 +100,9 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
     _statsResourceKey = resourceKey;
     _statsSampler.bind(engine, resourceKey: resourceKey);
   }
+
+  Widget _row(String title, IconData icon, String value) =>
+      playerInfoRow(widget.palette, title, icon, value);
 
   @override
   Widget build(BuildContext context) {
@@ -246,7 +250,7 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
                 _row(
                   '文件大小',
                   Icons.storage_rounded,
-                  item.bytes > 0 ? _formatBytes(item.bytes) : '未知',
+                  item.bytes > 0 ? formatPlayerBytes(item.bytes) : '未知',
                 ),
                 _row(
                   '封装 / 码率',
@@ -314,58 +318,6 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
     );
   }
 
-  Widget _row(String title, IconData icon, String value) => Row(
-    spacing: 10,
-    children: [
-      SizedBox(
-        width: 112,
-        child: Row(
-          spacing: 7,
-          children: [
-            SizedBox(
-              width: 20,
-              child: Icon(icon, size: 14, color: widget.palette.secondary),
-            ),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: widget.palette.secondary,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      Expanded(
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 29),
-          alignment: Alignment.centerLeft,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: widget.palette.choiceFill,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: widget.palette.rowStroke, width: .7),
-          ),
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: widget.palette.primary,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ),
-    ],
-  );
-
   String _selectedTrack(List<VideoTrack> tracks, int? id, String fallback) {
     for (final track in tracks) {
       if (track.id == id || track.selected) return track.displayName;
@@ -390,22 +342,6 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
       return '${value.round()}x';
     }
     return '${value.toStringAsFixed(2)}x';
-  }
-
-  String _formatBytes(int value) {
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    var number = value.toDouble();
-    var unit = 0;
-    while (number >= 1024 && unit < units.length - 1) {
-      number /= 1024;
-      unit++;
-    }
-    final digits = number >= 100 || unit == 0
-        ? 0
-        : number >= 10
-        ? 1
-        : 2;
-    return '${number.toStringAsFixed(digits)} ${units[unit]}';
   }
 
   String _containerAndBitrate({String? container, int? bitrate}) {

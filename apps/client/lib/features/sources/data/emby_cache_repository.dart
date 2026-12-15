@@ -1,14 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../api/emby/emby_quality.dart';
-import '../../../api/emby/emby_download.dart';
+import '../../../api/remote_download.dart';
 import '../../../api/emby/emby_subtitle.dart';
 import '../../../application/async_tasks.dart';
 import '../../../domain/media_source.dart';
@@ -17,11 +15,14 @@ import '../../../storage/preference_store.dart';
 import '../../../storage/runtime_storage_paths.dart';
 import '../../playback/data/player_preferences_repository.dart';
 import 'artwork_decode_queue.dart';
+import 'remote_artwork_cache.dart';
 import 'emby_connection_repository.dart';
 import 'source_repository.dart';
 import 'url_video_download.dart';
 import 'url_video_repository.dart';
 import '../domain/url_video.dart';
+
+export 'remote_artwork_cache.dart' show ArtworkPriority;
 
 enum VideoCacheTaskState {
   queued,
@@ -32,8 +33,6 @@ enum VideoCacheTaskState {
   failed,
   cancelled,
 }
-
-enum ArtworkPriority { background, visible, detail }
 
 typedef VideoCacheMaintenance = ({
   int staleRecords,
@@ -109,48 +108,28 @@ class EmbyCacheRepository {
   final int maxImageBytes, maxImageFiles;
   final Future<void> Function()? beforePublish;
   final tasks = ValueNotifier<Map<MediaIdentity, VideoCacheTask>>({});
-  final _shutdown = ScanCancellation();
-  final _imageStages = <String, String>{};
+  late final _artworkCache = RemoteArtworkCache(
+    database: sources.database,
+    connections: connections,
+    decodes: decodes,
+    imageRoot: imageRoot,
+    writeLock: _writeLock,
+    validFilename: _token,
+    maxImageBytes: maxImageBytes,
+    maxImageFiles: maxImageFiles,
+  );
   void Function(String phase, int milliseconds)? _shutdownProgress;
   void _checkOpen() {
     if (_disposed) throw const ScanCancelled();
   }
 
-  Future<T> _imageStage<T>(
-    String key,
-    String phase,
-    Future<T> Function() work,
-  ) async {
-    final previous = _imageStages[key];
-    _imageStages[key] = phase;
-    final watch = Stopwatch()..start();
-    try {
-      return await work();
-    } finally {
-      if (previous == null) {
-        _imageStages.remove(key);
-      } else {
-        _imageStages[key] = previous;
-      }
-      if (_disposed) {
-        _shutdownProgress?.call('artwork_$phase', watch.elapsedMilliseconds);
-      }
-    }
-  }
-
-  final _images = <String, Future<Uint8List>>{};
   final _queue = <VideoCacheTask>[];
   bool _draining = false, _disposed = false;
-  final _imageWaiters = <({String key, Completer<void> ready})>[];
-  @visibleForTesting
-  int get queuedArtworkCount => _imageWaiters.length;
-  final _imagePriorities = <String, ArtworkPriority>{};
-  int? _lastImageSweep;
-  int _imageActive = 0;
-  final _imageCancellations = <ScanCancellation>{};
-  final _imageFailures = <String, ({int until, int attempts})>{};
   int _now() => DateTime.now().toUtc().millisecondsSinceEpoch;
   Future<Directory> imageRoot() => _root('ArtworkCache');
+  @visibleForTesting
+  int get queuedArtworkCount => _artworkCache.queuedCount;
+
   Future<Directory> videoRoot() async {
     return _root(
       'VideoCache',
@@ -240,288 +219,18 @@ class EmbyCacheRepository {
     int? width,
     int revision = 0,
     ArtworkPriority priority = ArtworkPriority.visible,
-  }) {
-    if (_disposed) return Future.error(const ScanCancelled());
-    // Successful source sync/detail refresh supplies a persisted timestamp.
-    // Separate generations also prevent a late old request replacing new art;
-    // old generations remain subject to the same global LRU budget.
-    final key = jsonEncode([
-      sourceId,
-      itemId,
-      backdrop,
-      index,
-      width ?? (backdrop ? 1280 : 700),
-      revision,
-    ]);
-    if (priority.index > (_imagePriorities[key]?.index ?? -1)) {
-      _imagePriorities[key] = priority;
-    }
-    return _images.putIfAbsent(
-      key,
-      () => _artwork(key, sourceId, itemId, backdrop, index, width)
-          .whenComplete(() {
-            _images.remove(key);
-            _imagePriorities.remove(key);
-          }),
-    );
-  }
+  }) => _artworkCache.artwork(
+    sourceId,
+    itemId,
+    backdrop: backdrop,
+    index: index,
+    width: width,
+    revision: revision,
+    priority: priority,
+  );
 
-  Future<Uint8List> _artwork(
-    String key,
-    String sourceId,
-    String itemId,
-    bool backdrop,
-    int index,
-    int? width,
-  ) async {
-    _checkOpen();
-    Directory? root;
-    var replacing = false;
-    try {
-      root = await _imageStage(key, "disk_root", imageRoot);
-      _checkOpen();
-      final row = await sources.database
-          .customSelect(
-            'SELECT * FROM artwork_disk_cache WHERE cache_key = ?',
-            variables: [Variable(key)],
-          )
-          .getSingleOrNull();
-      _checkOpen();
-      if (row != null && _token(row.read<String>('filename'))) {
-        replacing = true;
-        final file = File(p.join(root!.path, row.read<String>('filename')));
-        if (await FileSystemEntity.type(file.path, followLinks: false) ==
-                FileSystemEntityType.file &&
-            await file.length() <= 24 * 1024 * 1024) {
-          _checkOpen();
-          final bytes = await _imageStage(key, "disk_read", file.readAsBytes);
-          _checkOpen();
-          await _imageStage(key, "disk_validate", () => _validateImage(bytes));
-          _checkOpen();
-          await sources.database.customStatement(
-            'UPDATE artwork_disk_cache SET accessed_at = ? WHERE cache_key = ?',
-            [_now(), key],
-          );
-          return bytes;
-        }
-      }
-    } on ScanCancelled {
-      rethrow;
-    } catch (_) {
-      /* A corrupt/missing disk copy can be fetched again. */
-    }
-    _checkOpen();
-    if ((_imageFailures[key]?.until ?? 0) > _now()) {
-      throw const SourceFailure('封面暂不可用，请稍后重试。');
-    }
-    if (_imageActive >= 4) {
-      final waiter = Completer<void>();
-      _imageWaiters.add((key: key, ready: waiter));
-      await waiter.future;
-    } else {
-      _imageActive++;
-    }
-    final cancellation = ScanCancellation();
-    _imageCancellations.add(cancellation);
-    try {
-      if (_disposed) throw const ScanCancelled();
-      final bytes = await _imageStage(
-        key,
-        "network",
-        () => connections
-            .artwork(
-              sourceId,
-              itemId,
-              backdrop: backdrop,
-              index: index,
-              maxWidth: width,
-              cancellation: cancellation,
-            )
-            .timeout(
-              const Duration(seconds: 14),
-              onTimeout: () {
-                cancellation.cancel();
-                throw const SourceFailure('封面读取超时。');
-              },
-            ),
-      );
-      _checkOpen();
-      await _imageStage(key, "network_validate", () => _validateImage(bytes));
-      _checkOpen();
-      _imageFailures.remove(key);
-      if (root != null) {
-        // UUID paths and a manifest replace avoid authenticated URLs on disk.
-        final filename = newEmbyIdentity();
-        final file = File(p.join(root.path, filename));
-        final temporary = File('${file.path}.part');
-        try {
-          await _imageStage(key, "file_write", () async {
-            // Allocate the temporary file under the same lock as empty-folder
-            // cleanup, then release the lock before writing the image bytes.
-            final output = await sources.database.transaction(() async {
-              await _writeLock();
-              _checkOpen();
-              await imageRoot();
-              return temporary.open(mode: FileMode.write);
-            });
-            try {
-              await output.writeFrom(bytes);
-              await output.flush();
-            } finally {
-              await output.close();
-            }
-          });
-          _checkOpen();
-          await _imageStage(
-            key,
-            "publish",
-            () => sources.database.transaction(() async {
-              await _writeLock();
-              _checkOpen();
-              await temporary.rename(file.path);
-              await sources.database.customStatement(
-                '''
-              INSERT INTO artwork_disk_cache(cache_key,source_id,filename,bytes,accessed_at)
-              VALUES(?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET
-                filename=excluded.filename,bytes=excluded.bytes,accessed_at=excluded.accessed_at
-            ''',
-                [key, sourceId, filename, bytes.length, _now()],
-              );
-              await _imageStage(
-                key,
-                "prune",
-                () => _pruneImages(root!, force: replacing),
-              );
-            }),
-          );
-        } catch (_) {
-          if (await temporary.exists()) await temporary.delete();
-          if (await file.exists()) await file.delete();
-        }
-      }
-      return bytes;
-    } catch (_) {
-      if (!_disposed) {
-        final attempts = ((_imageFailures[key]?.attempts ?? 0) + 1).clamp(1, 6);
-        if (_imageFailures.length >= 6000) _imageFailures.clear();
-        _imageFailures[key] = (
-          until: _now() + (30000 * (1 << (attempts - 1))).clamp(30000, 600000),
-          attempts: attempts,
-        );
-      }
-      rethrow;
-    } finally {
-      _imageCancellations.remove(cancellation);
-      if (_imageWaiters.isNotEmpty) {
-        // Stable order within a priority; visible detail images overtake queued
-        // posters. Reusing a queued image also promotes that same request.
-        var next = 0;
-        for (var i = 1; i < _imageWaiters.length; i++) {
-          if ((_imagePriorities[_imageWaiters[i].key]?.index ?? 0) >
-              (_imagePriorities[_imageWaiters[next].key]?.index ?? 0)) {
-            next = i;
-          }
-        }
-        _imageWaiters.removeAt(next).ready.complete();
-      } else {
-        _imageActive--;
-      }
-    }
-  }
-
-  Future<void> _validateImage(Uint8List bytes) => decodes.run(() async {
-    _checkOpen();
-    if (bytes.length > 24 * 1024 * 1024) throw const SourceFailure('封面过大。');
-    final codec = await ui.instantiateImageCodec(
-      bytes,
-      // Validate the encoded frame without allocating a second poster-sized
-      // bitmap. The display pipeline performs the actual sized decode.
-      targetWidth: 1,
-      targetHeight: 1,
-    );
-    try {
-      _checkOpen();
-      final frame = await codec.getNextFrame();
-      frame.image.dispose();
-    } finally {
-      codec.dispose();
-    }
-  }, cancellation: _shutdown);
-
-  Future<void> _pruneImages(Directory root, {bool force = false}) async {
-    if (_disposed) return;
-    // Keep the exact budget, but don't enumerate thousands of files while
-    // holding the database write lock after every downloaded thumbnail.
-    final size = await sources.database
-        .customSelect(
-          'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM artwork_disk_cache',
-        )
-        .getSingle();
-    if (!force &&
-        size.read<int>('count') <= maxImageFiles &&
-        size.read<int>('bytes') <= maxImageBytes &&
-        _lastImageSweep != null &&
-        _now() - _lastImageSweep! < 60000) {
-      return;
-    }
-    final rows = await sources.database
-        .customSelect(
-          'SELECT * FROM artwork_disk_cache ORDER BY accessed_at DESC',
-        )
-        .get();
-    var bytes = 0, count = 0;
-    for (final row in rows) {
-      if (_disposed) return;
-      bytes += row.read<int>('bytes');
-      count++;
-      if (bytes <= maxImageBytes && count <= maxImageFiles) continue;
-      await sources.database.customStatement(
-        'DELETE FROM artwork_disk_cache WHERE cache_key = ?',
-        [row.read<String>('cache_key')],
-      );
-    }
-    final kept =
-        (await sources.database
-                .customSelect('SELECT filename FROM artwork_disk_cache')
-                .get())
-            .map((r) => r.read<String>('filename'))
-            .toSet();
-    if (_disposed) return;
-    await for (final file in root.list(followLinks: false)) {
-      if (_disposed) return;
-      if (file is File &&
-          _token(p.basename(file.path)) &&
-          !kept.contains(p.basename(file.path))) {
-        try {
-          await file.delete();
-        } on FileSystemException {
-          /* Retry later. */
-        }
-      }
-    }
-    _lastImageSweep = _now();
-  }
-
-  Future<void> prewarm(Iterable<IndexedMedia> items, {int revision = 0}) async {
-    // One background worker leaves three download slots for current pages.
-    // Same key/size as visible posters, so foreground requests can reuse work.
-    final iterator = items.where((i) => i.posterPath != null).iterator;
-    await Future.wait(
-      List.generate(1, (_) async {
-        while (!_disposed && iterator.moveNext()) {
-          final item = iterator.current;
-          try {
-            await artwork(
-              item.identity.sourceId,
-              item.posterPath!,
-              revision: revision,
-              priority: ArtworkPriority.background,
-            );
-          } catch (_) {}
-        }
-      }),
-    );
-  }
+  Future<void> prewarm(Iterable<IndexedMedia> items, {int revision = 0}) =>
+      _artworkCache.prewarm(items, revision: revision);
 
   /// A manifest record may outlive a disconnected or damaged cache file. Read
   /// without touching its volume so playback can distinguish a cache miss.
@@ -604,18 +313,13 @@ class EmbyCacheRepository {
       'global.videoCacheDirectoryPath',
     );
     final root = await videoRoot();
-    final list = await entries();
-    var bytes = 0;
-    for (final entry in list) {
-      bytes += await _bundleBytes(root, entry.bundle);
-    }
+    final usage = await _storageSummary(root);
     return (
       path: root.path,
       custom: custom,
-      limit: await PlayerPreferencesRepository(sources.database)
-          .number('videoCacheSizeLimitGB', 0),
-      bytes: bytes,
-      count: list.length,
+      limit: usage.limit,
+      bytes: usage.bytes,
+      count: usage.count,
     );
   }
 
@@ -695,6 +399,11 @@ class EmbyCacheRepository {
       item.identity.sourceId,
       includeCounts: false,
     );
+    if (source.kind.isEmbyCompatible) {
+      (await connections.savedPolicy(source.id))
+          .requireAccess(caching: true, transcode: !quality.original);
+      _checkOpen();
+    }
     final urlSource = source.kind == MediaSourceKind.url;
     if (urlSource &&
         !UrlVideoPolicy.isCacheable(
@@ -713,21 +422,10 @@ class EmbyCacheRepository {
         continue;
       }
       final current = tasks.value[candidate.identity];
-      if (current != null &&
-          [
-            VideoCacheTaskState.queued,
-            VideoCacheTaskState.downloading,
-            VideoCacheTaskState.saving,
-            VideoCacheTaskState.paused,
-          ].contains(current.state)) {
-        continue;
-      }
+      if (current?.active == true) continue;
       final selected = urlSource
           ? EmbyVideoQuality.source
-          : EmbyVideoQuality.options(candidate)
-                    .where((q) => q.id == quality.id)
-                    .firstOrNull ??
-                EmbyVideoQuality.source;
+          : EmbyVideoQuality.resolve(candidate, quality.id);
       final task = VideoCacheTask(candidate, selected);
       tasks.value = {...tasks.value, candidate.identity: task};
       _queue.add(task);
@@ -798,7 +496,7 @@ class EmbyCacheRepository {
       task.state = VideoCacheTaskState.downloading;
       _notify();
       var lastProgress = 0;
-      void progress(EmbyDownloadProgress progress) {
+      void progress(RemoteDownloadProgress progress) {
         task.received = progress.received;
         task.expected = progress.expected;
         task.etag = progress.etag;
@@ -929,11 +627,7 @@ class EmbyCacheRepository {
       if (root != null && task.state != VideoCacheTaskState.paused) {
         try {
           if (!published) await _removeBundle(root, task.token);
-          await _removeBundle(root, task.token, staging: true);
-          await sources.database.customStatement(
-            'DELETE FROM video_cache_staging WHERE token=?',
-            [task.token],
-          );
+          await _discardStaging(root, task.token);
         } catch (_) {
           /* Recognizable staging/orphans can be maintained later. */
         }
@@ -978,6 +672,15 @@ class EmbyCacheRepository {
   Future<void> resume(VideoCacheTask task) async {
     await task.work;
     if (task.state != VideoCacheTaskState.paused || _disposed) return;
+    if (task.item.remote != null) {
+      (await connections.savedPolicy(task.item.identity.sourceId))
+          .requireAccess(caching: true, transcode: !task.quality.original);
+      if (task.state != VideoCacheTaskState.paused ||
+          _disposed ||
+          task.cancellationCancelled) {
+        return;
+      }
+    }
     task.pauseRequested = false;
     task.cancellationCancelled = false;
     task.cancellation = ScanCancellation();
@@ -996,17 +699,20 @@ class EmbyCacheRepository {
     task.heartbeat?.cancel();
     task.heartbeat = null;
     try {
-      await _removeBundle(
-        task.rootPath == null ? await videoRoot() : Directory(task.rootPath!),
-        task.token,
-        staging: true,
-      );
-      await sources.database.customStatement(
-        'DELETE FROM video_cache_staging WHERE token=?',
-        [task.token],
-      );
+      final root = task.rootPath == null
+          ? await videoRoot()
+          : Directory(task.rootPath!);
+      await _discardStaging(root, task.token);
     } catch (_) {}
     _notify();
+  }
+
+  Future<void> _discardStaging(Directory root, String token) async {
+    await _removeBundle(root, token, staging: true);
+    await sources.database.customStatement(
+      'DELETE FROM video_cache_staging WHERE token=?',
+      [token],
+    );
   }
 
   Future<void> maintenance({
@@ -1340,11 +1046,16 @@ class EmbyCacheRepository {
     return removed;
   }
 
-  Future<({int count, int bytes, double limit})> storageSummary() async {
+  Future<({int count, int bytes, double limit})> storageSummary() =>
+      _storageSummary(null);
+
+  Future<({int count, int bytes, double limit})> _storageSummary(
+    Directory? directory,
+  ) async {
     final list = await entries();
     var bytes = 0;
     if (list.isNotEmpty) {
-      final root = await videoRoot();
+      final root = directory ?? await videoRoot();
       for (final entry in list) {
         bytes += await _bundleBytes(root, entry.bundle);
       }
@@ -1364,24 +1075,16 @@ class EmbyCacheRepository {
 
   Future<void> _dispose() async {
     _disposed = true;
-    for (final phase in _imageStages.values.toList()) {
-      _shutdownProgress?.call('pending_$phase', 0);
-    }
-    _shutdown.cancel();
+    _artworkCache.beginShutdown(_shutdownProgress);
     if (_ownsDecodes) decodes.dispose();
     final shutdownWatch = Stopwatch()..start();
-    for (final token in _imageCancellations) {
-      token.cancel();
-    }
+    _artworkCache.cancelDownloads();
     for (final task in tasks.value.values) {
       task.heartbeat?.cancel();
       task.cancellationCancelled = true;
       task.cancellation.cancel();
     }
-    for (final waiter in _imageWaiters) {
-      if (!waiter.ready.isCompleted) waiter.ready.complete();
-    }
-    _imageWaiters.clear();
+    _artworkCache.releaseWaiters();
     await Future.wait(
       tasks.value.values.map((t) async {
         await t.work;
@@ -1389,13 +1092,7 @@ class EmbyCacheRepository {
     );
     _shutdownProgress?.call('video_tasks', shutdownWatch.elapsedMilliseconds);
     shutdownWatch.reset();
-    await Future.wait(
-      _images.values.map((f) async {
-        try {
-          await f;
-        } catch (_) {}
-      }),
-    );
+    await _artworkCache.waitForDownloads();
     _shutdownProgress?.call("image_tasks", shutdownWatch.elapsedMilliseconds);
     tasks.dispose();
   }

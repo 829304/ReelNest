@@ -40,6 +40,7 @@ import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/platform/secure_credential_store.dart';
+import 'package:reelnest/platform/emby_device.dart';
 
 import '../test/support/video_fixture.dart';
 import '../test/support/track_video_fixture.dart';
@@ -54,9 +55,14 @@ Future<void> startPlayer() async {
   await windowManager.ensureInitialized();
   final current = await WindowController.fromCurrentEngine();
   final args = jsonDecode(current.arguments) as Map<String, dynamic>;
+  final prefix = args['testStorePrefix'] as String?;
   runApp(
     ProviderScope(
       overrides: [
+        if (prefix != null)
+          embyCredentialStoresProvider.overrideWithValue(
+            (id) => SecureCredentialStore(key: '$prefix.$id'),
+          ),
         sourceRepositoryProvider.overrideWithValue(
           repository(args['testDatabase'] as String),
         ),
@@ -66,27 +72,66 @@ Future<void> startPlayer() async {
   );
 }
 
+Future<Map<dynamic, dynamic>> ready(
+  WindowController window, {
+  int minimumPosition = 0,
+}) async {
+  Object? lastStatus;
+  Object? lastError;
+  for (var i = 0; i < 180; i++) {
+    try {
+      final status = await window
+          .invokeMethod<Map>('status')
+          .timeout(const Duration(seconds: 2));
+      lastStatus = status;
+      if (status?['error'] != null) {
+        fail('Native player error: ${status!['error']}');
+      }
+      if (status?['loading'] == false &&
+          (status?['durationMs'] as int? ?? 0) > 0 &&
+          (status?['positionMs'] as int? ?? 0) >= minimumPosition) {
+        return status!;
+      }
+    } catch (e) {
+      if (e is TestFailure) rethrow;
+      lastError = e;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+  fail(
+    'Native playback did not become ready: status=$lastStatus, error=$lastError',
+  );
+}
+
 // Run with flutter drive: flutter test's generated listener waits for a suite
 // command in every engine, so it cannot boot a separate application window.
 void main(List<String> entryArguments) {
+  const embyOnly = bool.fromEnvironment('REELNEST_EMBY_ONLY');
   if (entryArguments.isNotEmpty && entryArguments.first == 'multi_window') {
     WidgetsFlutterBinding.ensureInitialized();
     startPlayer();
     return;
   }
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  void localTest(String name, WidgetTesterCallback body) =>
+      testWidgets(name, body, skip: embyOnly);
+
   if (!const bool.fromEnvironment("REELNEST_CLOSE_ONLY")) {
     testWidgets(
       'native Emby connection persists isolated credentials and restores a session',
       (tester) async {
+        await windowManager.ensureInitialized();
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
         final fixture = EmbyServerFixture();
         await fixture.start();
         final sandbox = await Directory.systemTemp.createTemp(
           'reelnest-native-emby-',
         );
-        final sources = repository(p.join(sandbox.path, 'library.sqlite'));
+        final databasePath = p.join(sandbox.path, 'library.sqlite');
+        var sources = repository(databasePath);
         final client = EmbyClient(
           deviceId: await embyDeviceIdentity(sources.database),
+          deviceName: await embyDeviceName(),
         );
         final prefix =
             'io.github.user829304.reelnest.test.emby.${newEmbyIdentity()}';
@@ -108,6 +153,20 @@ void main(List<String> entryArguments) {
             'test password',
           );
           expect((await store(source.id).read()), contains('token-1'));
+          if (Platform.isMacOS) {
+            const channel = MethodChannel('reelnest/emby_device');
+            final name = await channel.invokeMethod<String>('localizedName');
+            expect(
+              client.deviceName,
+              name == null || name.trim().isEmpty ? 'Mac' : name,
+            );
+          }
+          // Reopen the on-disk index as well as the session store. A warm
+          // repository could hide missing source settings or a rotating ID.
+          await sources.close();
+          sources = repository(databasePath);
+          expect(await embyDeviceIdentity(sources.database), client.deviceId);
+          expect((await sources.source(source.id)).kind, MediaSourceKind.emby);
           final restored = EmbyConnectionRepository(
             sources: sources,
             client: Future.value(client),
@@ -118,6 +177,7 @@ void main(List<String> entryArguments) {
             fixture.validToken = 'expired';
             expect(await restored.libraries(source.id), hasLength(2));
             expect(fixture.loginCount, 2);
+            debugPrint('Emby fixture: session restored and renewed');
             await restored.selectLibraries(
               source.id,
               all: false,
@@ -137,7 +197,18 @@ void main(List<String> entryArguments) {
                 'ImageTags': {'Primary': 'fixture'},
                 'RunTimeTicks': 240000000,
                 'MediaSources': [
-                  {'Id': 'native-resource', 'Container': 'avi'},
+                  {
+                    'Id': 'native-resource', 'Container': 'avi',
+                    // Advertise a high bitrate so the planner offers a lower tier.
+                    'MediaStreams': [
+                      {
+                        'Type': 'Video',
+                        'Width': 3840,
+                        'Height': 2160,
+                        'BitRate': 40000000,
+                      },
+                    ],
+                  },
                 ],
                 'UserData': {'PlaybackPositionTicks': 120000000},
               },
@@ -177,8 +248,9 @@ void main(List<String> entryArguments) {
                         {
                           'Type': 'Video',
                           'Codec': 'mpeg4',
-                          'Width': 64,
-                          'Height': 64,
+                          'Width': 3840,
+                          'Height': 2160,
+                          'BitRate': 40000000,
                         },
                         {
                           'Type': 'Subtitle',
@@ -204,6 +276,7 @@ void main(List<String> entryArguments) {
             final requestsBeforeBrowsing = fixture.requests.length;
             await browser.setWatchlist(imported.identity, true);
             final cachedBrowser = await browser.snapshot(source.id);
+            debugPrint('Emby fixture: synchronized library and loaded details');
             expect(
               cachedBrowser.libraries.map((v) => v.id),
               contains('movies'),
@@ -222,11 +295,16 @@ void main(List<String> entryArguments) {
               imported.identity,
             );
             expect(fixture.requests.length, requestsBeforeBrowsing);
-            expect(snapshot.detail.technical.resolution, '64x64');
+            expect(snapshot.detail.technical.resolution, '3840x2160');
             expect(
               (await details.read(imported.identity))!.detail.contentRating,
               'PG-13',
             );
+            final suffix = await createVideoFixture(
+              p.join(sandbox.path, 'suffix.avi'),
+              startSecond: 12,
+            );
+            var rejectTranscode = true;
             fixture.streamHandler = (request) async {
               final response = request.response;
               if (request.uri.path.contains('/Subtitles/')) {
@@ -241,7 +319,16 @@ void main(List<String> entryArguments) {
                 await response.close();
                 return;
               }
-              final length = await video.length();
+              final transcode = request.uri.queryParameters.containsKey(
+                'VideoBitrate',
+              );
+              if (transcode && rejectTranscode) {
+                response.statusCode = 503;
+                await response.close();
+                return;
+              }
+              final stream = transcode ? suffix : video;
+              final length = await stream.length();
               response.headers.contentType = ContentType('video', 'x-msvideo');
               response.headers.set('Accept-Ranges', 'bytes');
               var start = 0, end = length - 1;
@@ -269,7 +356,7 @@ void main(List<String> entryArguments) {
               response.contentLength = end - start + 1;
               try {
                 if (request.method != 'HEAD') {
-                  await response.addStream(video.openRead(start, end + 1));
+                  await response.addStream(stream.openRead(start, end + 1));
                 }
                 await response.close();
               } on SocketException {
@@ -308,6 +395,7 @@ void main(List<String> entryArguments) {
               expect(session.loading, isFalse);
               expect(session.error, isNull);
               expect(session.clock.duration.inSeconds, 24);
+              debugPrint('Emby fixture: online playback ready');
               expect(session.clock.position.inSeconds, greaterThanOrEqualTo(6));
               await session.seek(const Duration(seconds: 14));
               final deadline = DateTime.now().add(const Duration(seconds: 5));
@@ -385,6 +473,172 @@ void main(List<String> entryArguments) {
               await tester.pumpWidget(const SizedBox());
               session.dispose();
             }
+            // Actual mpv, simulated server: a 12-second suffix of the original AVI.
+            final switching = PlaybackSession(
+              sources: sources,
+              records: PlaybackRepository(sources.database),
+              emby: restored,
+              createEngine: MediaKitVideoEngine.new,
+            );
+            Future<void> driveSwitch(
+              String stage,
+              Future<void> operation,
+            ) async {
+              debugPrint('Emby fixture: starting $stage');
+              var done = false;
+              final result = operation.whenComplete(() => done = true);
+              final deadline = DateTime.now().add(const Duration(seconds: 45));
+              while (!done && DateTime.now().isBefore(deadline)) {
+                await tester.pump(const Duration(milliseconds: 50));
+              }
+              if (!done) fail('Timed out during $stage');
+              await result;
+              debugPrint('Emby fixture: finished $stage');
+            }
+
+            try {
+              await driveSwitch('original', switching.open(imported.identity));
+              expect(switching.error, isNull);
+              if (switching.clock.playing) await switching.toggle();
+              await switching.seek(const Duration(seconds: 12));
+              final old = switching.engine;
+              final tier = switching.qualityOptions.last;
+              await driveSwitch('reject', switching.selectQuality(tier));
+              expect(switching.engine, same(old));
+              expect(switching.transitionMessage, isNotNull);
+              expect(switching.clock.playing, isFalse);
+              rejectTranscode = false;
+              await driveSwitch('retry', switching.selectQuality(tier));
+              expect(switching.quality.id, tier.id);
+              expect(switching.clock.playing, isFalse);
+              expect(
+                switching.clock.position.inMilliseconds,
+                closeTo(12000, 500),
+              );
+              expect(switching.clock.duration.inSeconds, 24);
+              final request = fixture.requests.lastWhere(
+                (r) => r.uri.queryParameters.containsKey('VideoBitrate'),
+              );
+              expect(
+                request.uri.queryParameters['StartTimeTicks'],
+                '120000000',
+              );
+              await driveSwitch(
+                'restore',
+                switching.selectQuality(EmbyVideoQuality.source),
+              );
+              expect(switching.quality.original, isTrue);
+              expect(switching.clock.playing, isFalse);
+              expect(
+                switching.clock.position.inMilliseconds,
+                closeTo(12000, 500),
+              );
+              expect(
+                fixture.requests
+                    .where(
+                      (r) => r.uri.path.endsWith('/Sessions/Playing/Stopped'),
+                    )
+                    .map((r) => jsonDecode(r.body)['PlaySessionId']),
+                contains(request.uri.queryParameters['PlaySessionId']),
+              );
+              debugPrint(
+                'Emby fixture: mpv rejected 503, retried suffix and restored original',
+              );
+            } finally {
+              await switching.close(discardProgress: true);
+              switching.dispose();
+            }
+            // The second engine must independently recover the session and
+            // refresh it before decoding. Only test storage coordinates cross IPC.
+            final mainWindow = await WindowController.fromCurrentEngine();
+            final notices = <List<String>>[];
+            await mainWindow.setWindowMethodHandler((call) async {
+              if (call.method == 'playbackChanged') {
+                notices.add(
+                  List<String>.from(
+                    (call.arguments as Map)['sourceIds'] as List,
+                  ),
+                );
+              }
+              return null;
+            });
+            final records = PlaybackRepository(sources.database);
+            await records.save(
+              imported.identity,
+              position: const Duration(seconds: 12),
+              duration: const Duration(seconds: 24),
+            );
+            final logins = fixture.loginCount;
+            final beforeOpen = fixture.requests.length;
+            fixture.validToken = 'expired';
+            final child = await WindowController.create(
+              WindowConfiguration(
+                arguments: jsonEncode({
+                  'type': 'player',
+                  'sourceId': source.id,
+                  'localId': imported.identity.localId,
+                  'mainWindowId': mainWindow.windowId,
+                  'testDatabase': databasePath,
+                  'testStorePrefix': prefix,
+                }),
+              ),
+            );
+            try {
+              final status = await ready(child, minimumPosition: 7000);
+              expect(status['playing'], isTrue);
+              expect(status['durationMs'], inInclusiveRange(23000, 25000));
+              expect(fixture.loginCount, logins + 1);
+              expect((await restored.session(source.id)).userId, 'user-1');
+              expect(fixture.loginCount, logins + 1);
+              await ready(
+                child,
+                minimumPosition: (status['positionMs'] as int) + 500,
+              );
+            } finally {
+              try {
+                await child
+                    .invokeMethod('close')
+                    .timeout(const Duration(seconds: 10));
+              } catch (_) {
+                // Native destruction may disconnect IPC before its reply.
+              }
+              for (var i = 0; i < 50; i++) {
+                if (!(await WindowController.getAll()).any(
+                  (w) => w.windowId == child.windowId,
+                )) {
+                  break;
+                }
+                await Future<void>.delayed(const Duration(milliseconds: 100));
+              }
+              await mainWindow.setWindowMethodHandler(null);
+            }
+            expect(
+              (await WindowController.getAll()).any(
+                (w) => w.windowId == child.windowId,
+              ),
+              isFalse,
+            );
+            expect(notices.length, greaterThanOrEqualTo(2));
+            expect(notices.every((ids) => ids.contains(source.id)), isTrue);
+            final reports = fixture.requests
+                .skip(beforeOpen)
+                .where((r) => r.uri.path.contains('/Sessions/Playing'))
+                .toList();
+            expect(reports.first.uri.path, endsWith('/Sessions/Playing'));
+            expect(
+              reports.last.uri.path,
+              endsWith('/Sessions/Playing/Stopped'),
+            );
+            final stopped =
+                jsonDecode(reports.last.body)['PositionTicks'] as int;
+            expect(stopped, greaterThanOrEqualTo(70000000));
+            expect(
+              (await records.read(imported.identity)).position.inMilliseconds,
+              closeTo(stopped / 10000, 1000),
+            );
+            debugPrint(
+              'Emby fixture: independent window renewed, resumed, reported and closed',
+            );
             final cache = EmbyCacheRepository(
               sources: sources,
               connections: restored,
@@ -444,6 +698,7 @@ void main(List<String> entryArguments) {
               expect(offline.filePath, isNotNull);
               expect(offline.sidecarSubtitles, hasLength(1));
               expect(offline.clock.duration.inSeconds, 24);
+              debugPrint('Emby fixture: offline playback ready');
               await offline.refreshTracks();
               expect(fixture.requests.length, requestsBeforeOffline);
               await cache.maintenance(clear: true);
@@ -477,7 +732,7 @@ void main(List<String> entryArguments) {
         }
       },
     );
-    testWidgets('native mpv tracks switch, render with libass and load sidecars', (
+    localTest('native mpv tracks switch, render with libass and load sidecars', (
       tester,
     ) async {
       await windowManager.ensureInitialized();
@@ -661,7 +916,7 @@ void main(List<String> entryArguments) {
         await sandbox.delete(recursive: true);
       }
     });
-    testWidgets('native EOF holds, advances, rejects corrupt next and closes', (
+    localTest('native EOF holds, advances, rejects corrupt next and closes', (
       tester,
     ) async {
       await windowManager.ensureInitialized();
@@ -768,7 +1023,7 @@ void main(List<String> entryArguments) {
       }
     });
   }
-  testWidgets('native video window decodes, switches, saves and resumes', (
+  localTest('native video window decodes, switches, saves and resumes', (
     tester,
   ) async {
     final propagatePointers = tester.binding.shouldPropagateDevicePointerEvents;
@@ -864,37 +1119,6 @@ void main(List<String> entryArguments) {
       player = await WindowController.create(
         WindowConfiguration(arguments: jsonEncode(payload)),
       );
-      Future<Map<dynamic, dynamic>> ready(
-        WindowController window, {
-        int minimumPosition = 0,
-      }) async {
-        Object? lastStatus;
-        Object? lastError;
-        for (var i = 0; i < 180; i++) {
-          try {
-            final status = await window
-                .invokeMethod<Map>('status')
-                .timeout(const Duration(seconds: 2));
-            lastStatus = status;
-            if (status?['error'] != null) {
-              fail('Native player error: ${status!['error']}');
-            }
-            if (status?['loading'] == false &&
-                (status?['durationMs'] as int? ?? 0) > 0 &&
-                (status?['positionMs'] as int? ?? 0) >= minimumPosition) {
-              return status!;
-            }
-          } catch (e) {
-            if (e is TestFailure) rethrow;
-            lastError = e;
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 200));
-        }
-        fail(
-          'Native playback did not become ready: status=$lastStatus, error=$lastError',
-        );
-      }
-
       expect(
         find.byKey(const ValueKey("main-responsive"), skipOffstage: false),
         findsOneWidget,

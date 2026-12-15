@@ -5,7 +5,8 @@ import 'package:reelnest/ui/theme/app_theme.dart';
 import 'package:reelnest/ui/theme/design_tokens.dart';
 import 'package:reelnest/ui/widgets/app_feedback.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
-import 'package:reelnest/ui/widgets/status_notice.dart';
+
+import 'support/test_window.dart';
 
 void main() {
   test('ordinary page menus share the compact desktop surface', () {
@@ -141,45 +142,40 @@ void main() {
     }
   });
 
-  testWidgets(
-    'legacy status notice uses shared feedback surface at narrow 200 percent text',
-    (tester) async {
-      var retries = 0;
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(320, 240);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.dark,
-          home: MediaQuery(
-            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-            child: Scaffold(
-              body: StatusNotice(
-                message: '媒体库连接失败，请检查服务器地址后重试。',
-                onRetry: () => retries++,
-              ),
+  testWidgets('inline error notice supports retry at narrow 200 percent text', (
+    tester,
+  ) async {
+    var retries = 0;
+    setTestWindow(tester, const Size(320, 240));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark,
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Scaffold(
+            body: AppInlineNotice(
+              kind: AppFeedbackKind.error,
+              actionLabel: '重试',
+              message: '媒体库连接失败，请检查服务器地址后重试。',
+              onAction: () => retries++,
             ),
           ),
         ),
-      );
+      ),
+    );
 
-      expect(find.byType(Card), findsNothing);
-      expect(find.byType(AppInlineNotice), findsOneWidget);
-      expect(find.byType(SourceSheetButton), findsOneWidget);
-      final retryButton = tester.widget<TextButton>(
-        find.descendant(
-          of: find.byType(SourceSheetButton),
-          matching: find.byType(TextButton),
-        ),
-      );
-      expect(
-        retryButton.style!.backgroundColor!.resolve({}),
-        Colors.transparent,
-      );
-      expect(tester.takeException(), isNull);
-      await tester.tap(find.text('重试'));
-      expect(retries, 1);
-    },
-  );
+    expect(find.byType(Card), findsNothing);
+    expect(find.byType(AppInlineNotice), findsOneWidget);
+    expect(find.byType(SourceSheetButton), findsOneWidget);
+    final retryButton = tester.widget<TextButton>(
+      find.descendant(
+        of: find.byType(SourceSheetButton),
+        matching: find.byType(TextButton),
+      ),
+    );
+    expect(retryButton.style!.backgroundColor!.resolve({}), Colors.transparent);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('重试'));
+    expect(retries, 1);
+  });
 }

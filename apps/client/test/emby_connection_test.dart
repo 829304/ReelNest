@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:ui';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,9 +13,11 @@ import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/emby_sheets.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/emby_server_fixture.dart';
+import 'support/test_database.dart';
+import 'support/test_window.dart';
+import 'support/fixture_http_client.dart';
 
 class _Store implements CredentialStore {
   String? value;
@@ -37,13 +37,6 @@ class _Store implements CredentialStore {
   }
 }
 
-class _RealHttpOverrides extends HttpOverrides {}
-
-HttpClient _realHttp() => HttpOverrides.runWithHttpOverrides(
-  () => HttpClient(),
-  _RealHttpOverrides(),
-);
-
 void main() {
   late EmbyServerFixture server;
   late EmbyClient client;
@@ -56,11 +49,11 @@ void main() {
     stores.clear();
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(deviceId: 'stable-test-device', http: _realHttp());
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
+    client = EmbyClient(
+      deviceId: 'stable-test-device',
+      http: fixtureHttpClient(),
     );
+    sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(client),
@@ -119,6 +112,31 @@ void main() {
     expect(request.authorization, isNot(contains('Token=')));
     expect(server.requests.last.authorization, contains('Token="token-1"'));
   });
+  test(
+    'localized device names survive real HTTP without breaking the header',
+    () async {
+      final localized = EmbyClient(
+        deviceId: 'stable-test-device',
+        deviceName: '客厅的 Mac 🎬"\\\r\n',
+        http: fixtureHttpClient(),
+      );
+      addTearDown(localized.close);
+      final session = await localized.authenticate(
+        server.address,
+        'tester',
+        'password',
+      );
+      await localized.libraries(session);
+      for (final request in server.requests) {
+        final header = request.authorization!;
+        expect(
+          Uri.decodeComponent(header),
+          contains('Device="客厅的 Mac 🎬____"'),
+        );
+        expect(header, contains('DeviceId="stable-test-device"'));
+      }
+    },
+  );
   test('source and options persist without secrets; restart restores session and device identity', () async {
     final source = await connect();
     expect(source.kind, MediaSourceKind.emby);
@@ -331,7 +349,7 @@ void main() {
       client.close();
       client = EmbyClient(
         deviceId: 'fixture',
-        http: _realHttp(),
+        http: fixtureHttpClient(),
         maxResponseBytes: 64,
         timeout: const Duration(milliseconds: 100),
       );
@@ -447,10 +465,7 @@ void main() {
   testWidgets(
     'remote settings reads libraries and saves selected scope through the dialog',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(900, 820);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(900, 820));
       late MediaSource source;
       Future<void> finish(Future<void> work) async {
         var done = false;

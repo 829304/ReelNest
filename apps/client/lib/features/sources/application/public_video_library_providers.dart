@@ -4,8 +4,8 @@ import '../../../domain/media_source.dart';
 import '../../../domain/source_media_type.dart';
 import '../../home/application/home_providers.dart';
 import '../../home/data/home_repository.dart';
-import '../../home/data/home_search_worker.dart';
-import '../domain/emby_library.dart';
+import 'video_library_filter_worker.dart';
+import '../../../domain/video_library.dart';
 import 'emby_providers.dart';
 import 'source_providers.dart';
 
@@ -82,13 +82,7 @@ final publicVideoLibraryResultsProvider = FutureProvider.autoDispose
             .where((entry) => cached.contains(entry.item.identity))
             .toList(growable: false);
       }
-      if (entries.length > 180) {
-        return runHomeSearchWorker(
-          () => filterVideoLibrary(entries, settings, threshold),
-          cancellation,
-        );
-      }
-      return filterVideoLibrary(entries, settings, threshold);
+      return filterLibraryEntries(entries, settings, threshold, cancellation);
     }, retry: (_, _) => null);
 
 final publicVideoCategoryEntriesProvider = FutureProvider.autoDispose

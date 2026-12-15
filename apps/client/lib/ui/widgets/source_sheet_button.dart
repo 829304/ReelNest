@@ -69,9 +69,7 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final enabled = widget.onPressed != null;
     final pressed = enabled && _states.value.contains(WidgetState.pressed);
     final hovered = enabled && _states.value.contains(WidgetState.hovered);

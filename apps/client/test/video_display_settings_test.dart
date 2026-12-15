@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -12,10 +11,9 @@ import 'package:reelnest/features/playback/data/player_preferences_repository.da
 import 'package:reelnest/features/playback/domain/video_display_settings.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_display_settings_engine.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _DisplayEngine extends FakeVideoEngine implements VideoDisplayEngine {
   @override
@@ -275,11 +273,7 @@ void main() {
       for (final name in ['First.mkv', 'Second.mkv']) {
         await File(p.join(sandbox.path, name)).writeAsString('fixture');
       }
-      sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-        identityLookup: (_) async => 'fixture-volume',
-      );
+      sources = localMemorySources(volume: 'fixture-volume');
       final source = await sources.add(
         kind: MediaSourceKind.localFolder,
         name: 'Test',

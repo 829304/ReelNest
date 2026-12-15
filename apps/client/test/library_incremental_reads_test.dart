@@ -2,8 +2,6 @@ import 'dart:collection';
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:drift/drift.dart' hide isNull;
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
@@ -20,6 +18,7 @@ import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/storage/library_database.dart';
 
 import 'support/query_counter.dart';
+import 'support/test_database.dart';
 
 void main() {
   late SourceRepository sources;
@@ -27,7 +26,7 @@ void main() {
   late QueryCounter counter;
   setUp(() async {
     counter = QueryCounter();
-    db = LibraryDatabase(NativeDatabase.memory().interceptWith(counter));
+    db = memoryLibraryDatabase(interceptor: counter);
     sources = SourceRepository(database: db, adapters: {});
     for (final id in ['a', 'b']) {
       await db.customStatement(

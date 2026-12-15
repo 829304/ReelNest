@@ -32,6 +32,8 @@ import 'package:reelnest/ui/widgets/app_menu_control.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 
 import 'support/tmdb_fixture.dart';
+import 'support/test_directories.dart';
+import 'support/test_window.dart';
 
 typedef _DetailSupplementKey = ({
   MediaIdentity identity,
@@ -155,7 +157,7 @@ void main() {
   late MediaIdentity identity;
 
   setUp(() async {
-    sandbox = await Directory.systemTemp.createTemp('reelnest-tmdb-ui-');
+    sandbox = await testTempRoot.createTemp('reelnest-tmdb-ui-');
     media = await Directory(p.join(sandbox.path, 'media')).create();
     library = await Directory(p.join(sandbox.path, 'library')).create();
     await File(p.join(media.path, 'Film.2020.mkv')).writeAsString('fixture');
@@ -190,7 +192,7 @@ void main() {
     await service.dispose();
     await fixture.close();
     await sources.close();
-    expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, sandbox.path), isTrue);
     await sandbox.delete(recursive: true);
   });
 
@@ -597,10 +599,7 @@ void main() {
         expect(await service.personWorks(3), isEmpty);
         await sources.updateSettings(source.id, mediaType: source.mediaType);
       });
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 900));
       final opened = <Uri>[];
       await tester.pumpWidget(
         app(
@@ -689,10 +688,7 @@ void main() {
         await service.apply(identity, selected);
         await settings.saveCredential('');
       });
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(720, 720);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(720, 720));
 
       await tester.pumpWidget(
         app(
@@ -730,10 +726,7 @@ void main() {
         final selected = (await service.search('Film')).first;
         await service.apply(identity, selected);
       });
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 900));
       var calls = 0;
       _DetailSupplementKey? received;
       await tester.pumpWidget(
@@ -804,10 +797,7 @@ void main() {
           [jsonEncode(complete.toJson()), identity.sourceId, identity.localId],
         );
       });
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 900));
       await tester.pumpWidget(
         app(
           LocalMediaDetailPage(identity: identity),
@@ -844,11 +834,7 @@ void main() {
       ),
     );
     await tester.pumpWidget(app(LocalMediaDetailPage(identity: identity)));
-    await tester.pump();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pumpAndSettle();
+    await pumpUntil(tester, find.textContaining('Film'));
     expect(find.byKey(const ValueKey('tmdb-movie-search-entry')), findsNothing);
   });
 

@@ -6,6 +6,8 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_options.dart';
 import 'package:reelnest/features/metadata/data/video_nfo_policy.dart';
 
+import 'support/test_directories.dart';
+
 void main() {
   late Directory root;
   MediaSource source({
@@ -41,10 +43,10 @@ void main() {
   }
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('reelnest-nfo-policy-');
+    root = await testTempRoot.createTemp('reelnest-nfo-policy-');
   });
   tearDown(() async {
-    expect(p.isWithin(Directory.systemTemp.path, root.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, root.path), isTrue);
     await root.delete(recursive: true);
   });
   test(

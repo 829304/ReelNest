@@ -12,6 +12,7 @@ import '../../../domain/media_source.dart';
 import '../../../platform/external_links.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_feedback.dart';
+import '../../../ui/widgets/media_detail_section.dart';
 import '../application/emby_providers.dart';
 import '../data/emby_detail_repository.dart';
 import 'local_media_artwork.dart';
@@ -291,44 +292,15 @@ Widget _section(
   String title,
   IconData icon,
   Widget child,
-) {
-  final palette = SourceSheetPalette(
-    Theme.of(context).brightness == Brightness.dark,
-  );
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 16),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            child,
-          ],
-        ),
-      ),
-    ),
-  );
-}
+) => MediaDetailSection(
+  title: title,
+  icon: icon,
+  palette: SourceSheetPalette.of(context),
+  titleSize: 14,
+  headerGap: 12,
+  useThemeIconColor: true,
+  child: child,
+);
 
 Map<String, Uri> detailLinks(String title, EmbyDetail detail) => {
   '豆瓣': Uri.https('search.douban.com', '/movie/subject_search', {

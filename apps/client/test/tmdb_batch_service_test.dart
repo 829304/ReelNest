@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -16,12 +15,11 @@ import 'package:reelnest/features/metadata/data/tmdb_settings_repository.dart';
 import 'package:reelnest/features/metadata/domain/tmdb_match_tolerance.dart';
 import 'package:reelnest/features/metadata/domain/tmdb_models.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/preference_store.dart';
 
 import 'support/tmdb_fixture.dart';
+import 'support/test_database.dart';
 
 class _Store implements CredentialStore {
   String? value = 'fixture-key';
@@ -71,11 +69,7 @@ void main() {
     art = await Directory(p.join(sandbox.path, 'art')).create();
     credentials = _Store();
     scanning = false;
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture-volume',
-    );
+    sources = localMemorySources(volume: 'fixture-volume');
     source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'TV',

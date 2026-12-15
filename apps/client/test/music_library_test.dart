@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -24,8 +23,9 @@ import 'package:reelnest/features/music/data/music_lookup_client.dart';
 import 'package:reelnest/features/music/domain/music_lookup.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_directories.dart';
+import 'support/test_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -36,11 +36,8 @@ void main() {
   late MusicRepository music;
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('reelnest-music-');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-    );
+    directory = await testTempRoot.createTemp('reelnest-music-');
+    sources = localMemorySources();
     music = MusicRepository(
       sources,
       artwork: TmdbArtworkStore(library: () async => directory),

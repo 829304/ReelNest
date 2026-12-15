@@ -1,4 +1,5 @@
 import '../features/playback/domain/video_subtitle_settings.dart';
+import 'mpv_property_transaction.dart';
 
 abstract interface class VideoSubtitleSettingsEngine {
   VideoSubtitleStyle get subtitleStyle;
@@ -34,35 +35,16 @@ class MpvSubtitleSettingsCommands {
 
   Future<void> applyStyle(VideoSubtitleStyle style) =>
       apply(styleProperties(style));
-  Future<void> apply(Map<String, Object> values) async {
-    final before = <String, String>{};
-    for (final name in values.keys) {
-      before[name] = await read(name);
-    }
-    final touched = <String>[];
-    try {
-      for (final entry in values.entries) {
-        if (_matches(entry.key, before[entry.key]!, entry.value)) continue;
-        touched.add(entry.key);
-        await command(['set', entry.key, _text(entry.value)]);
-        if (!_matches(entry.key, await read(entry.key), entry.value)) {
-          throw StateError('Subtitle setting rejected');
-        }
-      }
-    } catch (error, stack) {
-      var rollbackFailed = false;
-      for (final name in touched.reversed) {
-        try {
-          await command(['set', name, before[name]!]);
-          if (await read(name) != before[name]) rollbackFailed = true;
-        } catch (_) {
-          rollbackFailed = true;
-        }
-      }
-      if (rollbackFailed) throw const SubtitleSettingsRollbackFailure();
-      Error.throwWithStackTrace(error, stack);
-    }
-  }
+  Future<void> apply(Map<String, Object> values) => applyMpvProperties(
+    values,
+    command: command,
+    read: read,
+    matches: _matches,
+    encode: _text,
+    matchesPrevious: (actual, previous) => actual == previous,
+    rejectionMessage: (_) => 'Subtitle setting rejected',
+    rollbackFailure: const SubtitleSettingsRollbackFailure(),
+  );
 
   static String _text(Object value) =>
       value is bool ? (value ? 'yes' : 'no') : '$value';

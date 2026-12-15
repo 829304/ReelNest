@@ -16,6 +16,7 @@ import '../../domain/home_music.dart';
 import '../../domain/home_snapshot.dart';
 import '../../data/home_repository.dart';
 import 'home_music_module.dart';
+import 'home_inline_notice.dart';
 
 /// GlobalSearchView embeds in the homepage scroll view. Each result is a lazy
 /// 40x60 poster row, not another independently scrolling list/grid.
@@ -25,9 +26,7 @@ class HomeSearchResults extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     final sources = ref.watch(sidebarSourcesProvider).value ?? [];
     final key = (
       query: query,
@@ -120,7 +119,8 @@ class HomeSearchResults extends ConsumerWidget {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: _SearchNotice(
+            child: HomeInlineNotice(
+              compact: true,
               icon: Icons.info_outline_rounded,
               message: '远程媒体库显示已载入范围内的搜索结果；完整同步后将补齐。',
             ),
@@ -130,7 +130,8 @@ class HomeSearchResults extends ConsumerWidget {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: _SearchNotice(
+            child: HomeInlineNotice(
+              compact: true,
               icon: Icons.error_outline_rounded,
               message: errors.join('\n'),
               actionLabel: '重试',
@@ -289,63 +290,6 @@ class HomeSearchResults extends ConsumerWidget {
   }
 }
 
-class _SearchNotice extends StatelessWidget {
-  const _SearchNotice({
-    required this.icon,
-    required this.message,
-    this.actionLabel,
-    this.onAction,
-  });
-
-  final IconData icon;
-  final String message;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return Container(
-      padding: const EdgeInsets.fromLTRB(13, 10, 9, 10),
-      decoration: BoxDecoration(
-        color: palette.cleanPanelFill,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 17, color: palette.accent),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              message,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: palette.secondary,
-              ),
-            ),
-          ),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(width: 8),
-            TextButton(
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                foregroundColor: palette.accent,
-                minimumSize: const Size(0, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-              ),
-              child: Text(actionLabel!),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 class _SearchRow extends ConsumerStatefulWidget {
   const _SearchRow({required this.video, super.key});
   final HomeVideo video;
@@ -357,9 +301,7 @@ class _SearchRowState extends ConsumerState<_SearchRow> {
   bool _hover = false, _focused = false;
   @override
   Widget build(BuildContext context) {
-    final p = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final p = SourceSheetPalette.of(context);
     final video = widget.video, item = video.item;
     final subtitle = [
       mediaTypes[item.displayType] ?? '其他',

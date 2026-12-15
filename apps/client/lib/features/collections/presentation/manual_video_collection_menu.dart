@@ -229,9 +229,7 @@ class ManualVideoCollectionBatchMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return MenuAnchor(
       menuChildren: [
         if (currentCollectionId case final id?) ...[

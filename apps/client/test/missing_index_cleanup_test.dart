@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/library_health.dart';
@@ -12,7 +11,8 @@ import 'package:reelnest/features/health/domain/local_health_evaluator.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/directory_safety.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
+
+import 'support/test_database.dart';
 
 void main() {
   late Directory sandbox;
@@ -46,7 +46,7 @@ void main() {
     mount = 'test-volume-A';
     sandbox = await Directory.systemTemp.createTemp('reelnest-cleanup-test-');
     repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
+      database: memoryLibraryDatabase(),
       adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
       identityLookup: (_) async => mount,
     );
@@ -392,7 +392,7 @@ void main() {
       await repository.close();
       var uuid = 'volume-a';
       repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
+        database: memoryLibraryDatabase(),
         adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
         identityLookup: (_) => linuxDirectoryIdentity(
           '/mnt/Media',

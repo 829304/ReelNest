@@ -3,9 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
-import '../../../ui/widgets/app_feedback.dart';
-import '../../../ui/widgets/app_sheet.dart';
-import '../../../ui/widgets/settings_surfaces.dart';
+import '../../../ui/widgets/settings_review_dialog.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../application/trakt_providers.dart';
 
@@ -16,39 +14,17 @@ class TraktConflictsSettingsRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final conflicts = ref.watch(traktConflictsProvider);
     final count = conflicts.isLoading ? null : conflicts.asData?.value.length;
-    return AppSettingsRow(
+    return SettingsReviewRow(
       title: '同步冲突',
       icon: Icons.account_tree_outlined,
-      trailing: Wrap(
-        spacing: 10,
-        runSpacing: 6,
-        alignment: WrapAlignment.end,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            count != null
-                ? '$count 个待处理'
-                : conflicts.hasError
-                ? '读取失败'
-                : '正在读取…',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          SourceSheetButton(
-            key: const ValueKey('trakt-conflicts-open'),
-            label: conflicts.hasError ? '重试' : '查看',
-            icon: const Icon(Icons.list_alt_rounded, size: 17),
-            onPressed: conflicts.hasError
-                ? () => ref.invalidate(traktConflictsProvider)
-                : (count ?? 0) > 0
-                ? () => showDialog<void>(
-                    context: context,
-                    barrierDismissible: false,
-                    builder: (_) => const TraktConflictsSheet(),
-                  )
-                : null,
-          ),
-        ],
-      ),
+      buttonIcon: Icons.list_alt_rounded,
+      buttonKey: const ValueKey('trakt-conflicts-open'),
+      countLabel: count == null ? null : '$count 个待处理',
+      failed: conflicts.hasError,
+      onRetry: () => ref.invalidate(traktConflictsProvider),
+      dialogBuilder: (count ?? 0) > 0
+          ? (_) => const TraktConflictsSheet()
+          : null,
     );
   }
 }
@@ -90,112 +66,38 @@ class _TraktConflictsSheetState extends ConsumerState<TraktConflictsSheet> {
   @override
   Widget build(BuildContext context) {
     final conflicts = ref.watch(traktConflictsProvider);
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
-    return PopScope(
-      canPop: _processing == null,
-      child: Dialog(
-        backgroundColor: palette.page,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        insetPadding: const EdgeInsets.all(12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: palette.border),
-        ),
-        child: SizedBox(
-          width: 720,
-          height: 660,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AppSheetHeader(
-                  title: '同步冲突',
-                  subtitle: '处理 ReelNest 和 Trakt 的已看、想看差异。',
-                  icon: Icon(
-                    Icons.account_tree_outlined,
-                    size: 30,
-                    color: palette.selectedTint,
-                  ),
-                ),
-                AppInfoNote(
-                  text: '采用远端会更新 ReelNest 索引，保留本地会把此项状态写回 Trakt。',
-                  icon: const Icon(Icons.info_outline, size: 14),
-                  surface: palette.staticSurface,
-                  border: palette.border,
-                  iconTint: palette.selectedTint,
-                  textColor: palette.secondary,
-                ),
-                const SizedBox(height: 12),
-                if (_error case final error?) ...[
-                  AppInlineNotice(message: error, kind: AppFeedbackKind.error),
-                  const SizedBox(height: 10),
-                ],
-                Expanded(
-                  child: conflicts.when(
-                    skipLoadingOnReload: false,
-                    skipLoadingOnRefresh: false,
-                    loading: () => const Center(
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    error: (_, _) => Center(
-                      child: AppSettingsNotice(
-                        message: '同步冲突读取失败。',
-                        error: true,
-                        actionLabel: '重试',
-                        onAction: () => ref.invalidate(traktConflictsProvider),
-                      ),
-                    ),
-                    data: (entries) => entries.isEmpty
-                        ? const Center(child: Text('没有待处理冲突'))
-                        : ListView.separated(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            itemCount: entries.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (context, index) {
-                              final conflict = entries[index];
-                              final identity = (
-                                conflict.identity,
-                                conflict.field,
-                              );
-                              return _ConflictRow(
-                                key: ValueKey(identity),
-                                conflict: conflict,
-                                palette: palette,
-                                busy: _processing == identity,
-                                onResolve: _processing != null
-                                    ? null
-                                    : (resolution) =>
-                                          _resolve(conflict, resolution),
-                              );
-                            },
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                AppSheetActionFooter(
-                  panelBorder: palette.panelBorder,
-                  solarLightTint: palette.solar,
-                  actions: [
-                    SourceSheetButton(
-                      label: '完成',
-                      icon: const Icon(Icons.check_rounded, size: 16),
-                      prominent: true,
-                      onPressed: _processing == null
-                          ? () => Navigator.pop(context)
-                          : null,
-                    ),
-                  ],
-                ),
-              ],
+    final palette = SourceSheetPalette.of(context);
+    return SettingsReviewDialog(
+      title: '同步冲突',
+      subtitle: '处理 ReelNest 和 Trakt 的已看、想看差异。',
+      note: '采用远端会更新 ReelNest 索引，保留本地会把此项状态写回 Trakt。',
+      icon: Icons.account_tree_outlined,
+      width: 720,
+      busy: _processing != null,
+      operationError: _error,
+      loadError: '同步冲突读取失败。',
+      onRetry: () => ref.invalidate(traktConflictsProvider),
+      result: conflicts,
+      buildContent: (entries) => entries.isEmpty
+          ? const Center(child: Text('没有待处理冲突'))
+          : ListView.separated(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              itemCount: entries.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final conflict = entries[index];
+                final identity = (conflict.identity, conflict.field);
+                return _ConflictRow(
+                  key: ValueKey(identity),
+                  conflict: conflict,
+                  palette: palette,
+                  busy: _processing == identity,
+                  onResolve: _processing != null
+                      ? null
+                      : (resolution) => _resolve(conflict, resolution),
+                );
+              },
             ),
-          ),
-        ),
-      ),
     );
   }
 }

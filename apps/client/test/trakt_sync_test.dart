@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -14,27 +13,23 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/trakt/application/trakt_providers.dart';
 import 'package:reelnest/features/trakt/data/trakt_client.dart';
 import 'package:reelnest/features/trakt/data/trakt_library.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
+
+import 'support/memory_credential_store.dart';
+import 'support/test_database.dart';
 
 void main() {
   late Directory media;
   late SourceRepository sources;
   late ProviderContainer container;
   late _Fixture fixture;
-  late _Credentials secrets;
+  late MemoryCredentialStore secrets;
   late TraktController controller;
   late TraktLibrary library;
   late MediaIdentity movie, other, series, episode;
 
   setUp(() async {
     media = await Directory.systemTemp.createTemp('reelnest-trakt-test-');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture',
-    );
+    sources = localMemorySources(volume: 'fixture');
     final source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'Fixture',
@@ -74,7 +69,7 @@ void main() {
     }
     library = TraktLibrary(sources.database);
     fixture = await _Fixture.start();
-    secrets = _Credentials();
+    secrets = MemoryCredentialStore();
     container = ProviderContainer(
       overrides: [
         sourceRepositoryProvider.overrideWithValue(sources),
@@ -264,16 +259,6 @@ Future<void> _until(FutureOr<bool> Function() check) async {
     }
     await Future<void>.delayed(const Duration(milliseconds: 25));
   }
-}
-
-class _Credentials implements CredentialStore {
-  String? value;
-  @override
-  Future<String?> read() async => value;
-  @override
-  Future<void> write(String next) async => value = next;
-  @override
-  Future<void> clear() async => value = null;
 }
 
 class _Fixture {

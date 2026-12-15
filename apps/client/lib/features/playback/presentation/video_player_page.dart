@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
@@ -7,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../platform/player_window_gateway.dart'
+    show hasNativePlayerWindowButtons;
 import '../../../player/video_engine.dart';
 import '../application/playback_session.dart';
 import '../application/playback_timeline_controller.dart';
@@ -687,7 +688,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
   );
 
   Widget _windowChrome() {
-    final customButtons = !Platform.isMacOS;
+    final customButtons = !hasNativePlayerWindowButtons;
     return SizedBox(
       key: const ValueKey('player-window-chrome'),
       height: 54,
@@ -698,7 +699,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Padding(
-                  padding: EdgeInsets.only(left: Platform.isMacOS ? 72 : 20),
+                  padding: EdgeInsets.only(left: customButtons ? 20 : 72),
                   child: Text(
                     session.item?.cardTitle ?? 'ReelNest',
                     maxLines: 1,
@@ -1471,7 +1472,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
             ],
           ),
           child: CustomPaint(
-            foregroundPainter: _PlayerGlassBorderPainter(
+            foregroundPainter: PlayerGradientBorderPainter(
               start: Colors.white.withValues(alpha: .22),
               end: Colors.white.withValues(alpha: .055),
               radius: 16,
@@ -2104,42 +2105,6 @@ class _PlayerDockActionSurfaceState extends State<_PlayerDockActionSurface> {
       ),
     );
   }
-}
-
-class _PlayerGlassBorderPainter extends CustomPainter {
-  const _PlayerGlassBorderPainter({
-    required this.start,
-    required this.end,
-    required this.radius,
-  });
-
-  final Color start;
-  final Color end;
-  final double radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const width = .9;
-    final rect = (Offset.zero & size).deflate(width / 2);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = width
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [start, end],
-      ).createShader(rect);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(radius)),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_PlayerGlassBorderPainter oldDelegate) =>
-      oldDelegate.start != start ||
-      oldDelegate.end != end ||
-      oldDelegate.radius != radius;
 }
 
 String formatVideoTime(Duration duration) {

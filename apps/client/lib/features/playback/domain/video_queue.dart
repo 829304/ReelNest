@@ -1,3 +1,4 @@
+import '../../../domain/media_order.dart';
 import '../../../domain/media_source.dart';
 
 enum VideoEndAction {
@@ -67,28 +68,7 @@ class VideoQueue {
   }
 
   static int _compareEpisodes(IndexedMedia a, IndexedMedia b) {
-    var result = (a.seasonNumber ?? 0).compareTo(b.seasonNumber ?? 0);
-    if (result != 0) return result;
-    result = (a.episodeNumber ?? 0).compareTo(b.episodeNumber ?? 0);
-    if (result != 0) return result;
-    // Natural numeric ordering follows localizedStandardCompare's numeric
-    // rule. Locale/width/diacritic collation remains platform acceptance work.
-    final parts = RegExp(r'\d+|\D+');
-    final left = parts
-        .allMatches(a.title.toLowerCase())
-        .map((m) => m[0]!)
-        .toList();
-    final right = parts
-        .allMatches(b.title.toLowerCase())
-        .map((m) => m[0]!)
-        .toList();
-    for (var i = 0; i < left.length && i < right.length; i++) {
-      final x = BigInt.tryParse(left[i]), y = BigInt.tryParse(right[i]);
-      result = x != null && y != null
-          ? x.compareTo(y)
-          : left[i].compareTo(right[i]);
-      if (result != 0) return result;
-    }
-    return left.length.compareTo(right.length);
+    final order = compareEpisodeNumbers(a, b);
+    return order == 0 ? libraryTitleCompare(a.title, b.title) : order;
   }
 }

@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import '../../../domain/media_source.dart';
-import '../../sources/domain/emby_library.dart';
+import '../../../domain/media_order.dart';
 import 'home_snapshot.dart';
 
 /// Configuration is part of the provider key: retained AsyncLoading data from

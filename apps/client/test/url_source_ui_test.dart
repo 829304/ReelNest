@@ -1,6 +1,5 @@
 import 'dart:ui';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,8 +18,9 @@ import 'package:reelnest/features/sources/presentation/local_media_artwork.dart'
 import 'package:reelnest/features/sources/presentation/source_wizard_steps.dart';
 import 'package:reelnest/features/sources/presentation/url_cover_file_picker.dart';
 import 'package:reelnest/features/sources/presentation/url_source_sheet.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
+
+import 'support/test_database.dart';
 
 void main() {
   Future<void> pumpCoverUi(WidgetTester tester) async {
@@ -102,10 +102,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    final sources = memorySources(adapters: const {});
     final urls = UrlVideoRepository(sources);
     addTearDown(sources.close);
     final container = ProviderContainer(
@@ -151,10 +148,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    final sources = memorySources(adapters: const {});
     final urls = UrlVideoRepository(sources);
     addTearDown(sources.close);
     final container = ProviderContainer(
@@ -252,10 +246,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    final sources = memorySources(adapters: const {});
     final urls = UrlVideoRepository(sources);
     await urls.add('https://media.example/cover.mp4', title: '封面测试');
     final item = (await urls.list()).single;
@@ -340,10 +331,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: const {},
-      );
+      final sources = memorySources(adapters: const {});
       final urls = UrlVideoRepository(sources);
       await urls.add('https://media.example/failure.mp4', title: '失败测试');
       final item = (await urls.list()).single;
@@ -408,10 +396,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: const {},
-    );
+    final sources = memorySources(adapters: const {});
     final urls = UrlVideoRepository(sources);
     addTearDown(sources.close);
     await urls.add('https://media.example/broken.mp4', title: '失效测试视频');

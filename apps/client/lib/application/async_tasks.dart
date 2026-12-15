@@ -5,6 +5,8 @@ import '../domain/media_source.dart';
 /// Serializes operations; a failed operation does not poison later submissions.
 class SerialTaskQueue {
   Future<void> _tail = Future.value();
+  Future<void> get pending => _tail;
+
   Future<T> run<T>(Future<T> Function() action) {
     final result = _tail.then((_) => action());
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});

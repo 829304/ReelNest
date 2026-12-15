@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
@@ -12,9 +11,10 @@ import 'package:reelnest/features/playback/presentation/player_behavior_settings
 import 'package:reelnest/features/playback/presentation/player_video_display_settings.dart';
 import 'package:reelnest/features/playback/presentation/player_visuals.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 class _DisplaySettingsSession extends PlaybackSession {
   _DisplaySettingsSession(SourceRepository sources)
@@ -126,10 +126,7 @@ void main() {
   testWidgets('video display choices merge rapid updates and report failures', (
     tester,
   ) async {
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    final sources = memorySources();
     final session = _DisplaySettingsSession(sources);
     try {
       Future<void> reveal(Finder target) async {
@@ -406,15 +403,9 @@ void main() {
   testWidgets('video tab remains usable at the minimum player window size', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(680, 382);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(680, 382));
 
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    final sources = memorySources();
     final session = _DisplaySettingsSession(sources);
     try {
       Future<void> reveal(Finder target) async {

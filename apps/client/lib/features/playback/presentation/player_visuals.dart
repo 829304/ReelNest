@@ -297,7 +297,7 @@ class PlayerPanelSurface extends StatelessWidget {
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
-                  foregroundPainter: _PlayerGradientBorderPainter(
+                  foregroundPainter: PlayerGradientBorderPainter(
                     start: palette.border.first,
                     end: palette.border.last,
                     radius: radius,
@@ -744,8 +744,8 @@ class _PlayerMenuRowSurfaceState extends State<PlayerMenuRowSurface> {
   }
 }
 
-class _PlayerGradientBorderPainter extends CustomPainter {
-  const _PlayerGradientBorderPainter({
+class PlayerGradientBorderPainter extends CustomPainter {
+  const PlayerGradientBorderPainter({
     required this.start,
     required this.end,
     required this.radius,
@@ -774,7 +774,7 @@ class _PlayerGradientBorderPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PlayerGradientBorderPainter oldDelegate) =>
+  bool shouldRepaint(PlayerGradientBorderPainter oldDelegate) =>
       oldDelegate.start != start ||
       oldDelegate.end != end ||
       oldDelegate.radius != radius;

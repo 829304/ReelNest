@@ -21,6 +21,8 @@ import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
 import 'package:reelnest/storage/library_database.dart';
 
+import 'support/test_database.dart';
+
 Future<void> seedSource(
   SourceRepository sources,
   String id,
@@ -61,7 +63,7 @@ void main() {
   late HomeRepository home;
 
   setUp(() async {
-    final database = LibraryDatabase(NativeDatabase.memory());
+    final database = memoryLibraryDatabase();
     sources = SourceRepository(database: database, adapters: {});
     repository = ManualVideoCollectionRepository(database);
     home = HomeRepository(sources);

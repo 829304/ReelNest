@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../platform/path_identity.dart';
+import '../../../platform/ffmpeg_executable.dart';
 import '../../../domain/media_source.dart';
 import '../../../platform/atomic_nfo_publish.dart';
 
@@ -52,38 +54,8 @@ class MusicTagWriter {
   static bool supportsFormat(String path) =>
       _extensions.contains(p.extension(path).toLowerCase());
 
-  Future<bool> available() async => await _findExecutable() != null;
-
-  Future<String?> _findExecutable() async {
-    final name = Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg';
-    final base = p.dirname(Platform.resolvedExecutable);
-    final searchPath = Platform.environment['PATH'] ?? '';
-    final locations = executable != null
-        ? [executable!]
-        : [
-            p.join(base, 'data', 'tools', name),
-            p.join(base, name),
-            if (Platform.isMacOS) ...[
-              p.join(base, '..', 'Resources', 'tools', name),
-              '/opt/homebrew/bin/ffmpeg',
-              '/usr/local/bin/ffmpeg',
-              '/usr/bin/ffmpeg',
-            ],
-            for (final entry in searchPath.split(
-              Platform.isWindows ? ';' : ':',
-            ))
-              if (p.isAbsolute(entry)) p.join(entry, name),
-          ];
-    for (final candidate in locations) {
-      if (!p.isAbsolute(candidate)) continue;
-      final info = await File(candidate).stat();
-      if (info.type == FileSystemEntityType.file &&
-          (Platform.isWindows || info.mode & 0x49 != 0)) {
-        return candidate;
-      }
-    }
-    return null;
-  }
+  Future<bool> available() async =>
+      await findFfmpegExecutable(executable: executable) != null;
 
   Future<MusicFileTagWriteResult> write(
     String path,
@@ -96,7 +68,7 @@ class MusicTagWriter {
       throw const SourceFailure('仅支持对指定格式的本地音频文件写入标签。');
     }
     final target = p.normalize(path);
-    final key = Platform.isWindows ? target.toLowerCase() : target;
+    final key = pathIdentity(target);
     if (!_active.add(key)) {
       throw const SourceFailure('该音频文件正在写入标签，请稍后重试。');
     }
@@ -145,7 +117,7 @@ class MusicTagWriter {
       );
     }
 
-    final executable = await _findExecutable();
+    final executable = await findFfmpegExecutable(executable: this.executable);
     if (executable == null) {
       throw const SourceFailure('缺少 FFmpeg 音频标签组件，无法写回音频文件。');
     }

@@ -17,9 +17,7 @@ class MusicMiniPlayerBar extends ConsumerWidget {
     final state = ref.watch(musicPlaybackProvider);
     final track = state.current;
     if (track == null) return const SizedBox.shrink();
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final controller = ref.read(musicPlaybackProvider.notifier);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -242,9 +240,7 @@ class _MiniIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Tooltip(
       message: tooltip,
       child: IconButton(

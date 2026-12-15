@@ -43,9 +43,7 @@ class SourceBehaviorSettingsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final showsMetadata =
         mediaType != SourceMediaType.photo &&
         mediaType != SourceMediaType.homeVideo;

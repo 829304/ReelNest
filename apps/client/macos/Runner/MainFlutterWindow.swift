@@ -2,6 +2,80 @@ import Cocoa
 import FlutterMacOS
 import desktop_multi_window
 
+import NetFS
+
+private class OpenFilesPlugin: NSObject, FlutterPlugin {
+  private var observer: NSObjectProtocol?
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let plugin = OpenFilesPlugin()
+    let channel = FlutterMethodChannel(name: "reelnest/open_files", binaryMessenger: registrar.messenger)
+    registrar.addMethodCallDelegate(plugin, channel: channel)
+    plugin.observer = NotificationCenter.default.addObserver(forName: .reelnestOpenFiles, object: nil, queue: .main) { _ in
+      channel.invokeMethod("pending", arguments: nil)
+    }
+  }
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "takePending" else { result(FlutterMethodNotImplemented); return }
+    let pending = AppDelegate.pendingOpenFiles
+    AppDelegate.pendingOpenFiles.removeAll()
+    result(pending)
+  }
+  deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+}
+
+private class MacosNetworkPlugin: NSObject, FlutterPlugin {
+  private let worker = DispatchQueue(label: "reelnest.network-mount", qos: .userInitiated)
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(name: "reelnest/macos_network", binaryMessenger: registrar.messenger)
+    registrar.addMethodCallDelegate(MacosNetworkPlugin(), channel: channel)
+  }
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "mount", let args = call.arguments as? [String: Any],
+          let address = args["address"] as? String,
+          let url = URL(string: address), url.scheme == "smb", url.host != nil,
+          url.user == nil, url.password == nil else {
+      result(FlutterError(code: "invalid_address", message: "请输入有效的 SMB 共享地址。", details: nil))
+      return
+    }
+    let username = args["username"] as? String
+    let password = args["password"] as? String
+    worker.async {
+      let options = NSMutableDictionary(dictionary: ["UIOption": "NoUI"])
+      if username == nil { options["Guest"] = true }
+      var mountPoints: Unmanaged<CFArray>?
+      let status = NetFSMountURLSync(url as CFURL, nil, username as CFString?, password as CFString?, options as CFMutableDictionary, nil, &mountPoints)
+      let paths = mountPoints?.takeRetainedValue() as? [String]
+      DispatchQueue.main.async {
+        if status == 0, let path = paths?.first, path.hasPrefix("/") {
+          result(path)
+        } else {
+          result(FlutterError(code: "mount_failed", message: "无法挂载 SMB 共享，请检查地址、网络和登录权限。", details: nil))
+        }
+      }
+    }
+  }
+}
+
+private class EmbyDevicePlugin: NSObject, FlutterPlugin {
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(
+      name: "reelnest/emby_device", binaryMessenger: registrar.messenger)
+    registrar.addMethodCallDelegate(EmbyDevicePlugin(), channel: channel)
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "localizedName" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    DispatchQueue.global(qos: .utility).async {
+      let name = Host.current().localizedName
+      DispatchQueue.main.async { result(name) }
+    }
+  }
+}
+
 private class ExternalPlayerPlugin: NSObject, FlutterPlugin {
   private static let players = [
     ("IINA", "com.colliderli.iina", "/Applications/IINA.app"),
@@ -109,6 +183,105 @@ private class TransientFileAccessPlugin: NSObject, FlutterPlugin {
   }
 }
 
+/// Each engine owns its grants. Closing the player must not revoke the main window's access.
+final class DirectoryAccessPlugin: NSObject, FlutterPlugin {
+  private let worker = DispatchQueue(label: "reelnest.directory-access", qos: .userInitiated)
+  private var leases: [String: URL] = [:]
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(
+      name: "reelnest/directory_access", binaryMessenger: registrar.messenger)
+    registrar.addMethodCallDelegate(DirectoryAccessPlugin(), channel: channel)
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    worker.async {
+      let response = self.perform(call)
+      DispatchQueue.main.async { result(response) }
+    }
+  }
+
+  private func perform(_ call: FlutterMethodCall) -> Any? {
+    let args = call.arguments as? [String: Any] ?? [:]
+    if call.method == "release", let token = args["token"] as? String {
+      leases.removeValue(forKey: token)?.stopAccessingSecurityScopedResource()
+      return nil
+    }
+    guard let path = args["path"] as? String, path.hasPrefix("/"), !path.utf8.contains(0) else {
+      return FlutterError(code: "invalid_argument", message: "无效的目录路径。", details: nil)
+    }
+    if call.method == "identity" { return Self.identity(path) }
+
+    do {
+      let bookmark: Data
+      switch call.method {
+      case "create":
+        let selected = URL(fileURLWithPath: path, isDirectory: true)
+        bookmark = try Self.bookmark(for: selected)
+      case "restore":
+        guard let value = args["bookmark"] as? FlutterStandardTypedData, !value.data.isEmpty else {
+          return Self.accessDenied
+        }
+        bookmark = value.data
+      default:
+        return FlutterMethodNotImplemented
+      }
+
+      // Verify even a new bookmark before the source and its grant can be saved.
+      var stale = false
+      let url = try URL(
+        resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+        relativeTo: nil, bookmarkDataIsStale: &stale)
+      guard url.isFileURL, url.path == path, url.startAccessingSecurityScopedResource() else {
+        return Self.accessDenied
+      }
+      let token = UUID().uuidString
+      defer {
+        if leases[token] == nil { url.stopAccessingSecurityScopedResource() }
+      }
+      guard let identity = Self.identity(path) else {
+        return FlutterError(
+          code: "directory_identity_unavailable",
+          message: "无法确认媒体目录所在卷或目录身份，请检查挂载状态后重新选择目录。", details: nil)
+      }
+      let current = stale ? try Self.bookmark(for: url) : bookmark
+      leases[token] = url
+      return ["token": token, "identity": identity, "bookmark": FlutterStandardTypedData(bytes: current)]
+    } catch {
+      return Self.accessDenied
+    }
+  }
+
+  private static var accessDenied: FlutterError {
+    FlutterError(
+      code: "directory_access_denied", message: "目录授权不可用，请检查挂载状态并重新选择目录。", details: nil)
+  }
+
+  private static func bookmark(for url: URL) throws -> Data {
+    try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+  }
+
+  private static func identity(_ path: String) -> String? {
+    // Pin the directory during the volume lookup and reject a concurrent remount or replacement.
+    let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard descriptor >= 0 else { return nil }
+    defer { Darwin.close(descriptor) }
+    var opened = stat()
+    var current = stat()
+    let url = URL(fileURLWithPath: path, isDirectory: true)
+    guard fstat(descriptor, &opened) == 0, opened.st_ino != 0,
+          access(path, R_OK | X_OK) == 0,
+          let uuid = try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
+          !uuid.isEmpty, lstat(path, &current) == 0,
+          opened.st_dev == current.st_dev, opened.st_ino == current.st_ino else { return nil }
+    return "macos:\(uuid.lowercased()):\(opened.st_ino)"
+  }
+
+  deinit {
+    for url in leases.values { url.stopAccessingSecurityScopedResource() }
+  }
+}
+
 private class SubtitleFontsPlugin: NSObject, FlutterPlugin {
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "reelnest/subtitle_fonts", binaryMessenger: registrar.messenger)
@@ -158,15 +331,23 @@ class MainFlutterWindow: NSWindow {
     self.setContentSize(NSSize(
       width: max(contentSize.width, 1088), height: max(contentSize.height, 720)))
 
+    // desktop_multi_window sends onWindowsChanged during registration and needs a running engine.
+    _ = flutterViewController.engine.run(withEntrypoint: nil)
     RegisterGeneratedPlugins(registry: flutterViewController)
+    OpenFilesPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestOpenFiles"))
+    MacosNetworkPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestMacosNetwork"))
+    EmbyDevicePlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestEmbyDevice"))
     ExternalPlayerPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestExternalPlayer"))
     TransientFileAccessPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestTransientFileAccess"))
+    DirectoryAccessPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestDirectoryAccess"))
     PlaybackSleepPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestPlaybackSleep"))
     SubtitleFontsPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestSubtitleFonts"))
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       RegisterGeneratedPlugins(registry: controller)
+      EmbyDevicePlugin.register(with: controller.registrar(forPlugin: "ReelNestEmbyDevice"))
       ExternalPlayerPlugin.register(with: controller.registrar(forPlugin: "ReelNestExternalPlayer"))
       TransientFileAccessPlugin.register(with: controller.registrar(forPlugin: "ReelNestTransientFileAccess"))
+      DirectoryAccessPlugin.register(with: controller.registrar(forPlugin: "ReelNestDirectoryAccess"))
       PlaybackSleepPlugin.register(with: controller.registrar(forPlugin: "ReelNestPlaybackSleep"))
       SubtitleFontsPlugin.register(with: controller.registrar(forPlugin: "ReelNestSubtitleFonts"))
     }

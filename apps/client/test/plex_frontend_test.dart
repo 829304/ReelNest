@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,25 +20,12 @@ import 'package:reelnest/features/sources/presentation/local_media_detail_page.d
 import 'package:reelnest/features/sources/presentation/media_server_brand_mark.dart';
 import 'package:reelnest/features/sources/presentation/source_library_page.dart';
 import 'package:reelnest/features/sources/presentation/sources_page.dart';
-import 'package:reelnest/storage/credential_store.dart';
-import 'package:reelnest/storage/library_database.dart';
 
+import 'support/memory_credential_store.dart';
 import 'support/plex_fixture.dart';
-
-class _Store implements CredentialStore {
-  String? value;
-
-  @override
-  Future<String?> read() async => value;
-
-  @override
-  Future<void> write(String value) async => this.value = value;
-
-  @override
-  Future<void> clear() async => value = null;
-}
-
-class _Http extends HttpOverrides {}
+import 'support/test_database.dart';
+import 'support/test_window.dart';
+import 'support/fixture_http_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -50,7 +35,7 @@ void main() {
   late PlexClient plexClient;
   late SourceRepository sources;
   late EmbyConnectionRepository connections;
-  late Map<String, _Store> stores;
+  late Map<String, MemoryCredentialStore> stores;
   var resourcesClosed = false;
 
   setUp(() async {
@@ -60,23 +45,20 @@ void main() {
     await server.start();
     embyClient = EmbyClient(
       deviceId: 'plex-frontend-test',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
+      http: fixtureHttpClient(),
     );
     plexClient = PlexClient(
       accountEndpoint: server.accountEndpoint,
       deviceId: 'plex-frontend-test',
-      http: HttpOverrides.runWithHttpOverrides(() => HttpClient(), _Http()),
+      http: fixtureHttpClient(),
     );
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    sources = memorySources();
     stores = {};
     connections = EmbyConnectionRepository(
       sources: sources,
       client: Future.value(embyClient),
       plexClient: Future.value(plexClient),
-      stores: (id) => stores.putIfAbsent(id, _Store.new),
+      stores: (id) => stores.putIfAbsent(id, MemoryCredentialStore.new),
     );
   });
 
@@ -163,10 +145,7 @@ void main() {
   testWidgets(
     'source wizard connects Plex with its own brand and opens reauthentication',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1088, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1088, 900));
       final scope = container();
       addTearDown(scope.dispose);
       await tester.pumpWidget(
@@ -285,10 +264,7 @@ void main() {
     }))!;
     final scope = container();
     addTearDown(scope.dispose);
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1088, 900);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    setTestWindow(tester, const Size(1088, 900));
 
     final router = GoRouter(
       initialLocation: '/',

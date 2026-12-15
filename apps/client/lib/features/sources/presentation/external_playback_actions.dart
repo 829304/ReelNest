@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../../ui/widgets/app_feedback.dart';
-import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../../library/application/video_preferences_provider.dart';
 import '../../collections/presentation/manual_video_collection_menu.dart';
@@ -15,7 +15,10 @@ import '../../playback/presentation/quick_preview_dialog.dart';
 import '../../playback/application/external_playback_providers.dart';
 import '../application/emby_providers.dart';
 import '../application/source_providers.dart';
+import '../application/url_video_providers.dart';
 import 'marker_analysis_menu.dart';
+import 'video_menu_state.dart';
+import 'url_video_cache_actions.dart';
 
 Future<MediaIdentity> externalPlaybackIdentity(
   WidgetRef ref,
@@ -84,34 +87,52 @@ class _ExternalPlaybackButtonState
   );
 }
 
-/// Local cards previously only exposed marker analysis. Keep that action and
-/// add the original explicit external-player command to the same menu.
-class LocalVideoContextMenu extends ConsumerStatefulWidget {
+class LocalVideoContextMenu extends VideoContextMenu {
   const LocalVideoContextMenu({
+    required super.item,
+    required super.child,
+    super.currentCollectionId,
+    super.key,
+  });
+}
+
+class UrlVideoContextMenu extends VideoContextMenu {
+  const UrlVideoContextMenu({
+    required super.item,
+    required super.child,
+    super.currentCollectionId,
+    super.key,
+  });
+}
+
+sealed class VideoContextMenu extends ConsumerStatefulWidget {
+  const VideoContextMenu({
     required this.item,
     required this.child,
     this.currentCollectionId,
     super.key,
   });
-
   final IndexedMedia item;
   final Widget child;
   final String? currentCollectionId;
 
   @override
-  ConsumerState<LocalVideoContextMenu> createState() =>
-      _LocalVideoContextMenuState();
+  ConsumerState<VideoContextMenu> createState() => _VideoContextMenuState();
 }
 
-class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
-  final _controller = MenuController();
-  bool _busy = false;
+class _VideoContextMenuState extends VideoMenuState<VideoContextMenu> {
+  bool get _url => widget is UrlVideoContextMenu;
 
-  Future<void> _open() async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  // Only the URL repository knows the address behind an opaque identity.
+  Future<void> _copy() async {
     try {
-      await openLibraryExternally(ref, widget.item);
+      final url = await ref
+          .read(urlVideoRepositoryProvider)
+          .location(widget.item.identity);
+      await Clipboard.setData(ClipboardData(text: url));
+      if (mounted) {
+        showAppToast(context, '已复制链接', kind: AppFeedbackKind.success);
+      }
     } catch (error) {
       if (mounted) {
         showAppToast(
@@ -120,31 +141,12 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
           kind: AppFeedbackKind.error,
         );
       }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _run(Future<void> Function() work) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await work();
-    } catch (error) {
-      if (mounted) {
-        showAppToast(
-          context,
-          sourceErrorMessage(error),
-          kind: AppFeedbackKind.error,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<List<MediaIdentity>> _targets() async {
     final id = widget.item.identity;
+    if (_url) return [id];
     return (await ref.read(sourceRepositoryProvider).indexedSelection(
       id.sourceId,
       [id.localId],
@@ -172,25 +174,37 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
       Future<void> Function() work, {
       IconData? icon,
     }) => MenuItemButton(
-      onPressed: _busy ? null : () => unawaited(_run(work)),
+      onPressed: busy ? null : () => unawaited(runAction(work)),
       leadingIcon: icon == null ? null : Icon(icon, size: 16),
       child: Text(title),
     );
     return MenuAnchor(
-      controller: _controller,
+      controller: menuController,
       menuChildren: [
-        action('播放', () => launcher.open(id), icon: Icons.play_arrow_rounded),
+        action(
+          '播放',
+          () => launcher.open(id),
+          icon: _url ? null : Icons.play_arrow_rounded,
+        ),
         QuickPreviewMenuItem(
           onPreview: () =>
               unawaited(openQuickPreview(context, ref, widget.item)),
         ),
         MenuItemButton(
-          key: const ValueKey('open-local-video-externally'),
+          key: _url
+              ? const ValueKey('open-url-video-externally')
+              : const ValueKey('open-local-video-externally'),
           leadingIcon: const Icon(Icons.open_in_new_rounded, size: 16),
-          onPressed: _busy ? null : () => unawaited(_open()),
+          onPressed: busy
+              ? null
+              : () => unawaited(
+                  runAction(() => openLibraryExternally(ref, widget.item)),
+                ),
           child: const Text('外部打开'),
         ),
-        if (!ftp) MarkerAnalysisMenuItem(identity: widget.item.identity),
+        if (_url) UrlVideoCacheActions(item: widget.item, menuOnly: true),
+        if (_url || !ftp)
+          MarkerAnalysisMenuItem(identity: widget.item.identity),
         const Divider(),
         action(record?.watched == true ? '清除已观看' : '标记为已观看', () async {
           final targets = await _targets();
@@ -215,7 +229,7 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
           preferences?.watchlist == true ? '移出想看' : '加入想看',
           () => repository.setWatchlist(id, preferences?.watchlist != true),
         ),
-        if (!ftp)
+        if (!_url && !ftp)
           action(
             preferences?.favorite == true ? '取消喜欢' : '喜欢',
             () =>
@@ -233,6 +247,13 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
           ],
           child: const Text('评级'),
         ),
+        if (_url)
+          MenuItemButton(
+            key: const ValueKey('copy-url-video-link'),
+            leadingIcon: const Icon(Icons.link_rounded, size: 16),
+            onPressed: busy ? null : () => unawaited(_copy()),
+            child: const Text('复制链接'),
+          ),
         if (collectionEligible) ...[
           const Divider(),
           if (widget.currentCollectionId case final collectionId?) ...[
@@ -254,15 +275,7 @@ class _LocalVideoContextMenuState extends ConsumerState<LocalVideoContextMenu> {
           ),
         ],
       ],
-      builder: (context, controller, _) => ContextMenuShortcut(
-        controller: controller,
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onSecondaryTapDown: (event) =>
-              controller.open(position: event.localPosition),
-          child: widget.child,
-        ),
-      ),
+      builder: (_, _, _) => menuTarget(widget.child),
     );
   }
 }

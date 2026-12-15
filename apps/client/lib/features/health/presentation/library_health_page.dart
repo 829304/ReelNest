@@ -320,9 +320,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
     final scanning = ref.watch(
       sourceScansProvider.select((scans) => scans.values.any((s) => s.busy)),
     );
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final hasSupplementableGaps = health.asData == null
         ? false
         : _supplementableGaps(health.requireValue).isNotEmpty;

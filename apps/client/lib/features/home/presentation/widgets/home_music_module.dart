@@ -20,9 +20,7 @@ class HomeMusicModule extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tracks = recent ? board.recent : board.recommended;
     if (tracks.isEmpty) return const SizedBox.shrink();
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final colors = recent
         ? const [Color(0xFF36BFFA), Color(0xFF2E90FA)]
         : const [Color(0xFFFF5C8A), Color(0xFF9D7DF5)];

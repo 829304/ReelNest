@@ -117,9 +117,7 @@ class DashboardSectionHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final color = tint ?? palette.accent;
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 14),
@@ -200,9 +198,7 @@ class DashboardPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return Container(
       margin: margin,
       padding: padding,
@@ -285,9 +281,7 @@ class DashboardEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return DashboardPanel(
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 360),
@@ -451,9 +445,7 @@ class DashboardIconAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final foreground = danger
         ? Color(palette.dark ? 0xFFFF8E8E : 0xFFD92D20)
         : palette.secondary;

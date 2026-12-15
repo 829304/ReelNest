@@ -7,7 +7,7 @@ import '../../../storage/library_database.dart';
 import '../../../storage/preference_store.dart';
 import '../../trakt/data/trakt_library.dart';
 import '../../trakt/domain/trakt_models.dart';
-import '../domain/playback_record.dart';
+import '../../../domain/playback_record.dart';
 
 class PlaybackRepository {
   PlaybackRepository(this.database);

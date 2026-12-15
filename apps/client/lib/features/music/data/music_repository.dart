@@ -551,11 +551,16 @@ class MusicRepository {
     };
   }
 
-  Future<QueryRow?> _localTrackRow(MediaIdentity id) async {
-    if (_closed) return null;
+  Future<QueryRow?> _localTrackRow(MediaIdentity id) =>
+      _closed ? Future.value() : _trackRow(_tracks, id);
+
+  Future<QueryRow?> _remoteRow(MediaIdentity id) =>
+      _trackRow(_remoteTracks, id);
+
+  Future<QueryRow?> _trackRow(String query, MediaIdentity id) {
     return database
         .customSelect(
-          '$_tracks AND m.source_id=? AND m.local_id=?',
+          '$query AND m.source_id=? AND m.local_id=?',
           variables: [Variable(id.sourceId), Variable(id.localId)],
         )
         .getSingleOrNull();
@@ -652,13 +657,6 @@ class MusicRepository {
       remote: (item: item, sessionId: sessionId),
     );
   }
-
-  Future<QueryRow?> _remoteRow(MediaIdentity identity) => database
-      .customSelect(
-        '$_remoteTracks AND m.source_id=? AND m.local_id=?',
-        variables: [Variable(identity.sourceId), Variable(identity.localId)],
-      )
-      .getSingleOrNull();
 
   Future<void> reportRemote(
     MusicRemotePlayback remote,

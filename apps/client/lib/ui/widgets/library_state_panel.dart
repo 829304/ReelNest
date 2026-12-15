@@ -13,9 +13,11 @@ class LibraryLoadingPanel extends StatelessWidget {
     required this.title,
     this.subtitle = '正在准备当前页面',
     this.icon = Icons.video_library_outlined,
+    this.minHeight = 420,
     super.key,
   });
 
+  final double minHeight;
   final SourceSheetPalette palette;
   final String title;
   final String subtitle;
@@ -32,7 +34,7 @@ class LibraryLoadingPanel extends StatelessWidget {
       curve: Curves.easeInOut,
       builder: (context, shimmer, _) => Container(
         width: double.infinity,
-        constraints: const BoxConstraints(minHeight: 420),
+        constraints: BoxConstraints(minHeight: minHeight),
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: palette.card,
@@ -101,20 +103,24 @@ class LibraryStatusPanel extends StatelessWidget {
     required this.message,
     this.actionLabel,
     this.onAction,
+    this.loading = false,
+    this.minHeight = 420,
     super.key,
   });
 
+  final double minHeight;
   final SourceSheetPalette palette;
   final IconData icon;
   final String title;
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
-    constraints: const BoxConstraints(minHeight: 420),
+    constraints: BoxConstraints(minHeight: minHeight),
     padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
     decoration: BoxDecoration(
       color: palette.card,
@@ -124,14 +130,28 @@ class LibraryStatusPanel extends StatelessWidget {
     child: Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Container(
-          width: 54,
-          height: 54,
-          decoration: BoxDecoration(
-            color: palette.selectedTint.withValues(alpha: .10),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(icon, size: 26, color: palette.selectedTint),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: palette.selectedTint.withValues(alpha: .10),
+                shape: BoxShape.circle,
+              ),
+            ),
+            Icon(icon, size: 26, color: palette.selectedTint),
+            if (loading)
+              SizedBox.square(
+                dimension: 54,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: palette.selectedTint.withValues(alpha: .72),
+                  backgroundColor: palette.border,
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: 15),
         Text(
@@ -170,9 +190,7 @@ class LibraryPosterPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: palette.control,

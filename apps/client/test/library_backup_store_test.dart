@@ -8,6 +8,8 @@ import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/storage/runtime_storage_paths.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'support/test_directories.dart';
+
 void main() {
   late Directory root;
   late RuntimeStoragePaths paths;
@@ -15,7 +17,7 @@ void main() {
   late LibraryBackupStore store;
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('reelnest-library-backup-');
+    root = await testTempRoot.createTemp('reelnest-library-backup-');
     paths = RuntimeStoragePaths(root: root, portable: true);
     live = await paths.databaseFile();
     store = LibraryBackupStore(paths);
@@ -48,7 +50,7 @@ void main() {
   });
 
   tearDown(() async {
-    expect(p.isWithin(Directory.systemTemp.path, root.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, root.path), isTrue);
     await root.delete(recursive: true);
   });
 

@@ -1,9 +1,8 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/app/reelnest_app.dart';
-import 'package:reelnest/app/service_providers.dart';
+import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_scan.dart';
 import 'package:reelnest/domain/source_media_type.dart';
@@ -11,20 +10,19 @@ import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/platform/directory_access.dart';
 import 'package:reelnest/sources/source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/features/music/presentation/music_library_page.dart';
+
+import 'support/test_database.dart';
+import 'support/test_window.dart';
 
 void main() {
   testWidgets(
     'partial add failure still scans successes and retry only scans the recovered folder',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1280, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1280, 900));
       final files = _Files()..rejected.add('/synthetic/broken');
       final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
+        database: memoryLibraryDatabase(),
         adapters: {MediaSourceKind.localFolder: files},
       );
       addTearDown(repository.close);
@@ -83,13 +81,10 @@ void main() {
   testWidgets(
     'add multiple folders, classify, scan in selection order and browse without Mlink',
     (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1280, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+      setTestWindow(tester, const Size(1280, 900));
       final files = _Files();
       final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
+        database: memoryLibraryDatabase(),
         adapters: {MediaSourceKind.localFolder: files},
       );
       addTearDown(repository.close);
@@ -98,14 +93,8 @@ void main() {
           overrides: [
             sourceRepositoryProvider.overrideWithValue(repository),
             directoryAccessProvider.overrideWithValue(_Picker()),
-            serverRepositoryProvider.overrideWith(
-              (ref) => throw StateError(
-                'Local UI must not construct a server repository',
-              ),
-            ),
-            credentialStoreProvider.overrideWith(
-              (ref) =>
-                  throw StateError('Local UI must not require credentials'),
+            embyCredentialStoresProvider.overrideWithValue(
+              (_) => throw StateError('Local UI must not require credentials'),
             ),
           ],
           child: const ReelNestApp(),

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
@@ -18,11 +17,13 @@ import 'package:reelnest/features/sources/data/emby_cache_repository.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/data/url_video_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/player/video_load_monitor.dart';
 
 import 'support/fake_video_engine.dart';
 import 'support/track_video_fixture.dart';
+import 'support/test_directories.dart';
+import 'support/transient_access_fixture.dart';
+import 'support/test_database.dart';
 
 class _Http extends HttpOverrides {}
 
@@ -42,6 +43,7 @@ class _Gateway implements ExternalPlayerGateway {
 }
 
 void main() {
+  useTransientAccessFixture();
   const library = String.fromEnvironment('REELNEST_MPV_PATH');
   TestWidgetsFlutterBinding.ensureInitialized();
   late SourceRepository sources;
@@ -110,11 +112,8 @@ void main() {
   setUp(() async {
     previousHttp = HttpOverrides.current;
     HttpOverrides.global = _Http();
-    root = await Directory.systemTemp.createTemp('reelnest-url-cache-');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    root = await testTempRoot.createTemp('reelnest-url-cache-');
+    sources = memorySources();
     urls = UrlVideoRepository(sources);
     client = EmbyClient(deviceId: 'url-cache-test');
     connections = EmbyConnectionRepository(

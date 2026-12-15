@@ -1,4 +1,3 @@
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
@@ -7,9 +6,9 @@ import 'package:reelnest/features/playback/domain/video_subtitle_settings.dart';
 import 'package:reelnest/features/playback/presentation/player_behavior_settings.dart';
 import 'package:reelnest/features/playback/presentation/player_visuals.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _SettingsSession extends PlaybackSession {
   _SettingsSession(
@@ -91,10 +90,7 @@ void main() {
     tester,
   ) async {
     var fontLoads = 0;
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    final sources = memorySources();
     final session = _SettingsSession(
       sources,
       fonts: () async {
@@ -195,10 +191,7 @@ void main() {
     tester,
   ) async {
     var fontLoads = 0;
-    final sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    final sources = memorySources();
     final session = _SettingsSession(
       sources,
       fonts: () async {

@@ -4,129 +4,26 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../domain/media_source.dart';
+import '../remote_media_client.dart';
+import '../remote_media_models.dart';
+import '../remote_response_reader.dart';
 import 'emby_item.dart';
 import 'emby_playback.dart';
 import 'emby_subtitle.dart';
 import 'emby_detail.dart';
 import 'emby_quality.dart';
-import 'emby_download.dart';
+import '../remote_download.dart';
 import '../../domain/remote_media_metadata.dart';
+
+export '../remote_media_models.dart' hide requireRemoteText;
 
 typedef _ItemPageScope = (Uri, String, String?, bool, bool, bool, String?);
 
-enum EmbyError {
-  address,
-  authentication,
-  restricted,
-  network,
-  response,
-  tooLarge,
-}
-
-class EmbyFailure extends SourceFailure {
-  const EmbyFailure(this.kind, String message, {this.status}) : super(message);
-  final EmbyError kind;
-  final int? status;
-}
-
-Uri embyServerUri(String value) {
-  final text = value.trim();
-  final uri = Uri.tryParse(text.contains('://') ? text : 'http://$text');
-  if (text.isEmpty ||
-      uri == null ||
-      !['http', 'https'].contains(uri.scheme) ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty ||
-      uri.hasQuery ||
-      uri.hasFragment ||
-      RegExp(r'\s').hasMatch(text)) {
-    throw const EmbyFailure(
-      EmbyError.address,
-      '请输入有效的服务器地址，例如 http://192.168.1.20:8096。',
-    );
-  }
-  return uri.replace(path: uri.path.replaceFirst(RegExp(r'/+$'), ''));
-}
-
-class EmbySession {
-  const EmbySession({
-    required this.server,
-    required this.username,
-    required this.userId,
-    required this.token,
-    this.kind = MediaSourceKind.emby,
-    this.serverIdentity,
-  });
-  final Uri server;
-  final String username, userId, token;
-  final MediaSourceKind kind;
-  final String? serverIdentity;
-  Map<String, dynamic> toJson() => {
-    'server': server.toString(),
-    'username': username,
-    'userId': userId,
-    'token': token,
-    'kind': kind.name,
-    'serverIdentity': serverIdentity,
-  };
-  factory EmbySession.fromJson(Map<String, dynamic> data) => EmbySession(
-    server: embyServerUri(data['server'] as String),
-    username: data['username'] as String,
-    userId: _required(data['userId']),
-    token: _required(data['token']),
-    kind: _provider(data['kind']),
-    serverIdentity: _serverIdentity(data),
-  );
-}
-
-String? _serverIdentity(Map<String, dynamic> data) {
-  if (data['kind'] != MediaSourceKind.plex.name) {
-    return data['serverIdentity'] as String?;
-  }
-  final identity = _required(data['serverIdentity']);
-  return identity;
-}
-
-MediaSourceKind _provider(Object? value) {
-  final kind = value == null
-      ? MediaSourceKind.emby
-      : MediaSourceKind.values.byName(value as String);
-  if (!kind.isRemoteVideoSource) throw const SourceFailure('无效的媒体服务器类型。');
-  return kind;
-}
-
-String _required(Object? value) {
-  if (value is! String || value.trim().isEmpty) {
-    throw const EmbyFailure(EmbyError.response, '服务器没有返回有效的媒体服务器数据。');
-  }
-  return value;
-}
-
-class EmbyLibrary {
-  const EmbyLibrary({
-    required this.id,
-    required this.name,
-    this.collectionType,
-  });
-  final String id, name;
-  final String? collectionType;
-  String get typeLabel => switch (collectionType?.toLowerCase()) {
-    'movies' => '电影',
-    'tvshows' => '电视剧',
-    'music' => '音乐',
-    'photos' => '照片',
-    'homevideos' => '其他视频',
-    'boxsets' => '合集',
-    'playlists' => '播放列表',
-    'livetv' => '直播电视',
-    _ => '媒体库',
-  };
-}
-
 /// EmbyService's protocol only. Credentials/SQL/widgets belong to callers.
-class EmbyClient {
+class EmbyClient implements RemoteMediaClient {
   EmbyClient({
     required this.deviceId,
+    this.deviceName,
     HttpClient? http,
     this.timeout = const Duration(seconds: 15),
     this.maxResponseBytes = 4 * 1024 * 1024,
@@ -135,6 +32,7 @@ class EmbyClient {
     _http.connectionTimeout = timeout;
   }
   final String deviceId;
+  final String? deviceName;
   final HttpClient _http;
   final Duration timeout;
   final int maxResponseBytes;
@@ -142,12 +40,23 @@ class EmbyClient {
   // Learned page sizes are bounded, session-local and contain no credentials.
   final _itemPageLimits = <_ItemPageScope, int>{};
   String get userAgent => 'ReelNest/0.1.0 (${Platform.operatingSystem})';
-  String _quote(String text) => text.replaceAll(RegExp(r'["\\\r\n]'), '_');
+  String _quote(String text) =>
+      text.replaceAll(RegExp(r'["\\\x00-\x1f\x7f]'), '_');
+  // Dart HTTP only accepts ASCII header values. Keep ordinary host names
+  // unchanged and encode localized device names as a single URI component.
+  String get _deviceHeader {
+    final name = _quote(deviceName ?? Platform.localHostname);
+    return name.codeUnits.any((c) => c > 127)
+        ? Uri.encodeComponent(name)
+        : name;
+  }
+
   String authorization([String? token]) =>
       'MediaBrowser Client="ReelNest", '
-      'Device="${_quote(Platform.localHostname)}", DeviceId="${_quote(deviceId)}", '
+      'Device="$_deviceHeader", DeviceId="${_quote(deviceId)}", '
       'Version="0.1.0"${token == null ? '' : ', Token="${_quote(token)}"'}';
 
+  @override
   Future<EmbySession> authenticate(
     String server,
     String username,
@@ -171,16 +80,18 @@ class EmbyClient {
       throw const EmbyFailure(EmbyError.response, '服务器没有返回有效的用户信息。');
     }
     return EmbySession(
+      policy: const RemoteMediaPolicy().updated(user['Policy']),
       server: base,
       username: user['Name'] is String
           ? user['Name'] as String
           : username.trim(),
-      userId: _required(user['Id']),
-      token: _required(value['AccessToken']),
+      userId: requireRemoteText(user['Id']),
+      token: requireRemoteText(value['AccessToken']),
       kind: kind,
     );
   }
 
+  @override
   Future<List<EmbyLibrary>> libraries(
     EmbySession session, {
     ScanCancellation? cancellation,
@@ -207,7 +118,7 @@ class EmbyClient {
       if (raw is! Map) {
         throw const EmbyFailure(EmbyError.response, '媒体库列表响应无效。');
       }
-      final id = _required(raw['Id']);
+      final id = requireRemoteText(raw['Id']);
       final collection = raw['CollectionType'] as String?;
       if ((collection == null || collection.isEmpty) &&
           (raw['Type'] as String?)?.toLowerCase() != 'collectionfolder') {
@@ -226,20 +137,26 @@ class EmbyClient {
     return List.unmodifiable(result);
   }
 
-  Future<void> validate(
+  @override
+  Future<RemoteMediaPolicy> validate(
     EmbySession session, {
     ScanCancellation? cancellation,
   }) async {
-    await _request(
+    final user = await _request(
       session.server,
       ['Users', session.userId],
       token: session.token,
       kind: session.kind,
       cancellation: cancellation,
     );
+    if (user['Id'] != null && user['Id'] != session.userId) {
+      throw const EmbyFailure(EmbyError.restricted, '账号身份不匹配，请重新认证。');
+    }
+    return session.policy.updated(user['Policy']);
   }
 
   /// Protocol adapters may resolve a real file before preparing its live URL.
+  @override
   Future<EmbyPlaybackResource> preparePlayback(
     EmbySession session,
     RemoteMediaMetadata item, {
@@ -249,11 +166,12 @@ class EmbyClient {
     String? playSessionId,
     ScanCancellation? cancellation,
   }) async {
-    await validate(session, cancellation: cancellation);
+    final policy = await validate(session, cancellation: cancellation);
     cancellation?.check();
     return playbackResource(
       session,
       item,
+      policy: policy,
       audio: audio,
       quality: quality,
       start: start,
@@ -264,11 +182,14 @@ class EmbyClient {
   EmbyPlaybackResource playbackResource(
     EmbySession session,
     RemoteMediaMetadata item, {
+    RemoteMediaPolicy? policy,
     bool audio = false,
     EmbyVideoQuality quality = EmbyVideoQuality.source,
     Duration start = Duration.zero,
     String? playSessionId,
   }) {
+    final permissions = policy ?? session.policy;
+    permissions.requireAccess(transcode: !quality.original);
     if (!quality.original &&
         (quality.width == null ||
             quality.height == null ||
@@ -320,9 +241,11 @@ class EmbyClient {
         },
       ),
       item.mediaSourceId,
+      policy: permissions,
     );
   }
 
+  @override
   Future<void> reportPlayback(
     EmbySession session, {
     required String itemId,
@@ -362,6 +285,7 @@ class EmbyClient {
     // Emby normally responds with 204; do not attempt JSON decoding here.
   }
 
+  @override
   Future<void> setUserFlag(
     EmbySession session,
     String itemId, {
@@ -387,6 +311,7 @@ class EmbyClient {
     );
   }
 
+  @override
   Future<EmbyDetail> detail(
     EmbySession session,
     String itemId, {
@@ -410,6 +335,7 @@ class EmbyClient {
     mediaSourceId: mediaSourceId,
   );
 
+  @override
   Future<List<EmbySubtitle>> subtitles(
     EmbySession session,
     String itemId,
@@ -432,6 +358,7 @@ class EmbyClient {
     mediaSourceId,
   );
 
+  @override
   Future<Uint8List> subtitle(
     EmbySession session,
     EmbySubtitle stream, {
@@ -476,6 +403,7 @@ class EmbyClient {
     );
   }
 
+  @override
   Future<EmbyItemPage> itemPage(
     EmbySession session, {
     String? parentId,
@@ -496,6 +424,7 @@ class EmbyClient {
     cancellation: cancellation,
   );
 
+  @override
   Future<EmbyItemPage> musicPage(
     EmbySession session, {
     required String? parentId,
@@ -608,6 +537,7 @@ class EmbyClient {
     }
   }
 
+  @override
   Future<Uint8List> artwork(
     EmbySession session,
     String itemId, {
@@ -680,34 +610,30 @@ class EmbyClient {
   }) async {
     cancellation?.check();
     HttpClientRequest? active;
-    StreamIterator<List<int>>? activeBody;
+    final activeBody = RemoteResponseReader();
     final cancelled = Completer<Uint8List>();
     var expired = false;
     final unlisten = cancellation?.listen(() {
       expired = true;
       active?.abort();
-      unawaited(activeBody?.cancel());
+      unawaited(activeBody.cancel());
       if (!cancelled.isCompleted) {
         cancelled.completeError(const ScanCancelled());
       }
     });
     Future<Uint8List> send() async {
+      final parameters = {
+        ...(resource?.queryParameters ?? query),
+        if (kind == MediaSourceKind.emby) 'api_key': ?token,
+      };
       var uri =
-          resource?.replace(
-            queryParameters: {
-              ...resource.queryParameters,
-              if (kind == MediaSourceKind.emby) 'api_key': ?token,
-            },
-          ) ??
+          resource?.replace(queryParameters: parameters) ??
           base.replace(
             pathSegments: [
               ...base.pathSegments.where((s) => s.isNotEmpty),
               ...path,
             ],
-            queryParameters: {
-              ...query,
-              if (kind == MediaSourceKind.emby) 'api_key': ?token,
-            },
+            queryParameters: parameters,
           );
       for (var attempt = 0; attempt < 6; attempt++) {
         final request = active = await _http.openUrl(method, uri);
@@ -755,86 +681,57 @@ class EmbyClient {
           }
           continue;
         }
-        final bytes = BytesBuilder(copy: false);
-        final limit = response.statusCode >= 200 && response.statusCode < 300
-            ? maxBytes ?? maxResponseBytes
-            : 8192;
-        if (response.statusCode >= 200 &&
-            response.statusCode < 300 &&
-            response.contentLength > limit) {
-          request.abort();
-          // abort() cannot close a response whose headers already completed
-          // the request Future. Cancel its unread body before the next page.
-          await response.take(0).drain<void>();
-          throw const EmbyFailure(EmbyError.tooLarge, '服务器返回的数据超过本次安全读取上限。');
-        }
-        final reader = activeBody = StreamIterator<List<int>>(response);
-        while (await reader.moveNext()) {
-          final chunk = reader.current;
-          cancellation?.check();
-          if (bytes.length + chunk.length > limit) {
-            request.abort();
-            if (response.statusCode >= 200 && response.statusCode < 300) {
-              throw const EmbyFailure(
-                EmbyError.tooLarge,
-                '服务器返回的数据超过本次安全读取上限。',
-              );
-            }
-            bytes.add(
-              chunk.take((limit - bytes.length).clamp(0, limit)).toList(),
-            );
-            break;
-          }
-          bytes.add(chunk);
-        }
-        cancellation?.check();
-        final collected = bytes.takeBytes();
-        if (response.statusCode >= 200 && response.statusCode < 300) {
-          return collected;
-        }
-        final text = utf8.decode(
-          collected,
-          allowMalformed:
-              response.statusCode < 200 || response.statusCode >= 300,
+        final success = response.statusCode >= 200 && response.statusCode < 300;
+        final collected = await activeBody.read(
+          response,
+          limit: success ? maxBytes ?? maxResponseBytes : 8192,
+          tooLarge: const EmbyFailure(
+            EmbyError.tooLarge,
+            '服务器返回的数据超过本次安全读取上限。',
+          ),
+          cancellation: cancellation,
+          abort: request.abort,
+          truncateErrorBody: !success,
         );
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          final lower = text.toLowerCase();
-          final restricted =
-              response.statusCode == 403 ||
-              response.statusCode == 451 ||
-              (response.headers.contentType?.mimeType == 'text/html') ||
-              lower.contains('<html') ||
-              [
-                'whitelist',
-                'not whitelisted',
-                'unsupported client',
-                'unsupported device',
-                'forbidden',
-                'access denied',
-                'not allowed',
-                'client blocked',
-                'blocked client',
-              ].any(lower.contains);
-          if (restricted) {
-            throw EmbyFailure(
-              EmbyError.restricted,
-              '该服务器可能限制第三方客户端接入。请联系管理员将 ReelNest 加入白名单。',
-              status: response.statusCode,
-            );
-          }
-          if (response.statusCode == 401) {
-            throw const EmbyFailure(
-              EmbyError.authentication,
-              '远程媒体库登录已失效或用户名、密码不正确，需要重新认证。',
-              status: 401,
-            );
-          }
+        if (success) return collected;
+        final lower = utf8
+            .decode(collected, allowMalformed: true)
+            .toLowerCase();
+        final restricted =
+            response.statusCode == 403 ||
+            response.statusCode == 451 ||
+            (response.headers.contentType?.mimeType == 'text/html') ||
+            lower.contains('<html') ||
+            [
+              'whitelist',
+              'not whitelisted',
+              'unsupported client',
+              'unsupported device',
+              'forbidden',
+              'access denied',
+              'not allowed',
+              'client blocked',
+              'blocked client',
+            ].any(lower.contains);
+        if (restricted) {
           throw EmbyFailure(
-            EmbyError.response,
-            '远程媒体库请求失败（HTTP ${response.statusCode}）。',
+            EmbyError.restricted,
+            '该服务器可能限制第三方客户端接入。请联系管理员将 ReelNest 加入白名单。',
             status: response.statusCode,
           );
         }
+        if (response.statusCode == 401) {
+          throw const EmbyFailure(
+            EmbyError.authentication,
+            '远程媒体库登录已失效或用户名、密码不正确，需要重新认证。',
+            status: 401,
+          );
+        }
+        throw EmbyFailure(
+          EmbyError.response,
+          '远程媒体库请求失败（HTTP ${response.statusCode}）。',
+          status: response.statusCode,
+        );
       }
       throw const EmbyFailure(EmbyError.response, '服务器重定向次数过多。');
     }
@@ -866,28 +763,33 @@ class EmbyClient {
       throw const EmbyFailure(EmbyError.network, '无法连接服务器，请检查地址和网络后重试。');
     } finally {
       expired = true;
-      unawaited(activeBody?.cancel());
+      unawaited(activeBody.cancel());
       unlisten?.call();
     }
   }
 
+  @override
   void close() {
     _itemPageLimits.clear();
     _http.close(force: true);
   }
 
-  Future<EmbyDownloadProgress> download(
+  @override
+  Future<RemoteDownloadProgress> download(
     EmbyPlaybackResource resource,
     File destination,
     ScanCancellation cancellation, {
     String? etag,
-    void Function(EmbyDownloadProgress)? onProgress,
-  }) => streamEmbyDownload(
-    _http,
-    resource.uri,
-    destination,
-    cancellation,
-    etag: etag,
-    onProgress: onProgress,
-  );
+    void Function(RemoteDownloadProgress)? onProgress,
+  }) async {
+    resource.policy.requireAccess(caching: true);
+    return streamRemoteDownload(
+      _http,
+      resource.uri,
+      destination,
+      cancellation,
+      etag: etag,
+      onProgress: onProgress,
+    );
+  }
 }

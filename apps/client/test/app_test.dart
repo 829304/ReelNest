@@ -1,16 +1,18 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
-import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/app/reelnest_app.dart';
-import 'package:reelnest/app/service_providers.dart';
+import 'package:reelnest/app/router.dart';
+import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/shell/desktop_shell.dart';
 import 'package:reelnest/shell/mobile_shell.dart';
 import 'package:reelnest/shell/sidebar_components.dart';
 import 'package:reelnest/shell/sidebar_status_card.dart';
-import 'package:reelnest/storage/credential_store.dart';
+
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
 import 'package:reelnest/features/playback/application/transient_playback_providers.dart';
@@ -19,15 +21,27 @@ import 'package:reelnest/features/home/domain/home_runtime.dart';
 import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
-import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/settings/presentation/settings_page.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/theme/design_tokens.dart';
 
 import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_tmdb_settings.dart';
+import 'support/memory_credential_store.dart';
+import 'support/test_database.dart';
 
 void main() {
+  testWidgets('production router excludes archived server routes', (_) async {
+    final router = createRouter();
+    addTearDown(router.dispose);
+    bool matches(String path) =>
+        !router.configuration.findMatch(Uri.parse(path)).isError;
+    expect(matches('/sources'), isTrue);
+    expect(matches('/servers'), isFalse);
+    expect(matches('/servers/library'), isFalse);
+    expect(matches('/servers/library/category/movie'), isFalse);
+    expect(matches('/servers/library/category/movie/item/42'), isFalse);
+  });
+
   Finder settingsPageScroll() => find
       .descendant(
         of: find.byType(SettingsPage),
@@ -50,10 +64,7 @@ void main() {
     tester.view.physicalSize = size;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final repository = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {},
-    );
+    final repository = memorySources();
     addTearDown(repository.close);
     await tester.pumpWidget(
       ProviderScope(
@@ -67,7 +78,9 @@ void main() {
           tmdbSettingsRepositoryProvider.overrideWithValue(
             FakeTmdbSettingsRepository(repository.database),
           ),
-          credentialStoreProvider.overrideWithValue(_MemoryCredentialStore()),
+          embyCredentialStoresProvider.overrideWithValue(
+            (_) => MemoryCredentialStore(),
+          ),
           sourcesProvider.overrideWith((ref) async => <MediaSource>[]),
           if (launcher != null)
             transientPlaybackLauncherProvider.overrideWithValue(launcher),
@@ -116,7 +129,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('desktop focus loss releases the active text input client', (
+  testWidgets('only Windows releases the text input client on focus loss', (
     tester,
   ) async {
     final focusNode = FocusNode();
@@ -133,7 +146,7 @@ void main() {
     releaseWindowsTextInputOnFocusLoss(AppLifecycleState.inactive);
     await tester.pump();
 
-    expect(focusNode.hasFocus, isFalse);
+    expect(focusNode.hasFocus, Platform.isWindows ? isFalse : isTrue);
   });
 
   testWidgets(
@@ -320,10 +333,7 @@ void main() {
       tester.view.physicalSize = const Size(2176, 1440);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final repository = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final repository = memorySources();
       addTearDown(repository.close);
       await tester.pumpWidget(
         ProviderScope(
@@ -337,7 +347,9 @@ void main() {
             tmdbSettingsRepositoryProvider.overrideWithValue(
               FakeTmdbSettingsRepository(repository.database),
             ),
-            credentialStoreProvider.overrideWithValue(_MemoryCredentialStore()),
+            embyCredentialStoresProvider.overrideWithValue(
+              (_) => MemoryCredentialStore(),
+            ),
             sourcesProvider.overrideWith((ref) async => <MediaSource>[]),
           ],
           child: MediaQuery(
@@ -687,24 +699,6 @@ void main() {
     expect(find.text('跟随系统'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-}
-
-// Shell tests should never read credentials from the developer's OS account.
-class _MemoryCredentialStore implements CredentialStore {
-  String? _value;
-
-  @override
-  Future<String?> read() async => _value;
-
-  @override
-  Future<void> write(String value) async {
-    _value = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    _value = null;
-  }
 }
 
 class _StartupVideoLauncher implements TransientPlaybackLauncher {

@@ -14,13 +14,15 @@ typedef SmbConnect = Future<void> Function(
   String? password,
 });
 
+bool get supportsWindowsSmb => Platform.isWindows;
+
 /// Use the Windows SMB redirector with a transient, deviceless connection.
 Future<void> connectWindowsSmb(
   String share, {
   String? username,
   String? password,
 }) async {
-  if (!Platform.isWindows) {
+  if (!supportsWindowsSmb) {
     throw const SourceFailure('此平台的网络设备连接尚未接入。');
   }
   final result = await Isolate.run(() => _connect(share, username, password));
@@ -46,7 +48,7 @@ Future<void> connectWindowsSmb(
 /// The existing volume-management APIs do not reliably identify an SMB
 /// directory. Read the index of the directory opened through the SMB session.
 Future<String?> windowsSmbDirectoryIdentity(String path) async {
-  if (!Platform.isWindows) return null;
+  if (!supportsWindowsSmb) return null;
   return Isolate.run(
     () => using((arena) {
       final handle = CreateFile(

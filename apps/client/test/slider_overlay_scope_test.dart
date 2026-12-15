@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 
-import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,10 +9,10 @@ import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/presentation/video_player_page.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
-import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/player/video_engine.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _SemanticsBinding extends AutomatedTestWidgetsFlutterBinding {
   final nodes = <int, List<int>>{};
@@ -116,10 +115,7 @@ void main() {
       binding.orphans.clear();
       binding.missingChildren.clear();
       final semantics = tester.ensureSemantics();
-      final sources = SourceRepository(
-        database: LibraryDatabase(NativeDatabase.memory()),
-        adapters: {},
-      );
+      final sources = memorySources();
       const identity = (sourceId: 'fixture', localId: 'Film.mkv');
       final session = _LayoutSession(sources);
       try {

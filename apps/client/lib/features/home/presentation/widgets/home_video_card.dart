@@ -50,9 +50,7 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
   Widget build(BuildContext context) {
     final video = widget.video;
     final item = video.item;
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final width = widget.progress ? 236.0 : 158.0;
     final height = widget.progress ? 138.0 : 236.0;
     final highlighted = _hover || _focused;

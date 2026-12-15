@@ -28,13 +28,17 @@ class OnboardingGate extends ConsumerWidget {
         ExcludeFocus(excluding: !completed, child: child),
         if (!completed)
           Positioned.fill(
-            child: status.hasError
-                ? _OnboardingLoadFailure(
-                    onRetry: () => ref.invalidate(onboardingProvider),
-                  )
-                : status.asData?.value == false
-                ? OnboardingView(onAddSource: onAddSource)
-                : const _OnboardingLoading(),
+            // The overlay sits outside the route's Scaffold in MaterialApp.builder.
+            child: DefaultTextStyle(
+              style: Theme.of(context).textTheme.bodyMedium!,
+              child: status.hasError
+                  ? _OnboardingLoadFailure(
+                      onRetry: () => ref.invalidate(onboardingProvider),
+                    )
+                  : status.asData?.value == false
+                  ? OnboardingView(onAddSource: onAddSource)
+                  : const _OnboardingLoading(),
+            ),
           ),
       ],
     );
@@ -139,9 +143,7 @@ class _OnboardingViewState extends ConsumerState<OnboardingView> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     final reduced = MediaQuery.disableAnimationsOf(context);
     final page = _pages[_step];
     return ColoredBox(
@@ -444,9 +446,7 @@ class _OnboardingLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return ColoredBox(
       color: palette.page,
       child: const Center(
@@ -466,9 +466,7 @@ class _OnboardingLoadFailure extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = SourceSheetPalette(
-      Theme.of(context).brightness == Brightness.dark,
-    );
+    final palette = SourceSheetPalette.of(context);
     return ColoredBox(
       color: palette.page,
       child: Center(

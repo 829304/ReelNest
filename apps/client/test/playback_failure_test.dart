@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -11,10 +10,9 @@ import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/domain/video_frame_preview.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/playback_diagnostics.dart';
-import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
-import 'package:reelnest/storage/library_database.dart';
 
 import 'support/fake_video_engine.dart';
+import 'support/test_database.dart';
 
 class _FailureEngine extends FakeVideoEngine implements DiagnosableVideoEngine {
   _FailureEngine({this.issue, this.cleanupFailure = false});
@@ -47,11 +45,7 @@ void main() {
     final media = Directory(p.join(sandbox.path, 'media'));
     await media.create();
     await File(p.join(media.path, 'private-film.mkv')).writeAsString('fixture');
-    sources = SourceRepository(
-      database: LibraryDatabase(NativeDatabase.memory()),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
-      identityLookup: (_) async => 'fixture',
-    );
+    sources = localMemorySources(volume: 'fixture');
     final source = await sources.add(
       kind: MediaSourceKind.localFolder,
       name: 'Private',
