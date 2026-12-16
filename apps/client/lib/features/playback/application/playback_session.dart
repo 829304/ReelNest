@@ -839,8 +839,10 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Timer? _checkpoint;
   final _operations = SerialTaskQueue();
   Future<void>? _closing;
+  Completer<void>? _cancelSurfaceWait;
   bool _closed = false;
   bool _hasClock = false;
+  bool? _playingBeforeError;
   bool _completedSaved = false;
   Object? _autoSkippedMarkerKey;
   bool _markerSkipPending = false;
@@ -863,7 +865,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         targetQuality: emby?.policyFor(identity.sourceId).canTranscode == false
             ? EmbyVideoQuality.source
             : quality,
-        autoplay: clock.playing,
+        autoplay: _playingBeforeError ?? clock.playing,
       );
     }
     return _open(
@@ -1152,12 +1154,9 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         await save(completed: clock.completed);
         if (saveError != null) {
           trace?.event('open_aborted', code: 'checkpoint_failed');
-          // A quality switch pauses the current decoder before this write.
-          // Use the same rollback as a rejected replacement stream.
-          if (force && item?.identity == identity) {
-            throw SourceFailure(saveError!);
-          }
-          return;
+          // A rejected switch must restore the previous playback intent,
+          // just like a rejected quality change.
+          throw SourceFailure(saveError!);
         }
       }
       if (_closed || _closing != null) return;
@@ -1379,6 +1378,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       controlError = settingsWarning.isEmpty ? null : settingsWarning;
       _readEngineSettings(current);
       _hasClock = false;
+      _playingBeforeError = null;
       _completedSaved = false;
       _didApplyTrackPreference = false;
       _audioPreference = audioPreference;
@@ -1453,7 +1453,18 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       // flushes its stop report. Wait for the committed surface to be rendered
       // and track preferences to be applied before allowing audio/time to run.
       trace?.stage('surface');
-      await waitForSurface?.call().timeout(const Duration(seconds: 10));
+      final surface = waitForSurface;
+      if (surface != null && _closing == null) {
+        // A hidden window may stop producing frames. Close is queued behind
+        // open, so release this wait before queuing the final checkpoint.
+        final cancel = _cancelSurfaceWait = Completer<void>();
+        try {
+          await Future.any([surface(), cancel.future])
+              .timeout(const Duration(seconds: 10));
+        } finally {
+          _cancelSurfaceWait = null;
+        }
+      }
       if (_closed || _closing != null) return;
       trace?.stage('play');
       if (autoplay) await current.play();
@@ -1637,6 +1648,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     // Keep the last good absolute clock for retry, stop and progress writes.
     if (_onlineRemote && error != null) return;
     if (value.error != null) {
+      if (_onlineRemote) _playingBeforeError = value.playingBeforeError;
       if (error == null) _trace?.event('playback_failed', code: 'engine_error');
       error = item?.remote == null && !(transient && filePath == null)
           ? '视频播放失败：${value.error}'
@@ -2306,6 +2318,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Future<void> close({bool discardProgress = false}) {
     if (_closed) return _closing ?? Future.value();
     if (_closing != null) return _closing!;
+    _cancelSurfaceWait?.complete();
     _subtitleFiles.cancelServerRequest();
     _cancelOnlineSubtitles();
     final closing = _serialize(() async {

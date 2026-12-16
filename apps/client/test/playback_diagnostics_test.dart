@@ -158,6 +158,10 @@ void main() {
         ('Server returned 503$sensitive', 'http'),
         ('Connection timed out$sensitive', 'timeout'),
         ('TCP: Connection refused$sensitive', 'network'),
+        (
+          'Stream ends prematurely at 1024, should be 2048$sensitive',
+          'network',
+        ),
         ('certificate validation failed$sensitive', 'tls'),
         ('Cannot resolve hostname$sensitive', 'dns'),
         ('Failed to initialize decoder$sensitive', 'decoder'),
@@ -167,6 +171,29 @@ void main() {
         expect(issue.toString(), isNot(contains('secret')));
         expect(issue.message, isNot(contains('private.example')));
       }
+    },
+  );
+
+  test(
+    'only stream failures well before the final frame flag an early end',
+    () {
+      const duration = Duration(seconds: 24);
+      for (final code in ['network', 'decoder', 'http', 'timeout']) {
+        final issue = PlaybackIssue(code);
+        expect(
+          issue.isPrematureEnd(const Duration(seconds: 12), duration),
+          isTrue,
+        );
+        expect(
+          issue.isPrematureEnd(const Duration(seconds: 22), duration),
+          isFalse,
+        );
+        expect(issue.isPrematureEnd(Duration.zero, Duration.zero), isFalse);
+      }
+      expect(
+        const PlaybackIssue('backend').isPrematureEnd(Duration.zero, duration),
+        isFalse,
+      );
     },
   );
 

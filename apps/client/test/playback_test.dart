@@ -97,6 +97,23 @@ void main() {
     expect(p.basename(sandbox.path), startsWith('reelnest-playback-test-'));
     await sandbox.delete(recursive: true);
   });
+  test('closing a hidden player does not wait for another frame', () async {
+    final entered = Completer<void>();
+    final frame = Completer<void>();
+    session.waitForSurface = () {
+      entered.complete();
+      return frame.future;
+    };
+    final opening = session.open(film);
+    await entered.future.timeout(const Duration(seconds: 3));
+    await session.close().timeout(const Duration(seconds: 2));
+    await opening;
+    expect(session.lastOpenSucceeded, isFalse);
+    expect(session.error, isNull);
+    expect(session.engine, isNull);
+    frame.complete();
+  });
+
   test('resume threshold and rewind follow the original defaults', () {
     expect(
       PlaybackRecord(
@@ -355,6 +372,11 @@ void main() {
       expect(session.saveError, isNotNull);
       expect(session.item!.identity, film);
       expect(engines.single.disposals, 0);
+      expect(session.clock.playing, isTrue);
+      await session.toggle();
+      await session.open(second);
+      expect(session.clock.playing, isFalse);
+      expect(session.item!.identity, film);
       await sources.database.customStatement('DROP TRIGGER reject_progress');
       await session.open(second);
       expect(session.saveError, isNull);
@@ -995,7 +1017,9 @@ void main() {
             final page = tester.state<VideoPlayerPageState>(
               find.byType(VideoPlayerPage),
             );
-            unawaited(page.requestClose());
+            final closing = page.requestClose();
+            expect(page.requestClose(), same(closing));
+            unawaited(closing);
           } else {
             await tester.tap(find.byTooltip('关闭播放器'));
           }

@@ -451,7 +451,18 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        for (final key in [
+          LogicalKeyboardKey.escape,
+          LogicalKeyboardKey.keyQ,
+          LogicalKeyboardKey.keyK,
+        ]) {
+          actions.clear();
+          await tester.sendKeyDownEvent(key);
+          await tester.sendKeyRepeatEvent(key);
+          await tester.sendKeyRepeatEvent(key);
+          await tester.sendKeyUpEvent(key);
+          expect(actions, hasLength(1), reason: key.keyLabel);
+        }
         expect(actions, [VideoShortcutAction.playPause]);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyK);

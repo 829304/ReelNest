@@ -160,6 +160,20 @@ class PlaybackIssue implements Exception {
   final String code;
   final int? status;
 
+  // A truncated HTTP body may surface only as a decoder warning when the
+  // demuxer exhausts its buffered frames. Allow normal final-frame rounding.
+  bool get isStreamFailure => const {
+    'http',
+    'network',
+    'dns',
+    'tls',
+    'timeout',
+    'decoder',
+  }.contains(code);
+
+  bool isPrematureEnd(Duration position, Duration duration) =>
+      isStreamFailure && duration - position > const Duration(seconds: 2);
+
   static PlaybackIssue prefer(PlaybackIssue? previous, PlaybackIssue next) {
     // mpv often follows a precise HTTP failure with "failed to open". Keep
     // the actionable status instead of letting the generic final line hide it.
@@ -199,7 +213,8 @@ class PlaybackIssue implements Exception {
     if (value.contains('resolve') || value.contains('name or service')) {
       return const PlaybackIssue('dns');
     }
-    if (value.contains('connection') ||
+    if (value.contains('stream ends prematurely') ||
+        value.contains('connection') ||
         value.contains('tcp:') ||
         value.contains('network')) {
       return const PlaybackIssue('network');

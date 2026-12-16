@@ -30,8 +30,13 @@ class _TransactionLifetime {
 class LibraryDatabase extends GeneratedDatabase {
   LibraryDatabase(super.executor);
 
+  static const _busyTimeout = 'PRAGMA busy_timeout = 5000';
+
   // SQLite collations are connection-local, including in the background isolate.
   static void setup(Database database) {
+    // Drift reads user_version before beforeOpen. A main-window commit can
+    // briefly hold an exclusive lock even on an already initialized library.
+    database.execute(_busyTimeout);
     database.createCollation(
       name: 'library_title',
       function: (a, b) => libraryTitleCompare(a ?? '', b ?? ''),
@@ -200,6 +205,8 @@ class LibraryDatabase extends GeneratedDatabase {
       );
     },
     beforeOpen: (_) async {
+      // Direct executors can be supplied without the native setup callback.
+      await customStatement(_busyTimeout);
       final columns = await customSelect('PRAGMA table_info(sources)').get();
       final names = columns.map((row) => row.read<String>('name')).toSet();
       if (!names.containsAll({
@@ -211,7 +218,6 @@ class LibraryDatabase extends GeneratedDatabase {
         throw const LibrarySchemaMismatch();
       }
       await customStatement('PRAGMA foreign_keys = ON');
-      await customStatement('PRAGMA busy_timeout = 5000');
       await customStatement('''
         CREATE INDEX IF NOT EXISTS media_blocked_roots ON media(source_id, local_id)
         WHERE type IN ('private','privateCollection','photo')

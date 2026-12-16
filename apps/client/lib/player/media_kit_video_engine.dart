@@ -80,6 +80,9 @@ class MediaKitVideoEngine
           ),
         );
     _video = VideoController(_player, configuration: videoConfiguration);
+    // media_kit_video attaches its controller in a post-frame callback.
+    // Switching on an already idle page may have no pending frame.
+    WidgetsBinding.instance.ensureVisualUpdate();
     _sleep = PlaybackSleepGuard((warning) {
       if (!_disposed) {
         _warning = warning;
@@ -139,14 +142,7 @@ class MediaKitVideoEngine
         }
         final issue = PlaybackIssue.backend(entry.text);
         if (!entry.text.startsWith('Can not open external file ') &&
-            [
-              'http',
-              'network',
-              'dns',
-              'tls',
-              'timeout',
-              'decoder',
-            ].contains(issue.code)) {
+            issue.isStreamFailure) {
           _backendIssue = PlaybackIssue.prefer(_backendIssue, issue);
           if (!_opening) _scheduleFailureCheck(publish);
         }
@@ -176,6 +172,7 @@ class MediaKitVideoEngine
   bool _disposed = false;
   int _statsGeneration = 0;
   bool _networkResource = false;
+  bool _requestedPlayback = false;
   bool _observingNetworkSpeed = false;
   int? _networkBytesPerSecond;
   Timer? _viewportTimer;
@@ -862,18 +859,30 @@ class MediaKitVideoEngine
   }
 
   @override
-  VideoClock get clock => VideoClock(
-    position: _player.state.position,
-    duration: _player.state.duration,
-    playing: _player.state.playing,
-    buffering: _player.state.buffering,
-    completed: _player.state.completed,
-    volume: _volume,
-    rate: _player.state.rate,
-    error: _error,
-    warning: _warning,
-    networkBytesPerSecond: _networkResource ? _networkBytesPerSecond : null,
-  );
+  VideoClock get clock {
+    final state = _player.state;
+    // With keep-open, mpv may signal EOF instead of idle after exhausting
+    // HTTP retries. Classify it before any stream publishes a completed clock.
+    final interrupted =
+        _networkResource &&
+        state.completed &&
+        _backendIssue?.isPrematureEnd(state.position, state.duration) == true;
+    final failure = _error ?? (interrupted ? _backendIssue?.message : null);
+    return VideoClock(
+      position: state.position,
+      duration: state.duration,
+      playing: state.playing,
+      buffering: state.buffering,
+      completed: state.completed && !interrupted,
+      volume: _volume,
+      rate: state.rate,
+      error: failure,
+      playingBeforeError: failure == null ? null : _requestedPlayback,
+      warning: _warning,
+      networkBytesPerSecond: _networkResource ? _networkBytesPerSecond : null,
+    );
+  }
+
   @override
   Stream<VideoClock> get changes => _changes.stream;
   @override
@@ -893,6 +902,7 @@ class MediaKitVideoEngine
     _checkAlive();
     ++_statsGeneration;
     _error = null;
+    _requestedPlayback = false;
     _networkResource = ['http', 'https'].contains(Uri.tryParse(path)?.scheme);
     _networkBytesPerSecond = null;
     _backendIssue = null;
@@ -980,9 +990,17 @@ class MediaKitVideoEngine
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    await _player.pause();
+    _requestedPlayback = false;
+  }
+
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    await _player.play();
+    _requestedPlayback = true;
+  }
+
   @override
   Future<void> seek(Duration position) => _player.seek(position);
   @override

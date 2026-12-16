@@ -35,6 +35,8 @@ class _PlayerShortcutRouterState extends State<PlayerShortcutRouter>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _windowActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _focus.addListener(_focusChanged);
     FocusManager.instance.addListener(_primaryFocusChanged);
     widget.session.addListener(_sessionChanged);
@@ -136,6 +138,13 @@ class _PlayerShortcutRouterState extends State<PlayerShortcutRouter>
         ? null
         : widget.session.keyboardShortcuts.actionFor(chord);
     if (action == null) return KeyEventResult.ignored;
+    // A held Escape must not exit fullscreen and then close the player.
+    if (event is KeyRepeatEvent &&
+        (action == VideoShortcutAction.playPause ||
+            action == VideoShortcutAction.exitFullscreenOrClose ||
+            action == VideoShortcutAction.closeWindow)) {
+      return KeyEventResult.handled;
+    }
     if (action == VideoShortcutAction.seekForward) {
       if (event is KeyRepeatEvent) {
         if (_forwardDown != event.physicalKey) return KeyEventResult.ignored;

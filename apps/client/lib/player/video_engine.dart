@@ -13,6 +13,7 @@ class VideoClock {
     this.rate = 1,
     this.warning,
     this.error,
+    this.playingBeforeError,
     this.networkBytesPerSecond,
   });
   final Duration position;
@@ -24,6 +25,9 @@ class VideoClock {
   final double rate;
   final String? warning;
   final String? error;
+
+  /// Some backends publish a forced pause before reporting a stream failure.
+  final bool? playingBeforeError;
 
   /// Estimated input bytes/second for an online stream. Null for local files,
   /// offline copies, unsupported backends or a not-yet-available sample.

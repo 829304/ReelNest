@@ -527,6 +527,21 @@ void main() {
       );
       engines.last.emit(position: const Duration(seconds: 3));
       expect(player.clock.position, const Duration(seconds: 23));
+      engines.last.emit(
+        error: 'network',
+        completed: true,
+        position: Duration.zero,
+      );
+      expect(player.error, isNotNull);
+      await player.open(film.identity);
+      expect(player.error, isNull);
+      expect(player.quality.id, option.id);
+      expect(player.clock.playing, isFalse);
+      expect(player.clock.position, const Duration(seconds: 23));
+      expect(
+        Uri.parse(engines.last.openedPath!).queryParameters['StartTimeTicks'],
+        '230000000',
+      );
       await player.seek(const Duration(seconds: 5));
       expect(
         Uri.parse(engines.last.openedPath!).queryParameters['StartTimeTicks'],

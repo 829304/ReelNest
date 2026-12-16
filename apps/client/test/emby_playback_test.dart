@@ -148,9 +148,12 @@ void main() {
         final engine = engines.single;
         const position = Duration(seconds: 47);
         engine.emit(position: position, playing: !paused);
+        // mpv may pause itself before the final decoder warning and EOF.
+        engine.emit(playing: false);
         engine.emit(
           position: Duration.zero,
           playing: false,
+          playingBeforeError: !paused,
           completed: true,
           error: 'network',
         );
@@ -407,29 +410,47 @@ void main() {
     },
   );
 
-  test('episode EOF advances source scoped queue and stops each session exactly once', () async {
-    server.catalog['shows'] = [
-      for (var n = 1; n <= 2; n++)
-        {
-          ...movie('ep$n'),
-          'Type': 'Episode',
-          'SeriesId': 'series',
-          'SeriesName': 'Show',
-          'ParentIndexNumber': 1,
-          'IndexNumber': n,
-        },
-    ];
-    await sync.synchronize(source.id);
-    await player.open(id('ep1'));
-    engines.single.emit(
-      position: const Duration(seconds: 100),
-      completed: true,
-    );
-    await waitFor(() => player.item?.identity == id('ep2') && !player.loading);
-    await player.close();
-    expect(reports('Stopped').map((e) => e['ItemId']), ['ep1', 'ep2']);
-    expect(reports().map((e) => e['PlaySessionId']).toSet(), hasLength(2));
-  });
+  test(
+    'only a clean episode EOF advances the queue after a failed stream',
+    () async {
+      server.catalog['shows'] = [
+        for (var n = 1; n <= 2; n++)
+          {
+            ...movie('ep$n'),
+            'Type': 'Episode',
+            'SeriesId': 'series',
+            'SeriesName': 'Show',
+            'ParentIndexNumber': 1,
+            'IndexNumber': n,
+          },
+      ];
+      await sync.synchronize(source.id);
+      await player.open(id('ep1'));
+      const checkpoint = Duration(seconds: 47);
+      engines.single.emit(position: checkpoint, playing: true);
+      engines.single.emit(error: 'network', playing: false);
+      engines.single.emit(position: Duration.zero, completed: true);
+      await player.save();
+      expect(player.item?.identity, id('ep1'));
+      expect(player.closeRequests.value, 0);
+      final saved = await records.read(id('ep1'));
+      expect(saved.position, checkpoint);
+      expect(saved.watched, isFalse);
+      await player.open(id('ep1'));
+      expect(engines.last.openedAt, checkpoint);
+      engines.last.emit(
+        position: const Duration(seconds: 100),
+        completed: true,
+      );
+      await waitFor(
+        () => player.item?.identity == id('ep2') && !player.loading,
+      );
+      await player.close();
+      expect(reports('Stopped').map((e) => e['ItemId']), ['ep1', 'ep1', 'ep2']);
+      expect(reports('Stopped').first['PositionTicks'], 470000000);
+      expect(reports().map((e) => e['PlaySessionId']).toSet(), hasLength(3));
+    },
+  );
   test('server sync refreshes a mounted playback record provider', () async {
     final container = ProviderContainer(
       overrides: [sourceRepositoryProvider.overrideWithValue(sources)],

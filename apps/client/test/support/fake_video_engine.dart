@@ -191,6 +191,7 @@ class FakeVideoEngine
   void emit({
     Duration? position,
     bool? playing,
+    bool? playingBeforeError,
     bool? completed,
     String? error,
     double? rate,
@@ -201,6 +202,7 @@ class FakeVideoEngine
       position: position ?? value.position,
       duration: const Duration(seconds: 100),
       playing: playing ?? value.playing,
+      playingBeforeError: playingBeforeError,
       completed: completed ?? value.completed,
       volume: value.volume,
       rate: rate ?? value.rate,
