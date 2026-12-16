@@ -119,12 +119,29 @@ class _HomeHeroState extends ConsumerState<HomeHero>
     final current = _index % slides.length;
     final video = slides[current];
     final reduced = MediaQuery.disableAnimationsOf(context);
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      child: _carousel(video, current, slides.length, reduced),
+    );
+  }
+
+  Widget _carousel(HomeVideo video, int current, int count, bool reduced) {
+    final scaler = MediaQuery.textScalerOf(context);
+    // Leave room for the badge, title, metadata, subtitle and action row.
+    final extraHeight = const [10.5, 28.0, 12.5, 12.0, 14.0].fold<double>(
+      0,
+      (total, size) =>
+          total + (scaler.scale(size) - size).clamp(0, double.infinity),
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: Listener(
         onPointerSignal: (event) {
-          if (event is PointerScrollEvent &&
+          if (event is PointerScrollInertiaCancelEvent) _scrollX = 0;
+          if (count > 1 &&
+              event is PointerScrollEvent &&
               event.scrollDelta.dx.abs() > event.scrollDelta.dy.abs()) {
             GestureBinding.instance.pointerSignalResolver.register(event, (
               event,
@@ -138,7 +155,10 @@ class _HomeHeroState extends ConsumerState<HomeHero>
           }
         },
         child: GestureDetector(
-          onHorizontalDragStart: (_) => _dragX = 0,
+          onHorizontalDragStart: (_) {
+            _scrollX = 0;
+            _dragX = 0;
+          },
           onHorizontalDragUpdate: (details) => _dragX += details.delta.dx,
           onHorizontalDragEnd: (details) {
             if (_dragX.abs() > 42) {
@@ -151,7 +171,7 @@ class _HomeHeroState extends ConsumerState<HomeHero>
                 ? Duration.zero
                 : const Duration(milliseconds: 140),
             child: SizedBox(
-              height: 246,
+              height: 246 + extraHeight * 1.4,
               child: Stack(
                 clipBehavior: Clip.none,
                 fit: StackFit.expand,
@@ -193,11 +213,6 @@ class _HomeHeroState extends ConsumerState<HomeHero>
                                 child: InkWell(
                                   onTap: () =>
                                       context.push(homeDetailLocation(video)),
-                                  onFocusChange: (focused) {
-                                    if (_focused != focused) {
-                                      setState(() => _focused = focused);
-                                    }
-                                  },
                                   splashColor: Colors.white.withValues(
                                     alpha: .08,
                                   ),
@@ -227,26 +242,22 @@ class _HomeHeroState extends ConsumerState<HomeHero>
                                 ],
                               ),
                             ),
-                            if (slides.length > 1)
+                            if (count > 1)
                               Positioned(
                                 right: 18,
                                 bottom: 16,
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    for (
-                                      var dot = 0;
-                                      dot < slides.length;
-                                      dot++
-                                    )
+                                    for (var dot = 0; dot < count; dot++)
                                       Semantics(
                                         label: '推荐 ${dot + 1}',
                                         button: true,
                                         selected: dot == current,
-                                        child: GestureDetector(
+                                        child: InkResponse(
+                                          radius: 12,
                                           key: ValueKey('home-hero-dot-$dot'),
                                           onTap: () => _select(dot),
-                                          behavior: HitTestBehavior.opaque,
                                           child: Padding(
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 3,
@@ -276,10 +287,10 @@ class _HomeHeroState extends ConsumerState<HomeHero>
                       ),
                     ),
                   ),
-                  if ((_hover || _focused) && slides.length > 1) ...[
+                  if ((_hover || _focused) && count > 1) ...[
                     Positioned(
                       left: 0,
-                      top: 90,
+                      top: 90 + extraHeight * .7,
                       child: _sideButton(
                         previous: true,
                         onPressed: current > 0
@@ -289,10 +300,10 @@ class _HomeHeroState extends ConsumerState<HomeHero>
                     ),
                     Positioned(
                       right: 0,
-                      top: 90,
+                      top: 90 + extraHeight * .7,
                       child: _sideButton(
                         previous: false,
-                        onPressed: current < slides.length - 1
+                        onPressed: current < count - 1
                             ? () => _step(1, clamp: true)
                             : null,
                       ),

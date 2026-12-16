@@ -62,7 +62,7 @@ final homeVideoPageProvider = FutureProvider.autoDispose
             offset: query.offset,
             threshold: threshold,
           );
-    });
+    }, retry: (_, _) => null);
 final homeSourceStatsProvider = FutureProvider.autoDispose
     .family<HomeStats, String>((ref, id) async {
       final sources = ref.watch(sourceRepositoryProvider);
@@ -73,7 +73,7 @@ final homeSourceStatsProvider = FutureProvider.autoDispose
       final threshold = await ref.watch(homeThresholdProvider.future);
       if (!ref.mounted) throw const ScanCancelled();
       return ref.watch(homeRepositoryProvider).stats(id, threshold);
-    });
+    }, retry: (_, _) => null);
 
 /// Refresh at local midnight and when returning from suspension across a day.
 /// A timer never starts a scan or network synchronization.
@@ -127,7 +127,7 @@ final homeRecommendationCandidatesProvider = FutureProvider.autoDispose
       );
       ref.watch(homePlaybackRevisionsProvider.select((values) => values[id]));
       return ref.watch(homeRepositoryProvider).recommendationCandidates(id);
-    });
+    }, retry: (_, _) => null);
 
 final homeOfflineIDsProvider = FutureProvider.autoDispose<Set<MediaIdentity>>((
   ref,
@@ -194,7 +194,7 @@ final homeRecommendationProvider =
         ),
         cancellation,
       );
-    });
+    }, retry: (_, _) => null);
 
 final homeVisibleCardsProvider = Provider.autoDispose((ref) {
   final sources = {
@@ -260,7 +260,23 @@ final homeSeedProvider = FutureProvider.autoDispose.family<void, String>((
       .open(id, cancellation: token);
   token.check();
   if (cursor.hasMore) await cursor.next();
-});
+}, retry: (_, _) => null);
+
+// Riverpod retains the previous error while a manual refresh is in progress.
+void retryHomeFailure<T>(WidgetRef ref, FutureProvider<T> provider) {
+  final current = ref.read(provider);
+  if (current.hasError && !current.isLoading) ref.invalidate(provider);
+}
+
+void retryHomeRecommendations(WidgetRef ref, Iterable<String> failures) {
+  for (final id in failures) {
+    if (id == 'recommendation') {
+      retryHomeFailure(ref, homeRecommendationProvider);
+    } else {
+      retryHomeFailure(ref, homeRecommendationCandidatesProvider(id));
+    }
+  }
+}
 
 class HomeCollectionState {
   const HomeCollectionState({
@@ -276,9 +292,7 @@ class HomeCollectionState {
 
 final homeCollectionProvider = Provider.autoDispose
     .family<HomeCollectionState, HomeCollection>((ref, collection) {
-      if (collection == HomeCollection.seriesRecommendations ||
-          collection == HomeCollection.highRated ||
-          collection == HomeCollection.recentSeries) {
+      if (collection.usesRecommendations) {
         final board = ref.watch(homeRecommendationProvider);
         final visible = ref.watch(visibleHomeRecommendationProvider);
         final sources = ref.watch(sidebarSourcesProvider);

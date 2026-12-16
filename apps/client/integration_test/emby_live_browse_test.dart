@@ -15,6 +15,8 @@ import 'package:reelnest/platform/emby_device.dart';
 import 'package:reelnest/storage/credential_store.dart';
 import 'package:reelnest/storage/library_database.dart';
 
+import '../test/support/emby_recovery.dart';
+
 /// Credentials stay in process memory. Refreshes never overwrite the saved login.
 class _TransientCredential implements CredentialStore {
   _TransientCredential(this.value);
@@ -84,7 +86,9 @@ void main() {
         final saved = available.source;
         final raw = available.raw;
         final credential = _TransientCredential(raw);
+        final http = SwitchableHttp(HttpClient());
         client = EmbyClient(
+          http: http,
           deviceId: await embyDeviceIdentity(existing.database),
           deviceName: await embyDeviceName(),
         );
@@ -122,6 +126,15 @@ void main() {
         final details = EmbyDetailRepository(
           sources: sources,
           connections: connections,
+        );
+        final resumed = await verifyBrowseRecovery(
+          http,
+          browse,
+          details,
+          items.first,
+        );
+        debugPrint(
+          'LIVE_EMBY_RECOVERY blocked=${http.blocked} resumed=$resumed',
         );
         var checkedPerson = false;
         for (final item in items.take(5)) {

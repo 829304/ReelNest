@@ -284,26 +284,28 @@ class _HomePageState extends ConsumerState<HomePage> {
                         for (final source in eligible) {
                           final id = source.id;
                           if (!errors.containsKey(id)) continue;
-                          ref.invalidate(homeSourceStatsProvider(id));
-                          ref.invalidate(homeSeedProvider(id));
-                          ref.invalidate(
-                            homeRecommendationCandidatesProvider(id),
-                          );
-                          for (final entry in modules.entries) {
-                            if (entry.value.errors.containsKey(id)) {
-                              ref.invalidate(
-                                homeVideoPageProvider((
-                                  sourceId: id,
-                                  collection: entry.key,
-                                  offset: 0,
-                                )),
-                              );
-                            }
+                          retryHomeFailure(ref, homeSourceStatsProvider(id));
+                          retryHomeFailure(ref, homeSeedProvider(id));
+                        }
+                        final failedRecommendations = <String>{};
+                        for (final entry in modules.entries) {
+                          final failures = entry.value.errors.keys;
+                          if (entry.key.usesRecommendations) {
+                            failedRecommendations.addAll(failures);
+                            continue;
+                          }
+                          for (final id in failures) {
+                            retryHomeFailure(
+                              ref,
+                              homeVideoPageProvider((
+                                sourceId: id,
+                                collection: entry.key,
+                                offset: 0,
+                              )),
+                            );
                           }
                         }
-                        if (errors.containsKey('recommendation')) {
-                          ref.invalidate(homeRecommendationProvider);
-                        }
+                        retryHomeRecommendations(ref, failedRecommendations);
                         if (music.hasError ||
                             (musicScope.isNotEmpty &&
                                 ref

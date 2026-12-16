@@ -12,6 +12,7 @@ import '../../domain/home_snapshot.dart';
 import '../../application/home_actions.dart';
 import '../../../../ui/theme/source_sheet_palette.dart';
 import '../../../../ui/widgets/app_feedback.dart';
+import '../../../../ui/widgets/context_menu_shortcut.dart';
 
 /// HomeVividPosterCard: 158x236 posters / 236x138 progress cards, radius 18.
 class HomeVideoCard extends ConsumerStatefulWidget {
@@ -47,6 +48,83 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Future<void> _menu([Offset? anchor]) async {
+    final video = widget.video;
+    final box = context.findRenderObject()! as RenderBox;
+    final position = anchor ?? box.localToGlobal(box.size.center(Offset.zero));
+    if (_busy) return;
+    final request = ++_menuRequest;
+    final identity = video.item.identity;
+    var canAnalyze = false;
+    final eligibility = markerAnalysisEligibilityProvider(identity);
+    final hold = ref.listenManual(eligibility, (_, _) {});
+    try {
+      canAnalyze = await ref.read(eligibility.future);
+    } catch (error) {
+      if (mounted &&
+          request == _menuRequest &&
+          identity == widget.video.item.identity) {
+        final message = error is SourceFailure
+            ? error.message
+            : '无法检查当前条目，请重试。';
+        showAppToast(context, message, kind: AppFeedbackKind.error);
+      }
+    } finally {
+      hold.close();
+    }
+    if (!mounted ||
+        request != _menuRequest ||
+        identity != widget.video.item.identity) {
+      return;
+    }
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      items: [
+        _menuItem(value: 'play', icon: Icons.play_arrow_rounded, label: '播放'),
+        const PopupMenuDivider(),
+        _menuItem(
+          value: 'watchlist',
+          icon: video.entry.watchlist
+              ? Icons.bookmark_remove_outlined
+              : Icons.bookmark_add_outlined,
+          label: video.entry.watchlist ? '移出想看' : '加入想看',
+        ),
+        _menuItem(
+          value: 'favorite',
+          icon: video.favorite
+              ? Icons.heart_broken_outlined
+              : Icons.favorite_border_rounded,
+          label: video.favorite ? '取消喜欢' : '喜欢',
+        ),
+        if (video.entry.hasTrace || video.entry.record.watched)
+          _menuItem(
+            value: 'clear',
+            icon: Icons.history_toggle_off_rounded,
+            label: '删除播放记录',
+            destructive: true,
+          ),
+        if (canAnalyze)
+          _menuItem(
+            value: 'markerAnalysis',
+            icon: Icons.auto_awesome_outlined,
+            label: '检测片头片尾',
+          ),
+      ],
+    );
+    if (action != null &&
+        mounted &&
+        request == _menuRequest &&
+        identity == widget.video.item.identity) {
+      await _action(action);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final video = widget.video;
@@ -63,7 +141,7 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
     final height = widget.progress ? 138.0 : 236.0;
     final highlighted = _hover || _focused;
     final active = highlighted && !MediaQuery.disableAnimationsOf(context);
-    return AnimatedContainer(
+    final card = AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 140),
@@ -97,83 +175,7 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
             if (_focused != focused) setState(() => _focused = focused);
           },
           child: GestureDetector(
-            onSecondaryTapDown: (details) async {
-              if (_busy) return;
-              final request = ++_menuRequest;
-              final identity = video.item.identity;
-              var canAnalyze = false;
-              final eligibility = markerAnalysisEligibilityProvider(identity);
-              final hold = ref.listenManual(eligibility, (_, _) {});
-              try {
-                canAnalyze = await ref.read(eligibility.future);
-              } catch (error) {
-                if (context.mounted &&
-                    request == _menuRequest &&
-                    identity == widget.video.item.identity) {
-                  final message = error is SourceFailure
-                      ? error.message
-                      : '无法检查当前条目，请重试。';
-                  showAppToast(context, message, kind: AppFeedbackKind.error);
-                }
-              } finally {
-                hold.close();
-              }
-              if (!context.mounted ||
-                  request != _menuRequest ||
-                  identity != widget.video.item.identity) {
-                return;
-              }
-              final action = await showMenu<String>(
-                context: context,
-                position: RelativeRect.fromLTRB(
-                  details.globalPosition.dx,
-                  details.globalPosition.dy,
-                  details.globalPosition.dx,
-                  details.globalPosition.dy,
-                ),
-                items: [
-                  _menuItem(
-                    value: 'play',
-                    icon: Icons.play_arrow_rounded,
-                    label: '播放',
-                  ),
-                  const PopupMenuDivider(),
-                  _menuItem(
-                    value: 'watchlist',
-                    icon: video.entry.watchlist
-                        ? Icons.bookmark_remove_outlined
-                        : Icons.bookmark_add_outlined,
-                    label: video.entry.watchlist ? '移出想看' : '加入想看',
-                  ),
-                  _menuItem(
-                    value: 'favorite',
-                    icon: video.favorite
-                        ? Icons.heart_broken_outlined
-                        : Icons.favorite_border_rounded,
-                    label: video.favorite ? '取消喜欢' : '喜欢',
-                  ),
-                  if (video.entry.hasTrace || video.entry.record.watched)
-                    _menuItem(
-                      value: 'clear',
-                      icon: Icons.history_toggle_off_rounded,
-                      label: '删除播放记录',
-                      destructive: true,
-                    ),
-                  if (canAnalyze)
-                    _menuItem(
-                      value: 'markerAnalysis',
-                      icon: Icons.auto_awesome_outlined,
-                      label: '检测片头片尾',
-                    ),
-                ],
-              );
-              if (action != null &&
-                  mounted &&
-                  request == _menuRequest &&
-                  identity == widget.video.item.identity) {
-                await _action(action);
-              }
-            },
+            onSecondaryTapUp: (details) => _menu(details.globalPosition),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(18),
               child: Stack(
@@ -300,6 +302,7 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
         ),
       ),
     );
+    return ContextMenuShortcut(onOpen: _menu, child: card);
   }
 
   PopupMenuItem<String> _menuItem({

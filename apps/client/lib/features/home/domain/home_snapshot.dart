@@ -13,6 +13,11 @@ enum HomeCollection {
 
   const HomeCollection(this.title);
   final String title;
+
+  bool get usesRecommendations =>
+      this == seriesRecommendations ||
+      this == highRated ||
+      this == recentSeries;
 }
 
 class HomeVideo {

@@ -70,6 +70,7 @@ class _CountingHome extends HomeRepository {
   _CountingHome(super.sources);
   int queries = 0;
   String? failingSource;
+  bool failNextPage = false;
   final statsReads = <String, int>{};
   final laterPages = <HomeQuery>[];
   @override
@@ -97,6 +98,7 @@ class _CountingHome extends HomeRepository {
         collection: collection,
         offset: offset,
       ));
+      if (failNextPage) return Future.error(const SourceFailure('分页失败'));
     }
     return super.page(
       sourceId,
@@ -240,6 +242,104 @@ void main() {
     );
     await settle(tester);
   }
+
+  testWidgets('hero respects keyboard focus and horizontal scroll direction', (
+    tester,
+  ) async {
+    for (var i = 0; i < 4; i++) {
+      await seed('推荐影片$i');
+    }
+    await pump(tester);
+    final hero = find.byType(HomeHero);
+    final slides = tester.widget<HomeHero>(hero).board.hero;
+    Finder title(int index) =>
+        find.byKey(ValueKey('home-hero-title-${slides[index].item.identity}'));
+    Focus.of(tester.element(find.text('立即播放'))).requestFocus();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(title(0), findsOneWidget);
+    expect(find.byTooltip('下一项推荐'), findsOneWidget);
+    Future<void> scroll(Offset delta) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(hero),
+          scrollDelta: delta,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await scroll(const Offset(25, 2));
+    expect(title(0), findsOneWidget);
+    await tester.sendEventToBinding(
+      PointerScrollInertiaCancelEvent(position: tester.getCenter(hero)),
+    );
+    await scroll(const Offset(20, 1));
+    expect(title(0), findsOneWidget);
+    await scroll(const Offset(25, 2));
+    expect(title(1), findsOneWidget);
+    final dot = find.byKey(const ValueKey('home-hero-dot-1'));
+    expect(
+      tester.getSemantics(dot),
+      isSemantics(label: '推荐 2', isSelected: true, isButton: true),
+    );
+    await scroll(const Offset(0, 100));
+    expect(title(1), findsOneWidget);
+    final overview = tester.widget<CustomScrollView>(
+      find.byKey(const PageStorageKey('home-overview')),
+    );
+    expect(overview.controller!.offset, greaterThan(0));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('trackpad pans the carousel without moving the page', (
+    tester,
+  ) async {
+    await seed('第一部');
+    await seed('第二部');
+    await pump(tester);
+    final hero = find.byType(HomeHero);
+    final next = tester.widget<HomeHero>(hero).board.hero[1];
+    final center = tester.getCenter(hero);
+    final trackpad = await tester.createGesture(
+      kind: PointerDeviceKind.trackpad,
+    );
+    await trackpad.panZoomStart(center);
+    await trackpad.panZoomUpdate(center, pan: const Offset(-28, 1));
+    await trackpad.panZoomUpdate(center, pan: const Offset(-96, 2));
+    await trackpad.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(ValueKey('home-hero-title-${next.item.identity}')),
+      findsOneWidget,
+    );
+    final overview = tester.widget<CustomScrollView>(
+      find.byKey(const PageStorageKey('home-overview')),
+    );
+    expect(overview.controller!.offset, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('home fits 200 percent text after desktop resize', (
+    tester,
+  ) async {
+    await seed('宽屏电影', favorite: true);
+    await pump(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.physicalSize = const Size(1088, 720);
+    await settle(tester);
+    await tester.ensureVisible(find.text('立即播放', skipOffstage: false));
+    await settle(tester);
+    expect(find.text('立即播放').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('home-runtime-score'), skipOffstage: false),
+    );
+    await settle(tester);
+    expect(find.text('运行状态'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'reduced motion uses an immediate page jump on the favorites strip',
@@ -1060,6 +1160,21 @@ void main() {
       final film = (sourceId: local.id, localId: '本地影片');
       await tester.ensureVisible(find.byKey(ValueKey('home-open-$film')).first);
       await settle(tester);
+      final open = find.byKey(ValueKey('home-open-$film')).first;
+      final cardFocus = Focus.of(
+        tester.element(
+          find.descendant(of: open, matching: find.byType(SizedBox)).last,
+        ),
+      );
+      cardFocus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await settle(tester);
+      expect(find.text('播放'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(cardFocus.hasFocus, isTrue);
+      expect(launcher.opened, isEmpty);
       await tester.tap(
         find.byKey(ValueKey('home-open-$film')).first,
         buttons: 2,
@@ -1136,6 +1251,97 @@ void main() {
     );
     expect(home.laterPages, isEmpty);
   });
+
+  testWidgets('recommendation retry coalesces clicks while recovering', (
+    tester,
+  ) async {
+    final recovery = Completer<List<HomeVideo>>();
+    var reads = 0;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(sources),
+          homeRecommendationCandidatesProvider.overrideWith((ref, id) async {
+            if (++reads == 1) throw const SourceFailure('推荐读取失败');
+            return recovery.future;
+          }),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: HomeCollectionPage(collection: HomeCollection.highRated),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(find.textContaining('推荐读取失败'), findsOneWidget);
+    final retry = tester
+        .widget<TextButton>(find.widgetWithText(TextButton, '重试'))
+        .onPressed!;
+    retry();
+    await tester.pump();
+    retry();
+    await tester.pump();
+    expect(reads, 2);
+    recovery.complete([]);
+    await settle(tester);
+    expect(find.text('暂无内容'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final slow in [false, true]) {
+    testWidgets(
+      slow
+          ? 'a stalled source allows another source to paginate'
+          : 'collection retry reads only the failed offset',
+      (tester) async {
+        for (var i = 0; i < 40; i++) {
+          await seed('影片 $i', favorite: true);
+        }
+        final remote = await sources.add(
+          kind: MediaSourceKind.emby,
+          name: '远程库',
+          location: 'emby://fixture/slow',
+        );
+        final counting = _CountingHome(sources)..failNextPage = true;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sourceRepositoryProvider.overrideWithValue(sources),
+              homeRepositoryProvider.overrideWithValue(
+                slow ? _SlowSource(sources, remote.id) : counting,
+              ),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(
+                body: HomeCollectionPage(collection: HomeCollection.favorites),
+              ),
+            ),
+          ),
+        );
+        await settle(tester);
+        final scroll = tester
+            .widget<CustomScrollView>(find.byType(CustomScrollView))
+            .controller!;
+        scroll.jumpTo(scroll.position.maxScrollExtent);
+        await settle(tester);
+        scroll.jumpTo(0);
+        await settle(tester);
+        if (!slow) {
+          expect(find.textContaining('分页失败'), findsOneWidget);
+          expect(counting.laterPages.single.offset, 36);
+          final reads = counting.queries;
+          counting.failNextPage = false;
+          await tester.tap(find.text('重试'));
+          await settle(tester);
+          expect(counting.queries, reads + 1);
+          expect(counting.laterPages.last, counting.laterPages.first);
+        }
+        expect(find.text('已载入 40 项'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   testWidgets(
     'view-more reads beyond 36 and detail return restores the collection',
@@ -1309,12 +1515,14 @@ void main() {
       expect(find.textContaining('暂时离线'), findsOneWidget);
       final reads = repository.statsReads[local.id];
       final failed = repository.statsReads[remote.id]!;
+      final queries = repository.queries;
       repository.failingSource = null;
       await tester.tap(find.text('重试'));
       await settle(tester);
       expect(find.textContaining('暂时离线'), findsNothing);
       expect(repository.statsReads[local.id], reads);
-      expect(repository.statsReads[remote.id], greaterThan(failed));
+      expect(repository.statsReads[remote.id], failed + 1);
+      expect(repository.queries, queries + 1);
       await tester.pumpWidget(const SizedBox());
     },
   );

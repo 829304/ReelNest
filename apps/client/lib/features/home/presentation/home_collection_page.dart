@@ -20,7 +20,7 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
   final _pageCounts = <String, int>{};
   final _scroll = ScrollController();
   Set<String> _more = {};
-  bool _loading = true;
+  bool _pageRequested = false;
   int _loaded = 0;
 
   @override
@@ -31,7 +31,7 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
 
   void _loadNearEnd() {
     if (!mounted ||
-        _loading ||
+        _pageRequested ||
         !_scroll.hasClients ||
         _scroll.position.extentAfter > 500 ||
         (_more.isEmpty && _loaded <= _visible)) {
@@ -42,7 +42,7 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
       for (final id in _more) {
         _pageCounts[id] = (_pageCounts[id] ?? 1) + 1;
       }
-      _loading = true;
+      _pageRequested = true;
     });
   }
 
@@ -58,14 +58,14 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
     final videos = <HomeVideo>[], errors = <String>[];
     final more = <String>{};
     var loading = sources.isLoading;
-    final recommended =
-        widget.collection == HomeCollection.seriesRecommendations ||
-        widget.collection == HomeCollection.highRated ||
-        widget.collection == HomeCollection.recentSeries;
+    final recommended = widget.collection.usesRecommendations;
+    final failedPages = <HomeQuery>[];
+    Iterable<String> failedRecommendations = const [];
     if (recommended) {
       final board = ref.watch(homeCollectionProvider(widget.collection));
       videos.addAll(board.items);
       errors.addAll(board.errors.values);
+      failedRecommendations = board.errors.keys;
       loading |= board.loading;
     }
     for (final source
@@ -76,24 +76,24 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
       final count = _pageCounts[source.id] ?? 1;
       var offset = 0;
       for (var index = 0; index < count; index++) {
-        final page = ref.watch(
-          homeVideoPageProvider((
-            sourceId: source.id,
-            collection: widget.collection,
-            offset: offset,
-          )),
+        final query = (
+          sourceId: source.id,
+          collection: widget.collection,
+          offset: offset,
         );
+        final page = ref.watch(homeVideoPageProvider(query));
         videos.addAll(
           page.value?.items.where((video) => video.belongsTo(source)) ?? [],
         );
         loading |= page.isLoading;
         if (page.hasError) {
+          failedPages.add(query);
           errors.add('${source.name}：${sourceErrorMessage(page.error!)}');
         }
         if (page.hasError || page.value?.hasMore != true) break;
         if (page.value!.nextOffset <= offset) break;
         offset = page.value!.nextOffset;
-        if (index == count - 1) more.add(source.id);
+        if (!page.isLoading && index == count - 1) more.add(source.id);
       }
     }
     if (sources.hasError) errors.add(sourceErrorMessage(sources.error!));
@@ -109,7 +109,7 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
     }
     final shown = items.take(_visible).toList();
     _more = more;
-    _loading = loading;
+    _pageRequested = false;
     _loaded = items.length;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadNearEnd());
     return CustomScrollView(
@@ -152,8 +152,10 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
                       if (sources.hasError) {
                         ref.invalidate(sidebarSourcesProvider);
                       }
-                      ref.invalidate(homeVideoPageProvider);
-                      ref.invalidate(homeRecommendationCandidatesProvider);
+                      for (final query in failedPages) {
+                        retryHomeFailure(ref, homeVideoPageProvider(query));
+                      }
+                      retryHomeRecommendations(ref, failedRecommendations);
                     },
                     child: const Text('重试'),
                   ),

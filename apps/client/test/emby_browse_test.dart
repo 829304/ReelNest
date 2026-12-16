@@ -10,6 +10,8 @@ import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
 import 'package:reelnest/domain/source_scan.dart';
+import 'package:reelnest/features/home/application/home_providers.dart';
+import 'package:reelnest/features/home/domain/home_search.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
@@ -28,6 +30,7 @@ import 'package:reelnest/storage/library_database.dart';
 
 import 'support/memory_credential_store.dart';
 import 'support/emby_server_fixture.dart';
+import 'support/emby_recovery.dart';
 import 'support/test_database.dart';
 import 'support/fixture_http_client.dart';
 
@@ -72,6 +75,7 @@ Future<void> _respond(
 void main() {
   late EmbyServerFixture server;
   late EmbyClient client;
+  late SwitchableHttp http;
   late SourceRepository sources;
   late EmbyConnectionRepository connections;
   late EmbyBrowseRepository browse;
@@ -81,7 +85,8 @@ void main() {
     stores.clear();
     server = EmbyServerFixture();
     await server.start();
-    client = EmbyClient(deviceId: 'foreground-test', http: fixtureHttpClient());
+    http = SwitchableHttp(fixtureHttpClient());
+    client = EmbyClient(deviceId: 'foreground-test', http: http);
     sources = memorySources();
     connections = EmbyConnectionRepository(
       sources: sources,
@@ -101,6 +106,70 @@ void main() {
     source.id,
     libraryId: library,
     cancellation: ScanCancellation(),
+  );
+
+  test('offline detail and home search survive a connection outage', () async {
+    server.catalog['movies'] = [_movie('cached')];
+    server.detailHandler = (r) async {
+      r.response.write(jsonEncode(_movie('cached')));
+      await r.response.close();
+    };
+    final item = (await (await cursor()).next()).single;
+    final details = EmbyDetailRepository(
+      sources: sources,
+      connections: connections,
+    );
+    expect(await verifyBrowseRecovery(http, browse, details, item), 2);
+  });
+
+  test(
+    'home waits for explicit retry after 503 and refreshes the index',
+    () async {
+      final container = ProviderContainer(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(sources),
+          embyBrowseRepositoryProvider.overrideWithValue(browse),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(sidebarSourcesProvider.future);
+      var requests = 0;
+      server.itemsHandler = (r) async {
+        requests++;
+        if (requests == 1) {
+          r.response.statusCode = 503;
+          await r.response.close();
+          return;
+        }
+        await _respond(r, [_movie('recovered')]);
+      };
+      final seed = homeSeedProvider(source.id);
+      container.listen(seed, (_, _) {});
+      final home = container.read(homeRepositoryProvider);
+      Future<List<MediaIdentity>> search() async {
+        final hits = await home.search(
+          source.id,
+          'recovered',
+          scope: homeSearchScope(source),
+          cancellation: ScanCancellation(),
+        );
+        return hits.map((video) => video.item.identity).toList();
+      }
+
+      await expectLater(
+        container.read(seed.future),
+        throwsA(isA<SourceFailure>()),
+      );
+      expect(await search(), isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(requests, 1);
+      await container.refresh(seed.future);
+      expect(requests, 2);
+      expect(await search(), hasLength(1));
+      expect((await sources.source(source.id)).lastScan, isNull);
+      await container.refresh(seed.future);
+      expect(requests, 2);
+    },
   );
 
   test('Views appear before indexing; 30000-item library needs one first-page request', () async {

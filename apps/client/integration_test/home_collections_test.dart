@@ -13,6 +13,7 @@ import 'package:reelnest/features/collections/application/manual_video_collectio
 import 'package:reelnest/features/collections/application/smart_video_collection_providers.dart';
 import 'package:reelnest/features/home/application/home_layout_provider.dart';
 import 'package:reelnest/features/home/domain/home_layout.dart';
+import 'package:reelnest/features/home/presentation/widgets/home_hero.dart';
 import 'package:reelnest/features/home/presentation/widgets/home_layout_editor.dart';
 import 'package:reelnest/features/home/presentation/widgets/home_video_row.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
@@ -20,6 +21,7 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'package:reelnest/storage/library_database.dart';
 import 'package:reelnest/ui/widgets/app_confirmation_dialog.dart';
+import 'package:reelnest/ui/widgets/app_feedback.dart';
 import 'package:window_manager/window_manager.dart';
 
 void main() {
@@ -109,7 +111,10 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: MaterialApp.router(routerConfig: router),
+            child: MaterialApp.router(
+              routerConfig: router,
+              builder: (_, child) => AppFeedbackScope(child: child!),
+            ),
           ),
         );
         Finder more(String id) => key('home-more-$id');
@@ -139,6 +144,24 @@ void main() {
           skipOffstage: false,
         );
         if (!reopen) {
+          final hero = find.byType(HomeHero);
+          await waitFor('carousel', () => hero.evaluate().isNotEmpty);
+          final next = tester.widget<HomeHero>(hero).board.hero[1];
+          final center = tester.getCenter(hero);
+          final pad = await tester.createGesture(
+            kind: PointerDeviceKind.trackpad,
+          );
+          await pad.panZoomStart(center);
+          await pad.panZoomUpdate(center, pan: const Offset(-30, 0));
+          await pad.panZoomUpdate(center, pan: const Offset(-110, 2));
+          await pad.panZoomEnd();
+          await waitFor(
+            'trackpad next slide',
+            () =>
+                key('home-hero-title-${next.item.identity}')
+                    .evaluate()
+                    .isNotEmpty,
+          );
           await tap(key('home-edit'));
           await waitFor(
             'editing',
@@ -156,6 +179,13 @@ void main() {
         expect(container.read(homeLayoutProvider).layout.hidden, {
           HomeModule.stats,
         });
+        await windowManager.setSize(const Size(1088, 720));
+        await waitFor(
+          'compact desktop window',
+          () =>
+              tester.view.physicalSize.width / tester.view.devicePixelRatio <=
+              1088,
+        );
         await tap(key('home-edit'));
         await tap(key('home-layout-add'));
         await tap(key('home-add-stats'));
@@ -185,7 +215,15 @@ void main() {
             'all 13 entries in $kind',
             () => find.textContaining('· 13 项').evaluate().isNotEmpty,
           );
+          await tester.pumpAndSettle();
           await tap(toggle);
+          await waitFor(
+            'collection feedback',
+            () => key('app-floating-notice-card').evaluate().isNotEmpty,
+          );
+          await tester.pumpAndSettle();
+          await tap(key('app-floating-notice-close'));
+          await tester.pumpAndSettle();
           await waitFor(
             'unpublish $kind',
             () => find

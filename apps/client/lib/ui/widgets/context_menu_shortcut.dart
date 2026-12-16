@@ -5,12 +5,12 @@ import 'package:flutter/services.dart';
 /// keeps focus after the menu closes, matching secondary-click behavior.
 class ContextMenuShortcut extends StatelessWidget {
   const ContextMenuShortcut({
-    required this.controller,
+    this.controller,
     required this.child,
     this.onOpen,
     super.key,
-  });
-  final MenuController controller;
+  }) : assert(controller != null || onOpen != null);
+  final MenuController? controller;
   final Widget child;
   final VoidCallback? onOpen;
 
@@ -25,7 +25,7 @@ class ContextMenuShortcut extends StatelessWidget {
       actions: {
         _OpenContextMenuIntent: CallbackAction<_OpenContextMenuIntent>(
           onInvoke: (_) {
-            (onOpen ?? controller.open)();
+            (onOpen ?? controller!.open)();
             return null;
           },
         ),

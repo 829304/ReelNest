@@ -95,11 +95,13 @@ class _HoverLiftShadowState extends State<HoverLiftShadow> {
             child: IgnorePointer(
               child: SizedBox.fromSize(
                 size: _size,
-                child: AnimatedOpacity(
-                  opacity: _paintActive ? 1 : 0,
+                // Impeller cannot apply inherited opacity to this clipped blur.
+                // Fade the shadow color directly instead.
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: _paintActive ? 1.0 : 0.0),
                   duration: reduceMotion ? Duration.zero : _motion,
                   curve: Curves.easeOutCubic,
-                  child: AnimatedScale(
+                  builder: (_, opacity, _) => AnimatedScale(
                     scale: _paintActive && !reduceMotion ? widget.scale : 1,
                     alignment: Alignment.bottomCenter,
                     duration: reduceMotion ? Duration.zero : _motion,
@@ -115,7 +117,9 @@ class _HoverLiftShadowState extends State<HoverLiftShadow> {
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: .18),
+                              color: Colors.black.withValues(
+                                alpha: .18 * opacity,
+                              ),
                               blurRadius: 22,
                               offset: const Offset(0, 8),
                             ),

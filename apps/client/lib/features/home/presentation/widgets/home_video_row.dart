@@ -44,13 +44,14 @@ class HomeVideoRow extends StatefulWidget {
 class _HomeVideoRowState extends State<HomeVideoRow> {
   final _scroll = ScrollController();
   Timer? _timer;
-  bool _hover = false, _dragging = false;
+  bool _hover = false, _dragging = false, _focused = false;
   @override
   void initState() {
     super.initState();
     _timer = Timer.periodic(const Duration(milliseconds: 4800), (_) {
       if (!mounted ||
           _hover ||
+          _focused ||
           _dragging ||
           !TickerMode.valuesOf(context).enabled ||
           MediaQuery.disableAnimationsOf(context) ||
@@ -129,7 +130,7 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
       null => [const Color(0xFF38BDF8), const Color(0xFF7C4DFF)],
     };
     final step = progress ? 500.0 : 516.0;
-    return Column(
+    final row = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
@@ -234,7 +235,7 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
                     ),
                   ),
                 ),
-                if (_hover && items.length > 1) ...[
+                if ((_hover || _focused) && items.length > 1) ...[
                   Positioned(
                     left: 0,
                     top: progress ? 50 : 100,
@@ -259,6 +260,11 @@ class _HomeVideoRowState extends State<HomeVideoRow> {
           ),
         ),
       ],
+    );
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      child: row,
     );
   }
 }

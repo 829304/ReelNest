@@ -93,9 +93,14 @@ class HomeRuntimeStatus extends ConsumerWidget {
         const SizedBox(height: 14),
         LayoutBuilder(
           builder: (context, constraints) {
-            final compact = constraints.maxWidth < 720;
+            final scale = math.max(
+              1.0,
+              MediaQuery.textScalerOf(context).scale(13) / 13,
+            );
+            final ringSize = 96 + 48 * (scale - 1);
+            final compact = constraints.maxWidth < 720 * scale;
             final panelWidth = compact
-                ? math.min(300.0, constraints.maxWidth)
+                ? math.min(300 + 120 * (scale - 1), constraints.maxWidth)
                 : (constraints.maxWidth - 32) / 3;
             final panels = Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,7 +149,7 @@ class HomeRuntimeStatus extends ConsumerWidget {
                               : Row(
                                   children: [
                                     SizedBox(
-                                      width: 92,
+                                      width: 92 * scale,
                                       child: Column(
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,
@@ -236,8 +241,8 @@ class HomeRuntimeStatus extends ConsumerWidget {
                           const Spacer(),
                           Center(
                             child: SizedBox(
-                              width: 96,
-                              height: 96,
+                              width: ringSize,
+                              height: ringSize,
                               child: Stack(
                                 alignment: Alignment.center,
                                 children: [
@@ -604,6 +609,8 @@ class _PanelState extends State<_Panel> {
   @override
   Widget build(BuildContext context) {
     final animate = !MediaQuery.disableAnimationsOf(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    final panelHeight = 246 + math.max(0.0, textScale - 1) * 150;
     final highlighted = _hover || _focused;
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -648,7 +655,7 @@ class _PanelState extends State<_Panel> {
               if (_focused != focused) setState(() => _focused = focused);
             },
             child: SizedBox(
-              height: 246,
+              height: panelHeight,
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: widget.child,
