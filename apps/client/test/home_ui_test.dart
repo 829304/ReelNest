@@ -775,6 +775,46 @@ void main() {
     expect(home.queries, queries);
   });
 
+  testWidgets(
+    'hidden checkpoints reload once when the main window is visible',
+    (tester) async {
+      await seed('远星', played: true);
+      final film = (sourceId: local.id, localId: '远星');
+      final container = ProviderContainer(
+        overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+      );
+      addTearDown(container.dispose);
+      final record = playbackRecordProvider(film);
+      var reads = 0;
+      container.listen(record, (_, next) {
+        if (next.hasValue && !next.isLoading) reads++;
+      });
+      await container.read(record.future);
+      final notifier = container.read(playbackCheckpointProvider.notifier);
+      final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+      lifecycle(AppLifecycleState.inactive);
+      lifecycle(AppLifecycleState.hidden);
+      try {
+        for (final seconds in [35, 42]) {
+          await PlaybackRepository(sources.database).save(
+            film,
+            position: Duration(seconds: seconds),
+            duration: const Duration(seconds: 100),
+          );
+          notifier.refresh(film);
+          expect((await container.read(record.future)).position.inSeconds, 20);
+        }
+        lifecycle(AppLifecycleState.inactive);
+        expect((await container.read(record.future)).position.inSeconds, 42);
+      } finally {
+        lifecycle(AppLifecycleState.resumed);
+      }
+      await tester.pump(Duration.zero);
+      expect(container.read(playbackCheckpointProvider), film);
+      expect(reads, 2);
+    },
+  );
+
   testWidgets('home search series detail resumes the unfinished episode', (
     tester,
   ) async {
@@ -1121,6 +1161,15 @@ void main() {
         450,
         scrollable: find.byType(Scrollable).last,
       );
+      final collectionView = find.descendant(
+        of: find.byType(HomeCollectionPage),
+        matching: find.byType(CustomScrollView),
+      );
+      final offset = tester
+          .widget<CustomScrollView>(collectionView)
+          .controller!
+          .offset;
+      expect(offset, greaterThan(0));
       final card = tester.widget<HomeVideoCard>(
         find.byType(HomeVideoCard).last,
       );
@@ -1132,12 +1181,8 @@ void main() {
       await tester.tap(find.text('返回'));
       await settle(tester);
       expect(find.byType(HomeCollectionPage), findsOneWidget);
-      final scroll = tester.widget<CustomScrollView>(
-        find.descendant(
-          of: find.byType(HomeCollectionPage),
-          matching: find.byType(CustomScrollView),
-        ),
-      );
+      final scroll = tester.widget<CustomScrollView>(collectionView);
+      expect(scroll.controller!.offset, closeTo(offset, .5));
       scroll.controller!.jumpTo(0);
       await settle(tester);
       expect(find.text('已载入 50 项'), findsOneWidget);
@@ -1185,6 +1230,22 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-hero-dot-1')));
       await settle(tester);
       expect(find.text('＋ 加入想看'), findsOneWidget);
+      final selected = tester
+          .widget<HomeHero>(find.byType(HomeHero))
+          .board
+          .hero[1];
+      final field = find.byKey(const ValueKey('home-search-field'));
+      await tester.enterText(field, '搜索');
+      await tester.pump(const Duration(milliseconds: 180));
+      await settle(tester);
+      expect(find.byType(HomeHero), findsNothing);
+      await tester.enterText(field, '');
+      await tester.pump(const Duration(milliseconds: 180));
+      await settle(tester);
+      expect(
+        find.byKey(ValueKey('home-hero-title-${selected.item.identity}')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -1217,7 +1278,7 @@ void main() {
   );
 
   testWidgets(
-    'retry refreshes the failing source without rereading healthy stats',
+    'offline source allows local playback and retries only its own stats',
     (tester) async {
       await seed('可用影片', played: true);
       final remote = await sources.add(
@@ -1230,9 +1291,14 @@ void main() {
         [remote.id],
       );
       final repository = _CountingHome(sources)..failingSource = remote.id;
-      await pump(tester, home: repository);
+      final launcher = _Launcher();
+      await pump(tester, home: repository, launcher: launcher);
       expect(find.textContaining('暂时离线'), findsOneWidget);
       expect(find.text('可用影片'), findsWidgets);
+      await tester.tap(find.text('立即播放'));
+      await settle(tester);
+      expect(launcher.opened.single, (sourceId: local.id, localId: '可用影片'));
+      expect(find.textContaining('暂时离线'), findsOneWidget);
       final reads = repository.statsReads[local.id];
       final failed = repository.statsReads[remote.id]!;
       repository.failingSource = null;

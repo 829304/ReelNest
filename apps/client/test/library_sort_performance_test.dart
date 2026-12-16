@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:objective_c/objective_c.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/domain/playback_record.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
@@ -46,28 +48,46 @@ void main() {
             VideoLibrarySettings(sort: sort, reverse: reverse),
             .9,
           ).map((e) => e.item.identity.localId).toList();
-      expect(sorted(VideoLibrarySort.title, false), [
-        '5',
-        '3',
-        '4',
-        '8',
-        '2',
-        '6',
-        '7',
-        '1',
-        '0',
-      ]);
-      expect(sorted(VideoLibrarySort.title, true), [
-        '0',
-        '1',
-        '7',
-        '6',
-        '2',
-        '3',
-        '4',
-        '8',
-        '5',
-      ]);
+      if (Platform.isMacOS) {
+        // The order of Han and Latin titles depends on the user's locale.
+        for (final reverse in [false, true]) {
+          final ids = List.generate(titles.length, (i) => i);
+          ids.sort((a, b) {
+            final order = NSString(titles[a])
+                .localizedStandardCompare(NSString(titles[b]))
+                .value;
+            if (order == 0) return a.compareTo(b);
+            return reverse ? -order : order;
+          });
+          expect(
+            sorted(VideoLibrarySort.title, reverse),
+            ids.map((id) => '$id'),
+          );
+        }
+      } else {
+        expect(sorted(VideoLibrarySort.title, false), [
+          '5',
+          '3',
+          '4',
+          '8',
+          '2',
+          '6',
+          '7',
+          '1',
+          '0',
+        ]);
+        expect(sorted(VideoLibrarySort.title, true), [
+          '0',
+          '1',
+          '7',
+          '6',
+          '2',
+          '3',
+          '4',
+          '8',
+          '5',
+        ]);
+      }
       for (final sort in VideoLibrarySort.values.where(
         (s) => s != VideoLibrarySort.title,
       )) {

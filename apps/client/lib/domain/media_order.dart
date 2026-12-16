@@ -1,3 +1,4 @@
+import '../platform/title_collation.dart';
 import 'media_source.dart';
 
 int compareEpisodeNumbers(IndexedMedia a, IndexedMedia b) {
@@ -7,11 +8,27 @@ int compareEpisodeNumbers(IndexedMedia a, IndexedMedia b) {
       : (a.episodeNumber ?? 0).compareTo(b.episodeNumber ?? 0);
 }
 
-/// Numeric title segments follow localizedStandardCompare. Locale-specific
-/// collation is a platform parity check, not a server sort request.
+final _systemCompare = systemTitleComparator();
+
 int libraryTitleCompare(String a, String b) {
   if (a == b) return 0;
+  final compare = _systemCompare;
+  if (compare != null) return compare(a, b);
   return compareNaturalTitleParts(naturalTitleParts(a), naturalTitleParts(b));
+}
+
+/// Scope the parsed titles or native strings to a single bulk sort.
+Comparator<String> libraryTitleSorter() {
+  final compare = systemTitleComparator(cacheTitles: true);
+  if (compare != null) return compare;
+  final parts = <String, List<NaturalTitlePart>>{};
+  return (a, b) {
+    if (a == b) return 0;
+    return compareNaturalTitleParts(
+      parts.putIfAbsent(a, () => naturalTitleParts(a)),
+      parts.putIfAbsent(b, () => naturalTitleParts(b)),
+    );
+  };
 }
 
 typedef NaturalTitlePart = ({String text, BigInt? number});

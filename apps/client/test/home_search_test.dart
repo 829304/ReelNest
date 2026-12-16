@@ -159,6 +159,17 @@ void main() {
   });
   tearDown(() => sources.close());
 
+  test('releasing the search cache also covers an in-flight query', () async {
+    await seed(local, 'film', title: '北京故事');
+    final pending = search(local, '北京');
+    home.releaseSearchIndexes();
+    final original = (await pending).single;
+    final rebuilt = (await search(local, 'bjgs')).single;
+    expect(rebuilt.item.identity, original.item.identity);
+    expect(rebuilt, isNot(same(original)));
+    expect((await search(local, '北京')).single, same(rebuilt));
+  });
+
   test(
     'queries reuse decoded documents, writes and deletion invalidate them',
     () async {
@@ -364,8 +375,13 @@ void main() {
       INSERT INTO media(source_id,local_id,title,type,bytes,modified,identity_kind)
       SELECT 'local','film'||i,'Movie '||i,'movie',0,1,'fixture' FROM n''');
     counter.reads.clear();
-    expect(await search(local, 'Movie'), hasLength(2000));
-    expect(await search(local, 'Movie 2000'), hasLength(1));
+    final videos = await search(local, 'Movie');
+    expect(videos, hasLength(2000));
+    final single = (await search(local, 'Movie 2000')).single;
+    expect(
+      single,
+      same(videos.singleWhere((v) => v.item.title == 'Movie 2000')),
+    );
     expect(await search(local, 'no match'), isEmpty);
     final reads = counter.reads.where(
       (r) => r.sql.contains('d.value AS details'),
@@ -737,6 +753,22 @@ void main() {
       }
       expect(container.read(provider).hasError, isFalse);
       expect(container.read(provider).value?.count, 185);
+      final bySource = container
+          .read(
+            homeSearchSourceProvider((
+              sourceId: local.id,
+              scope: homeSearchScope(local),
+              query: '影片',
+            )),
+          )
+          .requireValue;
+      final cards = container
+          .read(provider)
+          .requireValue
+          .groups
+          .values
+          .expand((v) => v);
+      expect(cards, unorderedEquals(bySource.map(same)));
       container.dispose();
     },
   );

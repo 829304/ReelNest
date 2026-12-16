@@ -24,6 +24,8 @@ class HomeHero extends ConsumerStatefulWidget {
 class _HomeHeroState extends ConsumerState<HomeHero>
     with WidgetsBindingObserver {
   Timer? _timer;
+  static const _selection = ValueKey('home-hero-selection');
+  bool _restored = false;
   int _index = 0;
   bool _hover = false, _focused = false, _busy = false, _active = true;
   DateTime _lastStep = DateTime.fromMillisecondsSinceEpoch(0);
@@ -52,6 +54,27 @@ class _HomeHeroState extends ConsumerState<HomeHero>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) =>
       _active = state == AppLifecycleState.resumed;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_restored) return;
+    _restored = true;
+    final saved = PageStorage.maybeOf(context)
+        ?.readState(context, identifier: _selection);
+    final index = widget.board.hero.indexWhere((v) => v.item.identity == saved);
+    if (index >= 0) _index = index;
+  }
+
+  void _select(int index) {
+    setState(() => _index = index);
+    PageStorage.maybeOf(context)?.writeState(
+      context,
+      widget.board.hero[index].item.identity,
+      identifier: _selection,
+    );
+  }
+
   @override
   void didUpdateWidget(HomeHero oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -77,10 +100,8 @@ class _HomeHeroState extends ConsumerState<HomeHero>
     final now = DateTime.now();
     if (count < 2 || now.difference(_lastStep).inMilliseconds <= 480) return;
     _lastStep = now;
-    setState(
-      () => _index = clamp
-          ? (_index + delta).clamp(0, count - 1)
-          : (_index + delta) % count,
+    _select(
+      clamp ? (_index + delta).clamp(0, count - 1) : (_index + delta) % count,
     );
   }
 
@@ -224,8 +245,7 @@ class _HomeHeroState extends ConsumerState<HomeHero>
                                         selected: dot == current,
                                         child: GestureDetector(
                                           key: ValueKey('home-hero-dot-$dot'),
-                                          onTap: () =>
-                                              setState(() => _index = dot),
+                                          onTap: () => _select(dot),
                                           behavior: HitTestBehavior.opaque,
                                           child: Padding(
                                             padding: const EdgeInsets.symmetric(

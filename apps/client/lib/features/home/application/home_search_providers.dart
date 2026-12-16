@@ -67,13 +67,17 @@ final homeSearchProvider = FutureProvider.autoDispose
               '${source.name}：${sourceErrorMessage(result.error!)}';
         }
       }
-      HomeSearchState merge() => HomeSearchState.merge(
+      final order = items.length > 180
+          ? await runHomeSearchWorker(
+              HomeSearchState.orderWork(items),
+              cancellation,
+            )
+          : null;
+      return HomeSearchState.merge(
         items,
+        order: order,
         loading: loading,
         partial: partial,
         errors: errors,
       );
-      return items.length > 180
-          ? runHomeSearchWorker(merge, cancellation)
-          : merge();
     }, retry: (_, _) => null);

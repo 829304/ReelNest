@@ -3,6 +3,8 @@ import 'dart:async';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:objective_c/objective_c.dart';
+import 'package:reelnest/domain/media_order.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
@@ -21,6 +23,48 @@ void main() {
     expect(p.basename(sandbox.path), startsWith('reelnest-startup-test-'));
     await sandbox.delete(recursive: true);
   });
+
+  test('macOS library and SQLite paging match Foundation sorting', () async {
+    final titles = [
+      '第10集',
+      '第2集',
+      'Éclair',
+      'Zebra',
+      '阿里',
+      '北京',
+      'Ａ10',
+      'A2',
+      '#1',
+      '海洋 ③',
+    ];
+    final expected = titles.toList()
+      ..sort((a, b) => NSString(a).localizedStandardCompare(NSString(b)).value);
+    expect(titles.toList()..sort(libraryTitleCompare), expected);
+    expect(titles.toList()..sort(libraryTitleSorter()), expected);
+    final database = LibraryDatabase(
+      NativeDatabase.createInBackground(file, setup: LibraryDatabase.setup),
+    );
+    try {
+      await database.customStatement('CREATE TEMP TABLE titles(title TEXT)');
+      for (final title in titles) {
+        await database.customStatement('INSERT INTO titles VALUES (?)', [
+          title,
+        ]);
+      }
+      final ordered = <String>[];
+      for (var offset = 0; offset < titles.length; offset += 3) {
+        final rows = await database
+            .customSelect(
+              'SELECT title FROM titles ORDER BY title COLLATE library_title LIMIT 3 OFFSET $offset',
+            )
+            .get();
+        ordered.addAll(rows.map((row) => row.read<String>('title')));
+      }
+      expect(ordered, expected);
+    } finally {
+      await database.close();
+    }
+  }, skip: !Platform.isMacOS);
 
   test('each background connection registers natural title order', () async {
     final paths = RuntimeStoragePaths(root: sandbox, portable: true);
@@ -60,6 +104,28 @@ void main() {
       }
     },
   );
+
+  test('player startup waits for a brief exclusive main window lock', () async {
+    final main = LibraryDatabase(NativeDatabase.createInBackground(file));
+    final player = LibraryDatabase(
+      NativeDatabase.createInBackground(file, setup: LibraryDatabase.setup),
+    );
+    try {
+      final device = await embyDeviceIdentity(main);
+      await main.customStatement('BEGIN EXCLUSIVE');
+      final unlock = Future<void>.delayed(
+        const Duration(milliseconds: 250),
+        () => main.customStatement('COMMIT'),
+      );
+      await Future.wait([
+        expectLater(embyDeviceIdentity(player), completion(device)),
+        unlock,
+      ]);
+    } finally {
+      await player.close();
+      await main.close();
+    }
+  });
 
   test('two windows agree on a newly created device identity', () async {
     final main = LibraryDatabase(NativeDatabase.createInBackground(file));

@@ -177,6 +177,7 @@ typedef _SearchForms = ({String joined, String initials});
 /// PinyinSearchMatcher's substring, full-pinyin and initials matching.
 class LibrarySearchMatcher {
   static final _cache = <String, _SearchForms>{};
+  static void clearCachedForms() => _cache.clear();
   static final _han = RegExp(r'[\u3400-\u9fff]+');
   static final _latin = RegExp(r'^[a-z0-9 ]+$');
   static final _words = RegExp(r'[\p{L}\p{N}]+', unicode: true);
@@ -330,17 +331,7 @@ List<VideoLibraryEntry> filterVideoLibrary(
   if (preserveOrder) {
     return settings.reverse ? result.reversed.toList() : result;
   }
-  // Parse each participating title at most once per sort, including primary
-  // numeric ties. This cache dies with the query: no persistent library copy
-  // or cross-isolate cache whose size grows as users browse different sources.
-  final titleParts = <String, List<NaturalTitlePart>>{};
-  int compareTitles(String a, String b) {
-    if (a == b) return 0;
-    return compareNaturalTitleParts(
-      titleParts.putIfAbsent(a, () => naturalTitleParts(a)),
-      titleParts.putIfAbsent(b, () => naturalTitleParts(b)),
-    );
-  }
+  final compareTitles = libraryTitleSorter();
 
   result.sort((a, b) {
     final primary = switch (settings.sort) {

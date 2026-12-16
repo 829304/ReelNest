@@ -46,7 +46,11 @@ class _HomePageState extends ConsumerState<HomePage> {
   void _submit() {
     _debounce?.cancel();
     final query = _search.text.trim();
-    if (_query != query) setState(() => _query = query);
+    if (_query == query) return;
+    // Only a new query resets the result viewport. Detail pops and
+    // checkpoint refreshes retain their position in the current results.
+    if (_scroll.hasClients && _scroll.offset > 0) _scroll.jumpTo(0);
+    setState(() => _query = query);
   }
 
   void _changed(String _) {

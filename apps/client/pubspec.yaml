@@ -22,6 +22,7 @@ dependencies:
   crypto: 3.0.7
   lpinyin: 2.0.3
   ffi: ^2.2.0
+  objective_c: 9.5.0
   win32: ^6.4.0
   path_provider: ^2.1.5
   media_kit: 1.2.6

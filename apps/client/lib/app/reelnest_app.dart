@@ -11,6 +11,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/media_source.dart';
+import '../domain/video_library.dart';
+import '../features/home/application/home_providers.dart';
 import '../features/playback/application/transient_playback_providers.dart';
 import '../features/settings/application/appearance_controller.dart';
 import '../features/settings/application/library_backup_actions.dart';
@@ -54,8 +56,19 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
   }
 
   @override
+  void didHaveMemoryPressure() => _releaseSearchCaches();
+
+  void _releaseSearchCaches() {
+    LibrarySearchMatcher.clearCachedForms();
+    if (ref.exists(homeRepositoryProvider)) {
+      ref.read(homeRepositoryProvider).releaseSearchIndexes();
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     releaseWindowsTextInputOnFocusLoss(state);
+    if (state == AppLifecycleState.hidden) _releaseSearchCaches();
     if (state == AppLifecycleState.resumed) {
       ref.read(embyOfflineProvider).request();
       if (widget.enableOnboarding) {

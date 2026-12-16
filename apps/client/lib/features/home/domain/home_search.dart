@@ -44,31 +44,54 @@ class HomeSearchState {
   int get count =>
       groups.values.fold(0, (count, items) => count + items.length);
 
+  // Only sort keys cross the isolate boundary. Map offsets back to the same
+  // cards held by the per-source index, including on partial refreshes.
+  static Map<HomeSearchGroup, List<int>> Function() orderWork(
+    List<HomeVideo> items,
+  ) {
+    final keys = [
+      for (final v in items)
+        (
+          id: v.item.identity,
+          title: v.item.title,
+          group: HomeSearchGroup.of(v),
+        ),
+    ];
+    return () {
+      final groups = <HomeSearchGroup, List<int>>{};
+      final unique = {for (var i = 0; i < keys.length; i++) keys[i].id: i};
+      for (final i in unique.values) {
+        (groups[keys[i].group] ??= []).add(i);
+      }
+      final compareTitles = libraryTitleSorter();
+      for (final group in groups.values) {
+        group.sort((i, j) {
+          final a = keys[i], b = keys[j];
+          final title = compareTitles(a.title, b.title);
+          if (title != 0) return title;
+          final source = a.id.sourceId.compareTo(b.id.sourceId);
+          return source != 0 ? source : a.id.localId.compareTo(b.id.localId);
+        });
+      }
+      return groups;
+    };
+  }
+
   static HomeSearchState merge(
     List<HomeVideo> items, {
     required bool loading,
     required bool partial,
     required Map<String, String> errors,
+    Map<HomeSearchGroup, List<int>>? order,
   }) {
-    final groups = <HomeSearchGroup, List<HomeVideo>>{};
-    for (final item in {for (final v in items) v.item.identity: v}.values) {
-      (groups[HomeSearchGroup.of(item)] ??= []).add(item);
-    }
-    for (final group in groups.values) {
-      group.sort((a, b) {
-        final title = libraryTitleCompare(a.item.title, b.item.title);
-        if (title != 0) return title;
-        final source = a.source.id.compareTo(b.source.id);
-        return source != 0
-            ? source
-            : a.item.identity.localId.compareTo(b.item.identity.localId);
-      });
-    }
+    final groups = order ?? orderWork(items)();
     return HomeSearchState(
       groups: Map<HomeSearchGroup, List<HomeVideo>>.unmodifiable({
         for (final type in HomeSearchGroup.values)
           if (groups.containsKey(type))
-            type: List<HomeVideo>.unmodifiable(groups[type]!),
+            type: List<HomeVideo>.unmodifiable(
+              groups[type]!.map((i) => items[i]),
+            ),
       }),
       loading: loading,
       partial: partial,

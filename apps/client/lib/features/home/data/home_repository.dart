@@ -20,6 +20,13 @@ class HomeRepository {
   HomeRepository(this.sources);
   // Only decoded search documents are retained, never database/worker handles.
   final _searchIndexes = <String, _CachedSearchIndex>{};
+  int _searchGeneration = 0;
+
+  void releaseSearchIndexes() {
+    _searchGeneration++;
+    _searchIndexes.clear();
+  }
+
   static const _maxSearchDocuments = 50000;
   static const _maxDocumentCharacters = 8 * 1024 * 1024;
   static const _maxSearchCharacters = 24 * 1024 * 1024;
@@ -35,7 +42,7 @@ class HomeRepository {
     if (!index.cacheable) return;
     _searchIndexes[id] = index;
     while (_searchIndexes.length > 4 ||
-        _searchIndexes.values.fold(0, (n, e) => n + e.documents.length) >
+        _searchIndexes.values.fold(0, (n, e) => n + e.documents.videos.length) >
             _maxSearchDocuments ||
         _searchIndexes.values.fold(0, (n, e) => n + e.characters) >
             _maxSearchCharacters) {
@@ -250,6 +257,7 @@ class HomeRepository {
   }) async {
     cancellation.check();
     if (query.trim().isEmpty) return [];
+    final generation = _searchGeneration;
     // Retry a changed database snapshot; a version mismatch is not an empty
     // search result. Bound retries so continuous writes cannot starve the UI.
     for (var attempt = 0; attempt < 3; attempt++) {
@@ -315,7 +323,9 @@ class HomeRepository {
         index.forms = result.forms;
         index.formsTooLarge = result.forms == null;
       }
-      if (cacheable) _retainSearchIndex(sourceId, index);
+      if (cacheable && generation == _searchGeneration) {
+        _retainSearchIndex(sourceId, index);
+      }
       return result.videos;
     }
     throw const SourceFailure('媒体索引正在更新，请稍后重试搜索。');
@@ -721,7 +731,7 @@ HomeStats _stats(List<Map<String, dynamic>> rows) {
   );
 }
 
-List<_SearchDocument> _buildSearchIndex(
+_SearchDocuments _buildSearchIndex(
   List<Map<String, dynamic>> rows,
   MediaSource source,
 ) {
@@ -739,7 +749,8 @@ List<_SearchDocument> _buildSearchIndex(
     item.remote?.audioCodec,
     item.remote?.resolution,
   ];
-  final results = <_SearchDocument>[];
+  final videos = <HomeVideo>[];
+  final documents = <List<String>>[];
   for (final row in rows) {
     final video = _homeVideo(row, source);
     final item = video.item;
@@ -788,17 +799,23 @@ List<_SearchDocument> _buildSearchIndex(
         extra.technical.resolution,
       ]);
     }
-    results.add((
-      video: video,
-      fields: List.unmodifiable(
+    videos.add(video);
+    documents.add(
+      List.unmodifiable(
         fields.whereType<String>().where((field) => field.isNotEmpty),
       ),
-    ));
+    );
   }
-  return List.unmodifiable(results);
+  return (
+    videos: List.unmodifiable(videos),
+    fields: List.unmodifiable(documents),
+  );
 }
 
-typedef _SearchDocument = ({HomeVideo video, List<String?> fields});
+typedef _SearchDocuments = ({
+  List<HomeVideo> videos,
+  List<List<String>> fields,
+});
 typedef _SearchFormsIndex = ({List<String> values, int characters});
 
 class _CachedSearchIndex {
@@ -808,18 +825,15 @@ class _CachedSearchIndex {
     this.documents,
     this.useWorker,
   ) {
-    for (final document in documents) {
-      final length = document.fields.fold<int>(
-        0,
-        (n, field) => n + (field?.length ?? 0),
-      );
+    for (final fields in documents.fields) {
+      final length = fields.fold<int>(0, (n, field) => n + field.length);
       characters += length;
       if (length > largestDocument) largestDocument = length;
     }
   }
   final String scope;
   final int revision;
-  final List<_SearchDocument> documents;
+  final _SearchDocuments documents;
   final bool useWorker;
   int characters = 0, largestDocument = 0;
   _SearchFormsIndex? forms;
@@ -827,28 +841,28 @@ class _CachedSearchIndex {
   bool get cacheable =>
       largestDocument <= HomeRepository._maxDocumentCharacters &&
       characters <= HomeRepository._maxSearchCharacters &&
-      documents.length <= HomeRepository._maxSearchDocuments;
+      documents.videos.length <= HomeRepository._maxSearchDocuments;
 
   Future<({List<HomeVideo> videos, bool builtForms, _SearchFormsIndex? forms})>
   filter(String query, ScanCancellation cancellation) async {
-    if (!useWorker ||
-        !cacheable ||
-        formsTooLarge ||
-        !LibrarySearchMatcher.usesSearchForms(query)) {
-      final videos = useWorker
-          ? await runHomeSearchWorker(
-              _filterWork(documents, query),
-              cancellation,
-            )
-          : _filterSearchIndex(documents, query);
-      return (videos: videos, builtForms: false, forms: null);
-    }
+    // Keep HomeVideo objects in the owning isolate. A worker only needs the
+    // searchable strings and returns offsets into this immutable snapshot.
+    final useForms =
+        useWorker &&
+        cacheable &&
+        !formsTooLarge &&
+        LibrarySearchMatcher.usesSearchForms(query);
     final values = forms?.values;
     final List<int> matches;
     _SearchFormsIndex? built;
-    if (values == null) {
+    if (!useForms) {
+      final work = _filterWork(documents.fields, query);
+      matches = useWorker
+          ? await runHomeSearchWorker(work, cancellation)
+          : work();
+    } else if (values == null) {
       final result = await runHomeSearchWorker(
-        _buildFormsWork(documents, query),
+        _buildFormsWork(documents.fields, query),
         cancellation,
       );
       built = result.forms;
@@ -861,9 +875,9 @@ class _CachedSearchIndex {
     }
     return (
       videos: List<HomeVideo>.unmodifiable(
-        matches.map((i) => documents[i].video),
+        matches.map((i) => documents.videos[i]),
       ),
-      builtForms: values == null,
+      builtForms: useForms && values == null,
       forms: built,
     );
   }
@@ -871,14 +885,14 @@ class _CachedSearchIndex {
 
 // Factories keep repository, cancellation tokens and cache maps out of workers.
 ({_SearchFormsIndex? forms, List<int> matches}) Function() _buildFormsWork(
-  List<_SearchDocument> documents,
+  List<List<String>> documents,
   String query,
 ) => () {
   final values = <String>[];
   final matches = <int>[];
   var characters = 0;
   for (var i = 0; i < documents.length; i++) {
-    final fields = documents[i].fields;
+    final fields = documents[i];
     if (characters > HomeRepository._maxFormCharacters) {
       if (LibrarySearchMatcher.matches(query, fields)) matches.add(i);
       continue;
@@ -906,21 +920,13 @@ List<int> Function() _matchFormsWork(List<String> values, String query) =>
         if (values[i].contains(query)) i,
     ];
 
-List<_SearchDocument> Function() _indexWork(
+_SearchDocuments Function() _indexWork(
   List<Map<String, dynamic>> rows,
   MediaSource source,
 ) =>
     () => _buildSearchIndex(rows, source);
-List<HomeVideo> Function() _filterWork(
-  List<_SearchDocument> documents,
-  String query,
-) =>
-    () => _filterSearchIndex(documents, query);
-List<HomeVideo> _filterSearchIndex(
-  List<_SearchDocument> documents,
-  String query,
-) => List.unmodifiable(
-  documents
-      .where((doc) => LibrarySearchMatcher.matches(query, doc.fields))
-      .map((doc) => doc.video),
-);
+List<int> Function() _filterWork(List<List<String>> documents, String query) =>
+    () => [
+      for (var i = 0; i < documents.length; i++)
+        if (LibrarySearchMatcher.matches(query, documents[i])) i,
+    ];
