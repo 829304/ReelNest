@@ -101,7 +101,8 @@ class VideoPlayerPage extends StatefulWidget {
 class VideoPlayerPageState extends State<VideoPlayerPage> {
   bool _fullscreen = false;
   bool _controls = true;
-  bool _closing = false;
+  Future<void>? _closeRequest;
+  bool get closing => _closeRequest != null;
   bool _hoverControls = false;
   double? _scrub;
   Timer? _hideTimer;
@@ -545,7 +546,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
     return PlayerSurfaceGestures(
       key: ValueKey(('player-picture-input', session.item?.identity)),
       session: session,
-      active: !_closing && !_popoverActive && !session.loading,
+      active: !closing && !_popoverActive && !session.loading,
       onActivity: _show,
       onVolume: _showVolumeHud,
       onFullscreen: _full,
@@ -576,33 +577,32 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
     _show();
   }
 
-  Future<void> requestClose() async {
-    if (_closing) return;
-    _closing = true;
-    try {
-      await session.close();
-      if (session.saveError != null && mounted) {
-        final leave = await showPlayerDecisionDialog(
-          context,
-          title: '播放进度未保存',
-          message: session.saveError!,
-          secondaryLabel: '重试',
-          primaryLabel: '仍然关闭',
-          palette: _palette,
-          destructive: true,
-        );
-        if (!mounted || leave == null) return;
-        if (leave == true) {
-          await session.close(discardProgress: true);
-        } else {
-          await session.close();
-          if (session.saveError != null) return;
-        }
+  // Native close and the main window may request shutdown simultaneously.
+  // Both callers must observe the same save/discard decision.
+  Future<void> requestClose() =>
+      _closeRequest ??= _close().whenComplete(() => _closeRequest = null);
+
+  Future<void> _close() async {
+    await session.close();
+    if (session.saveError != null && mounted) {
+      final leave = await showPlayerDecisionDialog(
+        context,
+        title: '播放进度未保存',
+        message: session.saveError!,
+        secondaryLabel: '重试',
+        primaryLabel: '仍然关闭',
+        palette: _palette,
+        destructive: true,
+      );
+      if (!mounted || leave == null) return;
+      if (leave == true) {
+        await session.close(discardProgress: true);
+      } else {
+        await session.close();
+        if (session.saveError != null) return;
       }
-      if (mounted) await widget.closeWindow();
-    } finally {
-      _closing = false;
     }
+    if (mounted) await widget.closeWindow();
   }
 
   Widget _icon(
@@ -1267,7 +1267,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
   @override
   Widget build(BuildContext context) => PlayerShortcutRouter(
     session: session,
-    enabled: !_closing,
+    enabled: !closing,
     onAction: _handleKeyboardAction,
     onSeekForwardHold: (holding) =>
         unawaited(session.setKeyboardSeekForwardHold(holding)),

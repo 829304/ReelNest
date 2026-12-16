@@ -320,6 +320,25 @@ private class PlaybackSleepPlugin: NSObject, FlutterPlugin {
 }
 
 class MainFlutterWindow: NSWindow {
+  private let drainedWindows = NSHashTable<NSWindow>.weakObjects()
+
+  @objc private func childWillClose(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow else { return }
+    NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+    // media_kit 1.2.6 schedules mpv_terminate_destroy five seconds after
+    // Player.dispose. Closing the engine earlier cancels that Dart timer.
+    // Detach immediately, then let the child isolate finish its own cleanup.
+    let drained = drainedWindows.contains(window)
+    DispatchQueue.main.async {
+      let controller = window.contentViewController
+      window.contentViewController = nil
+      guard !drained else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) {
+        withExtendedLifetime(controller) {}
+      }
+    }
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -342,7 +361,17 @@ class MainFlutterWindow: NSWindow {
     DirectoryAccessPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestDirectoryAccess"))
     PlaybackSleepPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestPlaybackSleep"))
     SubtitleFontsPlugin.register(with: flutterViewController.registrar(forPlugin: "ReelNestSubtitleFonts"))
-    FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
+    FlutterMultiWindowPlugin.setOnWindowCreatedCallback { [weak self] controller in
+      if let self, let window = controller.view.window {
+        let channel = FlutterMethodChannel(name: "reelnest/player_window", binaryMessenger: controller.engine.binaryMessenger)
+        channel.setMethodCallHandler { [weak self, weak window] call, result in
+          guard call.method == "drained" else { result(FlutterMethodNotImplemented); return }
+          if let window { self?.drainedWindows.add(window) }
+          result(nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(childWillClose(_:)),
+          name: NSWindow.willCloseNotification, object: window)
+      }
       RegisterGeneratedPlugins(registry: controller)
       EmbyDevicePlugin.register(with: controller.registrar(forPlugin: "ReelNestEmbyDevice"))
       ExternalPlayerPlugin.register(with: controller.registrar(forPlugin: "ReelNestExternalPlayer"))

@@ -91,6 +91,12 @@ class ArtworkImagePipeline with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
   }
   final ArtworkDecodeQueue decodes;
+  // Keep roughly one home screen of recently decoded artwork. Live image
+  // listeners retain their pixels independently of the LRU.
+  static const _backgroundBytes = 96 * 1024 * 1024;
+  static const _idleBytes = 2 * _backgroundBytes;
+  Timer? _idleTrim;
+  bool _background = false;
   final cache = ImageCache();
   final _variants = <_ArtworkIdentity, Set<ArtworkImageKey>>{};
   final _knownKeys = <ArtworkImageKey>{};
@@ -133,7 +139,20 @@ class ArtworkImagePipeline with WidgetsBindingObserver {
     if (variants?.isEmpty == true) _variants.remove(identity);
   }
 
-  void _remember(ArtworkImageKey key) {
+  void _remember(ArtworkImageKey key, int decodedBytes) {
+    // Let active scrolling use the full cache. Retire older pages once new
+    // decodes stop, including work that finished after the window lost focus.
+    _idleTrim?.cancel();
+    final target = _background ? _backgroundBytes : _idleBytes;
+    if (cache.maximumSizeBytes > target &&
+        cache.currentSizeBytes + decodedBytes > target) {
+      _idleTrim = Timer(
+        Duration(seconds: _background ? 1 : 15),
+        () => trimIdleArtwork(
+          targetBytes: _background ? _backgroundBytes : _idleBytes,
+        ),
+      );
+    }
     _knownKeys.remove(key);
     _knownKeys.add(key);
     (_variants[_identity(key)] ??= {}).add(key);
@@ -170,8 +189,9 @@ class ArtworkImagePipeline with WidgetsBindingObserver {
           frame.image.dispose();
           throw StateError('Artwork cache closed');
         }
-        _remember(key);
-        return ImageInfo(image: frame.image);
+        final info = ImageInfo(image: frame.image);
+        _remember(key, info.sizeBytes);
+        return info;
       } finally {
         codec.dispose();
       }
@@ -218,7 +238,30 @@ class ArtworkImagePipeline with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _background = state != AppLifecycleState.resumed;
+    if (_background) trimIdleArtwork();
+  }
+
+  void trimIdleArtwork({int targetBytes = _backgroundBytes}) {
+    if (_disposed) return;
+    _idleTrim?.cancel();
+    _idleTrim = null;
+    if (cache.currentSizeBytes <= targetBytes) return;
+    _warmGeneration++;
+    // A player can reuse its window without a lifecycle change. Trim once
+    // without leaving a reduced budget behind on return or failed launch.
+    final limit = cache.maximumSizeBytes;
+    cache.maximumSizeBytes = targetBytes;
+    cache.maximumSizeBytes = limit;
+    // ImageCache releases keep-alive handles after the next frame.
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  @override
   void didHaveMemoryPressure() {
+    _idleTrim?.cancel();
+    _warmGeneration++;
     cache.clear();
     _variants.clear();
     _knownKeys.clear();
@@ -227,6 +270,7 @@ class ArtworkImagePipeline with WidgetsBindingObserver {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _idleTrim?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     cache.clear();
     cache.clearLiveImages();

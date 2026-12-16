@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
@@ -24,14 +25,101 @@ import 'video_player_page.dart';
 import 'transient_playback_controls.dart';
 import 'player_window_coordinator.dart';
 
+// Only the macOS engine and its window survive the media_kit disposal delay.
+// Every open mounts a fresh root scope, including a new database and session.
+class PlayerWindowHost {
+  PlayerWindowHost(this.window, this.scope);
+
+  final WindowController window;
+  final Widget Function(Widget child) scope;
+  Timer? _expiry;
+  bool _retiring = false;
+  late final String _owner;
+
+  void start(Map<String, dynamic> arguments) {
+    _owner = arguments['mainWindowId'] as String;
+    _mount(arguments);
+  }
+
+  void _mount(Map<String, dynamic> arguments) {
+    runApp(
+      KeyedSubtree(
+        key: UniqueKey(),
+        child: scope(
+          PlayerWindowApp(
+            window: window,
+            arguments: arguments,
+            onIdle: Platform.isMacOS ? _park : null,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _park() async {
+    await window.hide();
+    runApp(const SizedBox.shrink());
+    await window.setWindowMethodHandler(_handleIdle);
+    _expiry = Timer(
+      const Duration(milliseconds: 5500),
+      () => _retire(drained: true),
+    );
+  }
+
+  Future<dynamic> _handleIdle(MethodCall call) async {
+    if (call.method == 'close') {
+      await _retire();
+      return true;
+    }
+    if (call.method == 'status') {
+      return {
+        'idle': _expiry != null,
+        'retiring': _retiring,
+        'closing': _expiry == null,
+        'visible': await windowManager.isVisible(),
+      };
+    }
+    if (call.method != 'play') return null;
+    if (_retiring || _expiry == null) return false;
+    final arguments = Map<String, dynamic>.from(call.arguments as Map);
+    if (arguments['mainWindowId'] != _owner) return false;
+    _expiry!.cancel();
+    _expiry = null;
+    _mount(arguments);
+    return true;
+  }
+
+  Future<void> _retire({bool drained = false}) async {
+    if (_retiring) return;
+    _retiring = true;
+    _expiry?.cancel();
+    _expiry = null;
+    await windowManager.setPreventClose(false);
+    try {
+      if (drained) {
+        await const MethodChannel('reelnest/player_window')
+            .invokeMethod<void>('drained');
+      }
+    } on PlatformException {
+      // Native close keeps the controller alive for the full grace period.
+    } on MissingPluginException {
+      // Older runners use the same conservative close path.
+    } finally {
+      await windowManager.close();
+    }
+  }
+}
+
 class PlayerWindowApp extends ConsumerStatefulWidget {
   const PlayerWindowApp({
     required this.window,
     required this.arguments,
+    this.onIdle,
     super.key,
   });
   final WindowController window;
   final Map<String, dynamic> arguments;
+  final Future<void> Function()? onIdle;
   @override
   ConsumerState<PlayerWindowApp> createState() => _PlayerWindowAppState();
 }
@@ -46,6 +134,8 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   late final MediaIdentity _initial;
   TransientPlaybackTarget? _initialTransient;
   bool _destroyed = false;
+  bool _forceClose = false;
+  bool _sensitive = false;
   final _vaultChannelReady = Completer<void>();
   int _vaultGeneration = 0;
   MediaIdentity? _notifiedIdentity;
@@ -59,6 +149,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   @override
   void initState() {
     super.initState();
+    _sensitive = widget.arguments['transient'] != null;
     _initial = _identity(widget.arguments);
     if (widget.arguments['transient'] is Map) {
       _initialTransient = TransientPlaybackTarget.fromJson(
@@ -105,6 +196,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   }
 
   void _onPlaybackChanged() {
+    _sensitive |= _session.hasPrivateMedia || _session.transientTarget != null;
     if (_windowCoordinator.preferredAlwaysOnTop !=
         _session.options.alwaysOnTop) {
       unawaited(
@@ -179,6 +271,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     if (!await ref.read(sourceRepositoryProvider).isVaultMedia(identity)) {
       return false;
     }
+    _sensitive = true;
     await _vaultChannelReady.future.timeout(const Duration(seconds: 5));
     try {
       final allowed =
@@ -211,15 +304,21 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     );
     await widget.window.setWindowMethodHandler((call) async {
       if (call.method == 'play') {
-        if (_destroyed) throw vaultLockedFailure;
+        if (_destroyed || (_page.currentState?.closing ?? false)) {
+          throw PlatformException(
+            code: 'player_closing',
+            message: '播放器正在关闭，请稍后重试。',
+          );
+        }
         // A reused hidden/minimized window must render the surface commit
         // before open() can start playback and return to the caller.
         await widget.window.show();
         if (_destroyed) throw vaultLockedFailure;
-        await windowManager.focus();
+        if (!Platform.isMacOS) await windowManager.focus();
         final id = _identity(Map<String, dynamic>.from(call.arguments as Map));
         final rawTarget = (call.arguments as Map)['transient'];
         if (rawTarget is Map) {
+          _sensitive = true;
           await _session.openTransient(
             TransientPlaybackTarget.fromJson(
               Map<String, dynamic>.from(rawTarget),
@@ -268,7 +367,9 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         return null;
       }
       if (call.method == 'close') {
+        _forceClose |= call.arguments != 'allowReuse';
         await _page.currentState?.requestClose();
+        if (!_destroyed) _forceClose = false;
         return _destroyed;
       }
       if (call.method == 'playbackMarkersChanged') {
@@ -282,6 +383,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       }
       if (call.method == 'status') {
         return {
+          'closing': _destroyed || (_page.currentState?.closing ?? false),
           'loading': _session.loading,
           'error': _session.error,
           'positionMs': _session.clock.position.inMilliseconds,
@@ -309,7 +411,8 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     _windowConfigured = true;
     if (_destroyed) return;
     await widget.window.show();
-    await windowManager.focus();
+    if (_destroyed) return;
+    if (!Platform.isMacOS) await windowManager.focus();
     _syncWindowGeometry();
   }
 
@@ -398,6 +501,27 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     windowManager.removeListener(this);
     _session.removeListener(_onPlaybackChanged);
     _session.timeline.removeListener(_onTimelineChanged);
+    final park = widget.onIdle;
+    if (park != null &&
+        !privacy &&
+        !_forceClose &&
+        !_sensitive &&
+        _windowConfigured &&
+        !_windowCoordinator.busy &&
+        !_windowCoordinator.miniMode) {
+      try {
+        await _windowGeometry;
+        if (!await windowManager.isFullScreen() &&
+            !await windowManager.isMaximized() &&
+            !await windowManager.isMinimized()) {
+          await windowManager.setAlwaysOnTop(false);
+          await park();
+          return;
+        }
+      } on Exception {
+        // Fall back to native close if the window cannot be parked.
+      }
+    }
     await windowManager.setPreventClose(false);
     await windowManager.close();
   }

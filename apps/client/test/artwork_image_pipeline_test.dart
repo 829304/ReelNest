@@ -206,11 +206,19 @@ void main() {
       expect(pipeline.cache.currentSizeBytes, lessThanOrEqualTo(8));
       await load('b');
       expect(reads, 4);
+      pipeline.trimIdleArtwork(targetBytes: 4);
+      expect(pipeline.cache.maximumSizeBytes, 8);
+      expect(pipeline.cache.currentSizeBytes, 4);
+      await load('b');
+      expect(reads, 4);
+      await load('c');
+      expect(reads, 5);
+      expect(pipeline.cache.currentSizeBytes, 8);
       pipeline.didHaveMemoryPressure();
       expect(pipeline.cache.currentSize, 0);
       expect(pipeline.cache.currentSizeBytes, 0);
       await load('a');
-      expect(reads, 5);
+      expect(reads, 6);
     },
   );
   test(

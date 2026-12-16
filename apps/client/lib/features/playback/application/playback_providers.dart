@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:async';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../music/application/music_providers.dart';
+import '../../sources/application/emby_providers.dart';
 import '../../sources/application/source_providers.dart';
 import '../data/playback_repository.dart';
 import '../../../domain/playback_record.dart';
@@ -31,13 +33,40 @@ final playbackCheckpointProvider =
       PlaybackCheckpoint.new,
     );
 
-class PlaybackCheckpoint extends Notifier<MediaIdentity?> {
+class PlaybackCheckpoint extends Notifier<MediaIdentity?>
+    with WidgetsBindingObserver {
+  MediaIdentity? _pending;
+
   @override
-  MediaIdentity? build() => null;
+  MediaIdentity? build() {
+    WidgetsBinding.instance.addObserver(this);
+    ref.onDispose(() {
+      _pending = null;
+      WidgetsBinding.instance.removeObserver(this);
+    });
+    return null;
+  }
 
   void refresh(MediaIdentity id) {
+    // The player commits independently. Coalesce hidden-window reads, but
+    // keep visible, unfocused detail pages live while the player has focus.
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden) {
+      _pending = id;
+      return;
+    }
+    _pending = null;
     ref.invalidate(playbackRecordProvider(id));
     state = id;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final id = _pending;
+    if (id != null &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.resumed)) {
+      refresh(id);
+    }
   }
 }
 
@@ -52,6 +81,9 @@ abstract interface class PlaybackTargetLauncher implements PlaybackLauncher {
 final desktopPlaybackLauncherProvider = Provider<DesktopPlaybackLauncher>(
   (ref) => DesktopPlaybackLauncher(
     beforeOpen: () async {
+      if (ref.exists(embyImagePipelineProvider)) {
+        ref.read(embyImagePipelineProvider).trimIdleArtwork();
+      }
       if (ref.exists(musicPlaybackProvider) &&
           ref.read(musicPlaybackProvider).current != null) {
         await ref.read(musicPlaybackProvider.notifier).stop();
@@ -208,35 +240,58 @@ class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
       'mainWindowId': current.windowId,
       if (transient != null) 'transient': transient.toJson(),
     };
+    await openWindow(payload);
+  }
+
+  static Future<WindowController> openWindow(
+    Map<String, dynamic> payload,
+  ) async {
     for (final window in await WindowController.getAll()) {
       if (window.arguments.isEmpty) continue;
       final args = jsonDecode(window.arguments) as Map<String, dynamic>;
-      if (args['type'] == 'player') {
-        await _waitForChannel(window);
-        await window
+      if (args['type'] != 'player' ||
+          args['mainWindowId'] != payload['mainWindowId']) {
+        continue;
+      }
+      if (!await _waitForChannel(window)) continue;
+      try {
+        final accepted = await window
             .invokeMethod('play', payload)
             .timeout(const Duration(seconds: 30));
-        await window.show();
-        return;
+        if (accepted == false) continue;
+        // A parked host acknowledges the command before the new widget
+        // registers its handler. Active players finish switching inline.
+        if (accepted == true && !await _waitForChannel(window)) continue;
+        return window;
+      } on WindowChannelException {
+        if (await _exists(window)) rethrow;
       }
     }
     final created = await WindowController.create(
       WindowConfiguration(arguments: jsonEncode(payload), hiddenAtLaunch: true),
     );
-    await _waitForChannel(created);
-    // The player configures its close handler and geometry before showing.
+    if (!await _waitForChannel(created)) {
+      throw const SourceFailure('播放器窗口已关闭，请重试。');
+    }
+    return created;
   }
 
-  Future<void> _waitForChannel(WindowController window) async {
+  static Future<bool> _exists(WindowController window) async =>
+      (await WindowController.getAll()).any(
+        (w) => w.windowId == window.windowId,
+      );
+
+  static Future<bool> _waitForChannel(WindowController window) async {
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     while (DateTime.now().isBefore(deadline)) {
       try {
-        await window
-            .invokeMethod('status')
+        final status = await window
+            .invokeMethod<Map>('status')
             .timeout(const Duration(milliseconds: 500));
-        return;
+        if (status?['retiring'] == true) return false;
+        if (status?['closing'] != true) return true;
       } on WindowChannelException {
-        // Engine and plugin registration are asynchronous after native creation.
+        if (!await _exists(window)) return false;
       } on TimeoutException {
         // Retry the readiness probe without duplicating a playback command.
       }

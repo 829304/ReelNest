@@ -59,16 +59,17 @@ Future<void> bootstrap(List<String> arguments) async {
       ? <String, dynamic>{}
       : jsonDecode(window.arguments) as Map<String, dynamic>;
   if (args['type'] == 'player') {
-    runApp(
-      ProviderScope(
+    PlayerWindowHost(
+      window,
+      (child) => ProviderScope(
         overrides: [
           externalPlaybackServiceProvider.overrideWithValue(
             ExternalWindowPlaybackLauncher(args['mainWindowId'] as String),
           ),
         ],
-        child: PlayerWindowApp(window: window, arguments: args),
+        child: child,
       ),
-    );
+    ).start(args);
     return;
   }
   final runtime = _MainWindowRuntime(
