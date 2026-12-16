@@ -28,4 +28,8 @@ Windows/macOS/Linux Flutter 平台变体检查 1088×720 最小内容窗口和�
 
 本轮完整 **541 项 Dart 测试通过**（编排新增 24 项），静态分析无问题，修改的 7 个 Dart 文件格式检查通过。正式入口 `lib/main.dart` 的 Windows Release 构建成功（35.6 秒）；2026-10-12 16:22:00（UTC+8）启动观察 5 秒，窗口消息循环响应，正常关闭，退出码 0。记录位于应用目录下被忽略的 `home-layout-full-tests.log`、`home-layout-analyze.log`、`home-layout-build.log` 和 `build/smoke/release-startup.json`。
 
-后续已接通当前视频范围的[健康评分](../system/HEALTH_SCORE.zh-CN.md)；首页桌面交互及真实数据验收、延期的音乐/手动集合能力保持原计划。照片模块不在当前验收范围。
+## M2-8-5 编排与集合
+
+原版 `HomeView.editableOverviewModule` 在编排时禁用模块内容。Flutter 组件回归发现，屏蔽点击后仍可通过键盘聚焦“查看全部”。编辑时模块内容及拖动预览现已隔离键盘焦点，完成后恢复。Windows、macOS、Linux 组件平台变体均检查进入编辑前、编辑中和完成后的焦点状态。
+
+手动集合与智能集合分别通过各自的首页展示开关发布。普通首页按手动、智能的顺序展示非空集合，每行预览最多 12 项。编排期间暂时隐藏两类集合，恢复默认布局只重置模块顺序和隐藏设置。

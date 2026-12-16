@@ -298,7 +298,7 @@ class _AppSidebarRowState extends State<AppSidebarRow> {
               child: InkWell(
                 autofocus: widget.autofocus,
                 onTap: interactive ? _handleTap : null,
-                onSecondaryTapDown: widget.onContextMenu == null
+                onSecondaryTapUp: widget.onContextMenu == null
                     ? null
                     : (details) =>
                           widget.onContextMenu!(details.globalPosition),

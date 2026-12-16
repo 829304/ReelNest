@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -239,10 +240,20 @@ void main() {
         break;
       }
     }
-    expect(
-      find.byKey(ValueKey('manual-collection-sidebar-${collection.id}')),
-      findsOneWidget,
+    final sidebar = find.byKey(
+      ValueKey('manual-collection-sidebar-${collection.id}'),
     );
+    for (final label in ['在首页展示', '取消首页展示']) {
+      await tester.tap(
+        sidebar,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('删除集合'), findsOneWidget);
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('侧边栏合集'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));

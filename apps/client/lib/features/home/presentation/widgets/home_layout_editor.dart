@@ -110,10 +110,12 @@ class _HomeEditableModuleState extends State<HomeEditableModule> {
           onDragUpdate: widget.onUpdate,
           onDragEnd: (_) => widget.onEnd(),
           onDraggableCanceled: (_, _) => widget.onEnd(),
-          feedback: _DragPreview(
-            module: widget.module,
-            width: constraints.maxWidth - widget.padding.horizontal,
-            child: widget.child,
+          feedback: ExcludeFocus(
+            child: _DragPreview(
+              module: widget.module,
+              width: constraints.maxWidth - widget.padding.horizontal,
+              child: widget.child,
+            ),
           ),
           child: Semantics(
             label: widget.editing ? '拖动${widget.module.title}以调整顺序' : null,
@@ -132,11 +134,14 @@ class _HomeEditableModuleState extends State<HomeEditableModule> {
                       : const Duration(milliseconds: 140),
                   child: IgnorePointer(
                     ignoring: widget.editing,
-                    child: TickerMode(
-                      enabled: !widget.editing,
-                      child: Padding(
-                        padding: widget.padding,
-                        child: widget.child,
+                    child: ExcludeFocus(
+                      excluding: widget.editing,
+                      child: TickerMode(
+                        enabled: !widget.editing,
+                        child: Padding(
+                          padding: widget.padding,
+                          child: widget.child,
+                        ),
                       ),
                     ),
                   ),

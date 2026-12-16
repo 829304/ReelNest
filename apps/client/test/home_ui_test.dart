@@ -294,6 +294,12 @@ void main() {
       await tester.ensureVisible(favorites);
       await settle(tester);
       final rowState = tester.state(favorites);
+      bool canFocusMore() => Focus.of(
+        tester.element(
+          find.descendant(of: favorites, matching: find.text('查看全部 ›')),
+        ),
+      ).canRequestFocus;
+      expect(canFocusMore(), isTrue);
       final horizontal = find.descendant(
         of: favorites,
         matching: find.byType(Scrollable),
@@ -326,6 +332,7 @@ void main() {
         tester.element(find.byType(HomePage)),
       );
       final controller = container.read(homeLayoutProvider.notifier);
+      expect(canFocusMore(), isFalse);
       controller.move(HomeModule.favorites, HomeModule.stats);
       await settle(tester);
       expect(tester.state(favorites), same(rowState));
@@ -393,6 +400,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-layout-done')));
       await settle(tester);
       expect(find.byType(HomeLayoutEditorDock), findsNothing);
+      expect(canFocusMore(), isTrue);
       expect(launcher.opened, isEmpty);
       final saved = await HomeLayoutRepository(sources.database).load();
       expect(saved.order.last, HomeModule.favorites);
