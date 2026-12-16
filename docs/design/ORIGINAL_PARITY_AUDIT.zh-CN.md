@@ -2,11 +2,13 @@
 
 - 状态：Active
 - 负责人：项目一致性与文档维护者
-- 最后更新：2026-11-17
+- 最后更新：2026-12-16
 - 原版基线：`64f8ee258d87389414d5e06740a89f59cd857612`
 - 权威范围：原版源码入口、模块迁移状态与一致性缺口
 
 原仓库只读；不采用此前新增的系列摘要服务端接口。本表区分“找到入口”“读过规则”“已迁移”“已验证”“已完成原版对照”，文件存在、测试通过或构建成功均不代表功能/UI 完成。
+
+范围更新（2026-12-16）。首页视觉参数仅作设计参考，功能与交互按[首页验收决定](../modules/home/HOME_UI_SCOPE.zh-CN.md)核查。
 
 范围更新（2026-12-05）。ReelNest Server 及其来源入口已移出产品与验收范围。原 MediaLIB Server 对照仅用于历史追溯。
 
@@ -16,7 +18,7 @@
 | 模块 | 当前实现状态 | 主要一致性缺口 | 详细依据 |
 |---|---|---|---|
 | 桌面外壳与导航 | 首页、媒体源、仪表盘、设置及 Emby 来源树已接入；2026-11-01 桌面外壳/侧边栏 P0 已完成自动化与 Windows 交付验证 | 真实可见视觉、实体键鼠、高 DPI 实机及 macOS/Linux 原生验收待；音乐迷你控制、应用更新、保险库快捷锁定、赞赏和任务重试/取消等原版侧栏能力仍有缺口 | [项目结构](../ARCHITECTURE.zh-CN.md)、下方 2026-11-01 桌面外壳与侧边栏 P0 记录 |
-| 首页视频 | H1 基础闭环、H2 推荐/搜索/状态、视频健康评分及 H3 布局编排已接入；照片墙按用户决定移除 | 音乐/网址/详情补全依赖、手动集合模块及三端原生/原版对照待完成 | [首页计划](../modules/home/HOME_IMPLEMENTATION_PLAN.zh-CN.md)、[健康评分](../modules/system/HEALTH_SCORE.zh-CN.md)、[编排](../modules/home/HOME_LAYOUT_EDITOR.zh-CN.md)、[运行状态](../modules/home/HOME_RUNTIME_STATUS.zh-CN.md)、[搜索记录](../modules/home/HOME_SEARCH.zh-CN.md) |
+| 首页视频 | H1 基础闭环、H2 推荐/搜索/状态、视频健康评分及 H3 布局编排已接入；照片墙按用户决定移除 | 手动与智能集合、音乐入口已接入。待验导航恢复、编排、排序、断网重连及原生交互 | [首页计划](../modules/home/HOME_IMPLEMENTATION_PLAN.zh-CN.md)、[健康评分](../modules/system/HEALTH_SCORE.zh-CN.md)、[编排](../modules/home/HOME_LAYOUT_EDITOR.zh-CN.md)、[运行状态](../modules/home/HOME_RUNTIME_STATUS.zh-CN.md)、[搜索记录](../modules/home/HOME_SEARCH.zh-CN.md) |
 | 公共视频分类 | 2026-11-04 授权批次功能已实现，Windows 定向交付验证通过：七类本地/URL 公共顶层视频入口；远程、隐私和子条目隔离 | 全量未覆盖最后 UI 路由/retry 调整；人工 UI/鼠标、真实媒体播放、macOS/Linux 原生验收待；智能/手动集合为独立批次 | [公共分类计划](../modules/collections/PUBLIC_VIDEO_CATEGORIES.zh-CN.md)、[阶段记录](../archive/NEXT_STAGE.zh-CN.md#2026-11-04-公共视频分类导航与浏览-windows-定向交付验证通过) |
 | 本地媒体源 | 目录选择、扫描、索引、浏览、健康、三步来源向导及来源策略保存已接入；URL poster 于2026-11-02完成 Windows 定向交付（14文件157/157、analyze/format、Release/smoke通过） | decoder deadline 最后业务改动后未重跑全量；最后全量不全绿，专项恢复组的截图并发旧用例仍有未定位的偶发失败。真实可见UI、公网及 macOS/Linux 原生验收待；来源策略执行服务、macOS持久授权、移动盘/NAS也仍待 | [本地来源](../platforms/macos/LOCAL_SOURCES.zh-CN.md)、[URL 视频来源计划](../modules/sources/URL_VIDEO_SOURCE_PLAN.zh-CN.md#当前验证)、下方 2026-11-01 来源行 P0 记录 |
 | 本地视频播放器 | 播放、续播、字幕/音轨、队列和基础设置已接入；章节/书签、循环及逐帧底层与首批 UI 已接入 | 在线字幕、时间轴预览、片头片尾策略、剩余原版控制/窗口能力、macOS/Linux 原生及完整视觉待完成 | [播放器盘点](../modules/playback/PLAYER_STATUS.zh-CN.md)、[高级播放首批](../modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md) |
@@ -74,7 +76,7 @@ SourceRow专项4/4，来源/连接/队列/生命周期组合57/57，Emby导航/�
 | 模块 | 原入口/依赖 | Flutter 现状与待办 |
 |---|---|---|
 | 导航、侧栏、窗口 | `Sources/MediaLib/Views/ContentView.swift`、`NativeSidebarMaterialHost.swift` | `shell/` 仅有三项导航，需修正；本批只迁移桌面判定与最小内容尺寸，完整来源树、侧栏材质、状态中心未迁移 |
-| 首页 | `Views/HomeView.swift`、`HomeVividComponents.swift` | `features/home/` 为临时入口，需按原版重做；未逐项审核首页行为 |
+| 首页 | `Views/HomeView.swift`、`HomeVividComponents.swift` | `features/home/` 已接入首页主流程，剩余行为核查见 M2-8 |
 | 视频浏览/详情 | `Views/LibraryView.swift`、`PosterGridView.swift`、`DetailView.swift`、`EpisodeListView.swift` | 对照现行 `features/sources/presentation/` 下的媒体库及详情页 |
 | 视频集合与操作 | 智能合集规则/动态结果及手动合集 CRUD 均已接入；智能合集 Windows Release/smoke 和全量自动化通过 | 真实媒体播放、原版像素/实体交互、macOS/Linux 原生验收待；其他菜单/封面仍需逐项对照 | [智能合集计划](../modules/collections/VIDEO_SMART_COLLECTIONS.zh-CN.md)、[手动合集计划](../modules/collections/MANUAL_VIDEO_COLLECTIONS.zh-CN.md) |
 | 音乐 | `Views/MusicLibraryView.swift`、`MusicPlayerView.swift`、`MusicSmartPlaylistSheet.swift`、`MusicTagScraperSheet.swift` | 未迁移；歌词、队列、智能歌单、标签依赖仍需细分 |

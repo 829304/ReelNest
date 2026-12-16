@@ -13,6 +13,7 @@
 | 当前实现和未完成项 | [文档状态](STATUS.zh-CN.md) |
 | 哪些能力属于交付范围 | [项目边界](PROJECT_SCOPE.zh-CN.md) |
 | macOS 接下来做什么 | [剩余任务与完成条件](ROADMAP.zh-CN.md) |
+| 后续独立优化项目 | [内存优化专项待办（暂缓）](modules/system/MEMORY_OPTIMIZATION.zh-CN.md) |
 | 各平台实际验证到哪里 | [三端验收矩阵](VERIFICATION.zh-CN.md) |
 | 如何运行、测试和构建 | [开发指南](DEVELOPMENT.zh-CN.md) |
 | 模块和平台代码放在哪里 | [项目结构](ARCHITECTURE.zh-CN.md) |
