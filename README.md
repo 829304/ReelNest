@@ -2,7 +2,7 @@
 
 **让喜欢的声音与影像，有处可栖。**
 
-ReelNest 是 [MediaLib](https://github.com/829304/MediaLib) 的 Flutter 多平台重构版。第一阶段只开发和验收 **Windows、macOS、Linux** 三个桌面端；iOS/Android 工程暂时保留，不推进移动端功能和布局。
+ReelNest 是 [MediaLib](https://github.com/829304/MediaLib) 的 Flutter 多平台重构版。第一阶段只开发和验收 **Windows、macOS、Linux** 三个桌面端。iOS 自 2026-12-17 起在独立 `ios` 分支推进（功能子集与移动端界面规范见 [iOS 平台说明](docs/platforms/ios/README.zh-CN.md)）；Android 工程暂时保留，不推进。
 
 项目只更换实现技术并适配平台，不重新设计产品。功能、默认值、业务规则、服务器连接行为、UI 与交互均按原项目源码迁移；**UI 对照是每个模块的完成条件**。完整边界见[项目边界与一致性要求](docs/PROJECT_SCOPE.zh-CN.md)。
 
