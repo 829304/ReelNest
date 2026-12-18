@@ -14,6 +14,7 @@ import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/source_policy_switch.dart';
 import '../../../ui/widgets/source_sheet_button.dart';
 import '../data/emby_connection_repository.dart';
+import '../application/remote_source_rules.dart';
 import '../application/source_providers.dart';
 import 'media_server_brand_mark.dart';
 import 'source_wizard_steps.dart';
@@ -262,11 +263,7 @@ class _EmbyConnectionSheetState extends State<EmbyConnectionSheet> {
   MediaSourceKind get _kind => widget.source?.kind ?? widget.kind;
   String get _brand => _kind.label;
   bool get _plex => _kind == MediaSourceKind.plex;
-  SourceOptions get _options => SourceOptions(
-    autoScan: false,
-    preferLocalArtwork: false,
-    networkScrapingEnabled: false,
-    screenshotFallbackEnabled: false,
+  SourceOptions get _options => remoteSourceOptions(
     includeInMetadataFetch: _metadata,
     includeInHealthCheck: _health,
     remoteTraceSyncMode: _trace,
@@ -365,13 +362,12 @@ class _EmbyConnectionSheetState extends State<EmbyConnectionSheet> {
               : () {
                   if (!_settings && !reauth) {
                     try {
-                      embyServerUri(_server.text);
-                      if (_plex && _token.text.trim().isEmpty) {
-                        throw const SourceFailure('请输入 Plex Token。');
-                      }
-                      if (!_plex && _username.text.trim().isEmpty) {
-                        throw const SourceFailure('请输入用户名。');
-                      }
+                      validateRemoteConnectionInput(
+                        kind: _kind,
+                        server: _server.text,
+                        username: _username.text,
+                        token: _token.text,
+                      );
                       setState(() {
                         _settings = true;
                         _error = null;
@@ -602,11 +598,7 @@ class _EmbyLibrarySheetState extends State<EmbyLibrarySheet> {
       final libraries = await widget.repository.libraries(widget.source.id);
       if (mounted) {
         setState(() {
-          _libraries = libraries
-              .where(
-                (library) => library.collectionType?.toLowerCase() != 'photos',
-              )
-              .toList();
+          _libraries = selectableEmbyLibraries(libraries);
         });
       }
     } catch (e) {

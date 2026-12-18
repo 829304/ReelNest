@@ -17,7 +17,7 @@ class SubtitleFontCatalog {
       for (final family in installed) family.toLowerCase(): family,
     };
     final preferred = switch (platform) {
-      'macos' => const [
+      'macos' || 'ios' => const [
         'PingFang SC',
         'Hiragino Sans GB',
         'Heiti SC',

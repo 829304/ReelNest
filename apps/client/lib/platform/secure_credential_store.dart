@@ -14,6 +14,12 @@ class SecureCredentialStore implements CredentialStore {
           const FlutterSecureStorage(
             // No Keychain sharing or app group is needed by the macOS client.
             mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+            // iOS credentials stay in the device-only Keychain: available after
+            // the first unlock, excluded from backups/other devices.
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.first_unlock_this_device,
+              synchronizable: false,
+            ),
           );
 
   final FlutterSecureStorage _storage;

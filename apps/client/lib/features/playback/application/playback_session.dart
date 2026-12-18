@@ -841,6 +841,9 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Future<void>? _closing;
   Completer<void>? _cancelSurfaceWait;
   bool _closed = false;
+
+  /// True after [close] committed and released the decoder.
+  bool get isClosed => _closed;
   bool _hasClock = false;
   bool? _playingBeforeError;
   bool _completedSaved = false;
@@ -1733,6 +1736,17 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     } else {
       await engine!.play();
     }
+    _progress.reportCommand(clock);
+  });
+
+  /// Pauses an actively playing item and commits its checkpoint. Used by the
+  /// iOS backend when the app leaves the foreground; already-paused items are
+  /// left untouched.
+  Future<void> pause() => _command(() async {
+    if (_closed || loading || error != null || engine == null) return;
+    if (!clock.playing) return;
+    await engine!.pause();
+    await save();
     _progress.reportCommand(clock);
   });
   Future<void> seek(Duration target) => _command(() => _seek(target));

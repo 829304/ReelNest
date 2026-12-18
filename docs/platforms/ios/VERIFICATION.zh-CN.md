@@ -13,16 +13,16 @@
 
 | 项目 | 模拟器 | 真机（iPhone 16 Pro） | 证据/备注 |
 |---|---|---|---|
-| iOS 工程静态分析与编译 | 通过（2026-12-18） | — | `flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功（`Built build/ios/iphonesimulator/Runner.app`，Xcode build 14.5s，P2 文案微调后重建） |
+| iOS 工程静态分析与编译 | 通过（2026-12-18） | — | `flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功（`Built build/ios/iphonesimulator/Runner.app`，Xcode build 14.5s，P2 文案微调后重建；P3 后端改动后静态分析通过、Xcode build 19.4s） |
 | iOS 模拟器启动到应用首屏 | 通过（2026-12-18，P2） | — | iPhone 18 Pro（iOS 27.2），`simctl install/launch` 成功，进程存活，日志无 MissingPluginException/Dart 异常；首屏为 iOS 4 Tab Shell（首页/媒体库/搜索/设置），无音乐/仪表盘/本地/URL/FTP 入口；启动跳过 window_manager/desktop_multi_window/便携存储 |
 | 桌面端全量回归（防回退） | 通过（2026-12-18，P2） | — | `flutter test` 全量 1613 通过、48 跳过、0 失败（含桌面路由/首页/设置/Emby 等既有测试）；`flutter analyze --fatal-infos` 无问题 |
 | 移动 Shell / 4 Tab 导航 / 设置 | 通过（模拟器 2026-12-18） | 未验证 | `test/ios_shell_test.dart` 8 项通过；`integration_test/ios_shell_smoke_test.dart` 在 iPhone 18 Pro 模拟器通过（真实 `bootstrap` 启动：4 Tab 切换、添加服务器弹层、共享 Emby 表单打开/取消、外观深浅色切换并恢复跟随系统）；截图核对首页/媒体库/搜索/设置及深浅色无文字下划线、图标缺字或溢出。iOS 原生接入表单、真实来源管理待 P3 |
-| Emby 连接、选库、同步、浏览、搜索 | 未验证 | 未验证 | 待 P3 |
-| Emby 播放、画质、音轨/字幕、续播、进度写回 | 未验证 | 未验证 | 待 P3；需真实服务器 |
+| Emby 连接、选库、同步、浏览、搜索 | 未验证 | 未验证 | P3 后端 BE2 已实现（`IosServerBackend`，无 UI 封装，复用共享连接/选库/同步逻辑）；本阶段按要求未测试；iOS UI、浏览与搜索详情待 P3-UI |
+| Emby 播放、画质、音轨/字幕、续播、进度写回 | 未验证 | 未验证 | P3 播放后端已实现（`IosPlaybackBackend`，无 UI，复用共享 `PlaybackSession`/`MediaKitVideoEngine`）；本阶段按要求未测试；需真实服务器（用户后续提供账号）验证 |
 | Jellyfin 闭环 | 未验证 | 未验证 | 待 P4 |
 | Plex 闭环 | 未验证 | 未验证 | 待 P4 |
 | 播放器手势（双侧双击 ±10s、横滑、竖滑亮度/音量、锁定） | 未验证 | 未验证 | 待 P3 播放页 |
-| Keychain 凭据保存/重开恢复 | 未验证 | 未验证 | 待 P1/P3 |
+| Keychain 凭据保存/重开恢复 | 未验证 | 未验证 | iOS Keychain 选项已配置（device-only，first_unlock_this_device）；待 P3 复核 |
 | 断网/离线/错误重试 | 未验证 | 未验证 | 待 P3 |
 | IPA 构建与侧载 | — | 未验证 | 待用户侧载验收 |
 
@@ -48,6 +48,22 @@
 - 依赖：新增 `cupertino_icons` 1.0.9（`pubspec.lock` 已锁定；离线 pub 缓存可用）提供 Apple 风格系统图标，解决图标缺字；`NOTICE` 已补充说明。桌面默认主题/路由/壳层逻辑保持原样。
 - 自动化：`flutter analyze --fatal-infos` 无问题；`flutter test test/ios_shell_test.dart` 8 项通过（4 Tab 路由与桌面 5 分支隔离、iOS 平台默认路由、4 Tab Shell 与隐藏入口、添加服务器仅三类、远程卡操作与移除确认取消、外观切换与设置跳转、跨来源搜索与历史、默认文字样式无下划线）；桌面端 `flutter test` 全量 1613 通过、48 跳过、0 失败；`flutter test integration_test/ios_shell_smoke_test.dart -d <iPhone 18 Pro UDID>`（iOS 27.2）通过并逐页截图核对首页/媒体库/搜索/设置/添加服务器弹层/共享 Emby 表单及深浅色。
 - 未验证/留待后续：真实 Emby/Jellyfin/Plex 连接、选库、同步、移除、重新认证、搜索命中与详情跳转（P3/P4）；真实服务器播放、播放器手势与进度写回（P3/P4）；Keychain 持久化（P3 复核）；真机 iPhone 16 Pro 侧载与全部交互（P5）；动态字号、VoiceOver 实机朗读与长时间性能。
+
+## P3 后端记录（2026-12-18）
+
+- 分支：`ios`（worktree `ReelNest-ios`），基线 `86c8671`；本轮只做 BE1、BE2 与播放后端，不改造前端 UI。
+- **BE1 iOS 运行底座**：
+  - `ios/Runner/Info.plist` 新增 `NSAppTransportSecurity.NSAllowsArbitraryLoads = true`，沿用既有 `NSLocalNetworkUsageDescription`。范围：允许用户填写的 HTTP/HTTPS Emby/Jellyfin/Plex 服务器地址与媒体流；风险：放弃系统 ATS 强制 HTTPS 校验，仅通过 HTTPS 连接时仍加密，后续真机/发布评审前需复核是否改为按域允许。
+  - `ios/Runner/AppDelegate.swift`：启动时配置 `AVAudioSession` `.playback` / `.moviePlayback`（不主动激活；失败不阻断启动）；通过 `FlutterImplicitEngineBridge.applicationRegistrar.messenger()` 注册 `reelnest/playback_sleep`（仅播放时设置 `UIApplication.shared.isIdleTimerDisabled`）与 `reelnest/subtitle_fonts`（返回 `UIFont.familyNames`），避免 iOS 播放路径触发 `MissingPluginException`。不加入后台音频/PiP。
+  - `SecureCredentialStore` 增加 iOS `IOSOptions(accessibility: first_unlock_this_device, synchronizable: false)`；凭据仅存本机 Keychain，不随备份迁移。
+  - `SubtitleFontCatalog` 为 `ios` 复用 Apple 平台候选字体列表；`RuntimeStoragePaths` 现有 `path_provider` 沙盒路径与 SQLite/日志/临时目录路径已复核可用，未改动。
+- **BE2 服务器后端（无 UI）**：
+  - 抽取 `lib/features/sources/application/remote_source_rules.dart` 共享输入校验、连接默认 `SourceOptions`、可选库过滤（隐藏 photos）与选库范围变更判断；桌面 `emby_sheets.dart` 改为调用同一 helper（行为不变）。
+  - 新增 `lib/features/sources/application/ios_server_backend.dart`：`iosServerBackendProvider` 提供 `addServer`（校验→共享 `EmbyConnectionRepository.connect/connectPlex`→刷新可达性→触发 `sourceScansProvider.scan`）、`reauthenticate`、`selectableLibraries`、`saveLibrarySelection`（选库/参与策略→范围变更时触发同步）、`sync`/`cancelSync`、`removeServer`、`isReachable`；另提供 `iosRemoteSourcesProvider`、`iosSelectableLibrariesProvider` 供后续 UI 订阅。P2 现有 UI 仍复用共享表单，未切换到新后端。
+- **播放后端（无 UI）**：
+  - 新增 `lib/features/playback/application/ios_playback_backend.dart`：`iosPlaybackBackendProvider` 以单个 `PlaybackSession` + `MediaKitVideoEngine` 复用共享流准备、画质切换、音轨/字幕、续播与 `PlaybackProgress` 本地 checkpoint/Emby 会话上报；拒绝本地/URL/FTP/保险库等 iOS 范围外来源；不依赖 `window_manager`/`desktop_multi_window`/桌面 IPC，不关闭应用级共享数据库/连接/缓存。
+  - `PlaybackSession` 增加 `pause()`（仅在播放时暂停并保存 checkpoint，供切后台）与 `isClosed` getter；后端通过 `WidgetsBindingObserver` 在 `paused/detached` 暂停并保存，`close` 保持桌面语义（保存失败返回仍打开的会话供重试/丢弃）；`checkpointChanges` 流替代桌面 IPC 通知进度刷新。
+- **检查结果**：`flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功（`Built build/ios/iphonesimulator/Runner.app`，Xcode build 19.4s）。按用户要求本阶段未编写/运行自动化测试、模拟器行为验证、桌面回归与真实服务器验证；因此 BE1/BE2/播放后端均只到“已实现+静态/编译检查”，未标记完成。
 
 ## 记录模板
 

@@ -3,13 +3,10 @@ import 'package:flutter/cupertino.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
+import '../../application/remote_source_rules.dart';
 import '../media_server_brand_mark.dart';
 
-const iosSupportedRemoteSourceKinds = [
-  MediaSourceKind.emby,
-  MediaSourceKind.jellyfin,
-  MediaSourceKind.plex,
-];
+const iosSupportedRemoteSourceKinds = supportedRemoteSourceKinds;
 
 /// Presents the iOS server picker. Only the remote video platforms supported
 /// on iOS are listed; local folders, URL sources, FTP and network mounts stay
