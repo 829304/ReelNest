@@ -28,6 +28,7 @@ import '../features/playback/presentation/player_window_app.dart';
 import '../features/sources/application/source_providers.dart';
 import '../features/sources/application/url_video_providers.dart';
 import '../features/sources/application/emby_library_providers.dart';
+import '../platform/app_platform.dart';
 import 'reelnest_app.dart';
 import 'router.dart';
 import '../features/settings/application/library_backup_actions.dart';
@@ -43,7 +44,9 @@ import 'portable_storage_failure_app.dart';
 
 Future<void> bootstrap(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!(Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
+  // iOS (and other non-desktop targets) skip window_manager,
+  // desktop_multi_window and portable-storage setup entirely.
+  if (!isDesktopRuntime) {
     runApp(const ProviderScope(child: ReelNestApp()));
     return;
   }

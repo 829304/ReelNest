@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../platform/app_platform.dart';
 import '../platform/file_picker.dart';
 import '../platform/open_files.dart';
 import '../domain/media_source.dart';
@@ -13,6 +14,7 @@ import '../features/playback/domain/transient_playback_target.dart';
 import '../features/playback/presentation/transient_playback_controls.dart';
 import '../ui/widgets/app_feedback.dart';
 import 'desktop_shell.dart';
+import 'ios_shell.dart';
 import 'mobile_shell.dart';
 
 class AppShell extends ConsumerStatefulWidget {
@@ -29,6 +31,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    if (!usesDesktopInterface) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       listenForOpenedFiles((path, {securityBookmark}) async {
@@ -39,7 +42,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
-    listenForOpenedFiles(null);
+    if (usesDesktopInterface) listenForOpenedFiles(null);
     super.dispose();
   }
 
@@ -98,13 +101,14 @@ class _AppShellState extends ConsumerState<AppShell> {
             widget.navigationShell.goBranch(index, initialLocation: true);
         // Desktop window constraints live in the native runners, as in the
         // original MainWindowToolbarVisibilityGuard. Width is not a platform.
-        final desktop = switch (defaultTargetPlatform) {
-          TargetPlatform.windows ||
-          TargetPlatform.macOS ||
-          TargetPlatform.linux => true,
-          _ => false,
-        };
-        if (!desktop) {
+        if (usesIosInterface) {
+          return IosShell(
+            selectedIndex: selectedIndex,
+            onSelected: select,
+            child: widget.navigationShell,
+          );
+        }
+        if (!usesDesktopInterface) {
           return MobileShell(
             selectedIndex: selectedIndex,
             onSelected: select,

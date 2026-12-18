@@ -13,10 +13,10 @@
 
 | 项目 | 模拟器 | 真机（iPhone 16 Pro） | 证据/备注 |
 |---|---|---|---|
-| iOS 工程静态分析与编译 | 通过（2026-12-18） | — | `flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功（`Built build/ios/iphonesimulator/Runner.app`，pod install 546ms，Xcode build 9.4s） |
-| iOS 模拟器启动到应用首屏 | 通过（2026-12-18） | — | iPhone 18 Pro（iOS 27.2），`simctl install/launch` 成功，进程存活，日志无 MissingPluginException/Dart 异常；首屏仍为既有的窄窗口 MobileShell（首页/媒体源/音乐/仪表盘/设置），不是 iOS 目标界面，P2 重做 |
-| 桌面端全量回归（防回退） | 基线通过（桌面分支） | — | 本轮仅文档与 `ios/Podfile` 改动；每批需复跑 |
-| 移动 Shell / 4 Tab 导航 / 设置 | 未验证 | 未验证 | 待 P2 |
+| iOS 工程静态分析与编译 | 通过（2026-12-18） | — | `flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功（`Built build/ios/iphonesimulator/Runner.app`，Xcode build 14.5s，P2 文案微调后重建） |
+| iOS 模拟器启动到应用首屏 | 通过（2026-12-18，P2） | — | iPhone 18 Pro（iOS 27.2），`simctl install/launch` 成功，进程存活，日志无 MissingPluginException/Dart 异常；首屏为 iOS 4 Tab Shell（首页/媒体库/搜索/设置），无音乐/仪表盘/本地/URL/FTP 入口；启动跳过 window_manager/desktop_multi_window/便携存储 |
+| 桌面端全量回归（防回退） | 通过（2026-12-18，P2） | — | `flutter test` 全量 1613 通过、48 跳过、0 失败（含桌面路由/首页/设置/Emby 等既有测试）；`flutter analyze --fatal-infos` 无问题 |
+| 移动 Shell / 4 Tab 导航 / 设置 | 通过（模拟器 2026-12-18） | 未验证 | `test/ios_shell_test.dart` 8 项通过；`integration_test/ios_shell_smoke_test.dart` 在 iPhone 18 Pro 模拟器通过（真实 `bootstrap` 启动：4 Tab 切换、添加服务器弹层、共享 Emby 表单打开/取消、外观深浅色切换并恢复跟随系统）；截图核对首页/媒体库/搜索/设置及深浅色无文字下划线、图标缺字或溢出。iOS 原生接入表单、真实来源管理待 P3 |
 | Emby 连接、选库、同步、浏览、搜索 | 未验证 | 未验证 | 待 P3 |
 | Emby 播放、画质、音轨/字幕、续播、进度写回 | 未验证 | 未验证 | 待 P3；需真实服务器 |
 | Jellyfin 闭环 | 未验证 | 未验证 | 待 P4 |
@@ -34,6 +34,20 @@
 - `ios/Podfile` 取消注释并固定 `platform :ios, '15.0'`（与 Xcode 工程一致），消除 CocoaPods 自动推断告警。
 - 模拟器构建与启动截图见上表；应用可正常显示当前 `MobileShell` 首屏与添加媒体源提示，无崩溃。
 - 未验证：真实 Emby/Jellyfin/Plex 连接与播放、播放器手势、Keychain、真机 IPA 侧载；桌面端全量自动化本轮未重跑（本轮无 `lib/` 改动）。
+
+## P2 骨架记录（2026-12-18）
+
+- 分支：`ios`（worktree `ReelNest-ios`），基线 `a23b9da`；P2 改动为当前工作区（未提交）。
+- 平台隔离：新增 `lib/platform/app_platform.dart`（`usesIosInterface` / `usesDesktopInterface` / `isDesktopRuntime`）；`bootstrap.dart` 在非桌面运行时直接启动 `ReelNestApp`，不初始化 `window_manager`、`desktop_multi_window` 与便携存储；`ReelNestApp` 在 iOS 跳过本地自动扫描与 TMDB 后台服务；`AppShell` 仅在桌面注册文件打开监听。
+- 路由与 Shell：`createRouter()` 按 `usesIosInterface` 选择 4 Tab 路由（`/`、`/sources`、`/search`、`/settings`），桌面 5 分支保持不变；`IosShell` 使用模糊底栏、安全区与 ≥44pt 触控目标；桌面专属入口（音乐、仪表盘、本地/URL/FTP 等）在 iOS 不出现。
+- iOS 主题与组件：`lib/ui/ios/ios_theme.dart`（`IosPalette`、`IosText`、`IosTheme` 浅/深色、iOS 页面转场）与 `lib/ui/ios/ios_components.dart`（卡片、状态 chip、提示、空/加载状态、底部弹层、模糊栏）。修复说明：`MaterialApp` 的 fallback `DefaultTextStyle` 含黄色双下划线并依赖 `Material` 祖先；iOS 页面使用 `CupertinoPageScaffold`，因此在 `ReelNestApp.builder` 为 iOS 根节点提供 `DefaultTextStyle(style: IosText.body(...))` 覆盖 Navigator 上层，并加回归断言。
+- 首页：空态引导与“添加媒体服务器”；有服务器时显示远程服务器摘要卡（状态、类型、条目数），点击进入媒体库；快捷搜索入口。继续观看/接下来观看/最近添加/跨来源推荐行待 P3 接入。
+- 媒体库：仅列出远程视频来源；添加服务器弹层仅提供 Emby/Jellyfin/Plex；来源卡片显示在线/离线/同步中/等待同步/同步失败/已取消、条目数与扫描进度；操作菜单含立即同步/取消同步、选库与同步策略、重新认证、移除服务器（二次确认）。P2 复用共享 `EmbyConnectionSheet` / `EmbyLibrarySheet`，iOS 原生表单与真实连接/同步/移除路径待 P3 在模拟器与真机验证。
+- 搜索：跨远程来源搜索，复用 `HomeRepository.search`、`HomeSearchState` 与 180+ 结果工作线程排序；支持结果分组、加载/部分/错误/空态、最多 8 条内存历史与清空；点击结果进入详情待 P3。
+- 设置：外观三段选择（跟随系统/浅色/深色，复用 `appearanceProvider` 持久化）、媒体服务器入口与添加服务器、关于（版本与支持范围）；隐藏音乐输出、TMDB、Trakt、保险库等桌面设置。
+- 依赖：新增 `cupertino_icons` 1.0.9（`pubspec.lock` 已锁定；离线 pub 缓存可用）提供 Apple 风格系统图标，解决图标缺字；`NOTICE` 已补充说明。桌面默认主题/路由/壳层逻辑保持原样。
+- 自动化：`flutter analyze --fatal-infos` 无问题；`flutter test test/ios_shell_test.dart` 8 项通过（4 Tab 路由与桌面 5 分支隔离、iOS 平台默认路由、4 Tab Shell 与隐藏入口、添加服务器仅三类、远程卡操作与移除确认取消、外观切换与设置跳转、跨来源搜索与历史、默认文字样式无下划线）；桌面端 `flutter test` 全量 1613 通过、48 跳过、0 失败；`flutter test integration_test/ios_shell_smoke_test.dart -d <iPhone 18 Pro UDID>`（iOS 27.2）通过并逐页截图核对首页/媒体库/搜索/设置/添加服务器弹层/共享 Emby 表单及深浅色。
+- 未验证/留待后续：真实 Emby/Jellyfin/Plex 连接、选库、同步、移除、重新认证、搜索命中与详情跳转（P3/P4）；真实服务器播放、播放器手势与进度写回（P3/P4）；Keychain 持久化（P3 复核）；真机 iPhone 16 Pro 侧载与全部交互（P5）；动态字号、VoiceOver 实机朗读与长时间性能。
 
 ## 记录模板
 

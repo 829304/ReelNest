@@ -1,6 +1,6 @@
 # ReelNest iOS 平台
 
-状态：Active（2026-12-17 立项）\
+状态：Active（2026-12-17 立项；2026-12-18 P2 iOS Shell/导航/设置骨架模拟器验证通过，真实服务连接与播放待 P3）\
 适用范围：iPhone（不支持 iPad），在独立 `ios` 分支开发\
 基线：从 `codex/flutter-bootstrap` 提交 `4cd24d0` 切出，使用独立 git worktree
 

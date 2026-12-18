@@ -1,0 +1,590 @@
+import 'dart:ui';
+
+import 'package:flutter/cupertino.dart';
+
+import 'ios_theme.dart';
+
+/// Height reserved by the custom blur tab bar above the bottom safe area.
+const double iosTabBarHeight = 52;
+
+/// Shared bottom inset for tab-root scroll views so the last item clears the
+/// floating tab bar and the home indicator.
+double iosBottomContentPadding(BuildContext context) =>
+    MediaQuery.paddingOf(context).bottom + iosTabBarHeight + 28;
+
+class IosPageScaffold extends StatelessWidget {
+  const IosPageScaffold({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return CupertinoPageScaffold(backgroundColor: p.background, child: child);
+  }
+}
+
+/// Large-title page header that scrolls with the page and respects the top
+/// safe area. Used by every top-level iOS tab page.
+class IosLargeTitleHeader extends StatelessWidget {
+  const IosLargeTitleHeader({
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.bottom,
+    super.key,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final Widget? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final top = MediaQuery.paddingOf(context).top;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, top + 14, 20, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(title, style: IosText.largeTitle(p)),
+                    ),
+                    if (subtitle case final subtitle?) ...[
+                      const SizedBox(height: 4),
+                      Text(subtitle, style: IosText.subhead(p)),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailing case final trailing?) ...[
+                const SizedBox(width: 12),
+                trailing,
+              ],
+            ],
+          ),
+          if (bottom case final bottom?) ...[
+            const SizedBox(height: 14),
+            bottom,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class IosCircleIconButton extends StatelessWidget {
+  const IosCircleIconButton({
+    required this.icon,
+    required this.semanticLabel,
+    required this.onPressed,
+    super.key,
+  });
+
+  final IconData icon;
+  final String semanticLabel;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: CupertinoButton(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(44, 44),
+        onPressed: onPressed,
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(color: p.fill, shape: BoxShape.circle),
+          child: Icon(icon, size: 20, color: p.label),
+        ),
+      ),
+    );
+  }
+}
+
+class IosPrimaryButton extends StatelessWidget {
+  const IosPrimaryButton({
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return CupertinoButton(
+      minimumSize: const Size(44, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      color: p.accent,
+      disabledColor: p.accent.withValues(alpha: .35),
+      borderRadius: BorderRadius.circular(14),
+      onPressed: onPressed,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon case final icon?) ...[
+            Icon(icon, size: 18, color: const Color(0xFFFFFFFF)),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            label,
+            style: IosText.button(p).copyWith(color: const Color(0xFFFFFFFF)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class IosSecondaryButton extends StatelessWidget {
+  const IosSecondaryButton({
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return CupertinoButton(
+      minimumSize: const Size(44, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      color: p.fill,
+      disabledColor: p.fill.withValues(alpha: .4),
+      borderRadius: BorderRadius.circular(14),
+      onPressed: onPressed,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon case final icon?) ...[
+            Icon(icon, size: 18, color: p.label),
+            const SizedBox(width: 6),
+          ],
+          Text(label, style: IosText.button(p)),
+        ],
+      ),
+    );
+  }
+}
+
+class IosInlineAction extends StatelessWidget {
+  const IosInlineAction({
+    required this.label,
+    required this.onPressed,
+    this.destructive = false,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      minimumSize: const Size(44, 44),
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: IosText.callout(
+          p,
+          color: destructive ? p.destructive : p.accent,
+        ).copyWith(fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+class IosSectionHeader extends StatelessWidget {
+  const IosSectionHeader({required this.title, this.action, super.key});
+
+  final String title;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 12, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(title, style: IosText.title(p)),
+            ),
+          ),
+          ?action,
+        ],
+      ),
+    );
+  }
+}
+
+class IosCard extends StatelessWidget {
+  const IosCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.onTap,
+    this.semanticLabel,
+    super.key,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final content = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.separator.withValues(alpha: .6), width: .6),
+      ),
+      child: child,
+    );
+    if (onTap == null) {
+      return semanticLabel == null
+          ? content
+          : Semantics(label: semanticLabel, child: content);
+    }
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: content,
+      ),
+    );
+  }
+}
+
+class IosStatusChip extends StatelessWidget {
+  const IosStatusChip({
+    required this.label,
+    required this.color,
+    this.icon,
+    super.key,
+  });
+
+  final String label;
+  final Color color;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon case final icon?) ...[
+            Icon(icon, size: 11, color: color),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11.5,
+              height: 1.1,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum IosNoticeKind { info, error, warning, success }
+
+class IosNotice extends StatelessWidget {
+  const IosNotice({
+    required this.message,
+    this.kind = IosNoticeKind.info,
+    this.actionLabel,
+    this.onAction,
+    super.key,
+  });
+
+  final String message;
+  final IosNoticeKind kind;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final (color, icon) = switch (kind) {
+      IosNoticeKind.info => (p.accent, CupertinoIcons.info_circle),
+      IosNoticeKind.error => (
+        p.destructive,
+        CupertinoIcons.exclamationmark_circle,
+      ),
+      IosNoticeKind.warning => (
+        p.warning,
+        CupertinoIcons.exclamationmark_triangle,
+      ),
+      IosNoticeKind.success => (p.success, CupertinoIcons.checkmark_circle),
+    };
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .11),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: .26), width: .6),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(icon, size: 19, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(message, style: IosText.footnote(p, color: p.label)),
+          ),
+          if (actionLabel case final actionLabel?)
+            IosInlineAction(label: actionLabel, onPressed: onAction),
+        ],
+      ),
+    );
+  }
+}
+
+class IosEmptyState extends StatelessWidget {
+  const IosEmptyState({
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+    this.actionIcon,
+    super.key,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final IconData? actionIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 84,
+            height: 84,
+            decoration: BoxDecoration(
+              color: p.accentSoft,
+              borderRadius: BorderRadius.circular(26),
+            ),
+            child: Icon(icon, size: 38, color: p.accent),
+          ),
+          const SizedBox(height: 20),
+          Text(title, textAlign: TextAlign.center, style: IosText.title(p)),
+          const SizedBox(height: 8),
+          Text(message, textAlign: TextAlign.center, style: IosText.subhead(p)),
+          if (actionLabel case final actionLabel?) ...[
+            const SizedBox(height: 22),
+            IosPrimaryButton(
+              label: actionLabel,
+              icon: actionIcon,
+              onPressed: onAction,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class IosLoadingState extends StatelessWidget {
+  const IosLoadingState({this.label, super.key});
+
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CupertinoActivityIndicator(radius: 12),
+          if (label case final label?) ...[
+            const SizedBox(height: 12),
+            Text(label, style: IosText.footnote(p)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Rounded translucent panel used by iOS modal sheets. Blur is limited to the
+/// sheet chrome; sheet content remains opaque and readable.
+class IosBottomSheetPanel extends StatelessWidget {
+  const IosBottomSheetPanel({
+    required this.title,
+    required this.child,
+    this.subtitle,
+    this.maxHeightFactor = .86,
+    this.headerTrailing,
+    super.key,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget child;
+  final double maxHeightFactor;
+  final Widget? headerTrailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final maxHeight = MediaQuery.sizeOf(context).height * maxHeightFactor;
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: p.card,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            boxShadow: [
+              BoxShadow(
+                color: p.shadow.withValues(alpha: .28),
+                blurRadius: 28,
+                offset: const Offset(0, -6),
+              ),
+            ],
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 8),
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: p.tertiaryLabel.withValues(alpha: .55),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 16, 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: Text(title, style: IosText.title(p)),
+                            ),
+                            if (subtitle case final subtitle?) ...[
+                              const SizedBox(height: 4),
+                              Text(subtitle, style: IosText.subhead(p)),
+                            ],
+                          ],
+                        ),
+                      ),
+                      ?headerTrailing,
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
+                    child: child,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class IosBlurBar extends StatelessWidget {
+  const IosBlurBar({required this.child, this.borderTop = true, super.key});
+
+  final Widget child;
+  final bool borderTop;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.chrome.withValues(alpha: .86),
+            border: borderTop
+                ? Border(
+                    top: BorderSide(
+                      color: p.separator.withValues(alpha: .8),
+                      width: .5,
+                    ),
+                  )
+                : null,
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}

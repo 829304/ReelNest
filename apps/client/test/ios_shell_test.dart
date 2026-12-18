@@ -1,0 +1,331 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart'
+    show Brightness, Size, TextInputAction, Theme;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:reelnest/app/reelnest_app.dart';
+import 'package:reelnest/app/router.dart';
+import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/features/home/application/home_providers.dart';
+import 'package:reelnest/features/home/data/home_repository.dart';
+import 'package:reelnest/features/home/domain/home_snapshot.dart';
+import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
+import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
+import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
+import 'package:reelnest/features/sources/application/emby_providers.dart';
+import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/data/source_repository.dart';
+import 'package:reelnest/features/updates/application/update_provider.dart';
+import 'package:reelnest/platform/app_platform.dart';
+import 'package:reelnest/shell/ios_shell.dart';
+import 'package:reelnest/ui/ios/ios_theme.dart';
+
+import 'support/fake_online_subtitle_settings.dart';
+import 'support/fake_tmdb_settings.dart';
+import 'support/memory_credential_store.dart';
+import 'support/test_database.dart';
+
+class _EmptySearchHomeRepository extends HomeRepository {
+  _EmptySearchHomeRepository(super.sources);
+
+  @override
+  Future<List<HomeVideo>> search(
+    String sourceId,
+    String query, {
+    required String scope,
+    required ScanCancellation cancellation,
+  }) async => const [];
+}
+
+MediaSource _remoteSource({
+  String id = 'emby-1',
+  String name = '家庭 Emby',
+  MediaSourceKind kind = MediaSourceKind.emby,
+}) => MediaSource(
+  id: id,
+  kind: kind,
+  name: name,
+  location: Uri(
+    scheme: kind.name,
+    host: '192.168.1.20',
+    port: kind == MediaSourceKind.plex ? 32400 : 8096,
+    path: '/$id',
+  ).toString(),
+  createdAt: DateTime(2026, 1, 1),
+  updatedAt: DateTime(2026, 1, 1),
+  itemCount: 12,
+  lastScan: DateTime(2026, 1, 2),
+);
+
+Future<void> _pumpIosApp(
+  WidgetTester tester, {
+  List<MediaSource> sources = const [],
+  HomeRepository? homeRepository,
+  SourceRepository? repositoryOverride,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(393, 852);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final repository = repositoryOverride ?? memorySources();
+  if (repositoryOverride == null) addTearDown(repository.close);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        sourceRepositoryProvider.overrideWithValue(repository),
+        onlineSubtitleSettingsRepositoryProvider.overrideWithValue(
+          FakeOnlineSubtitleSettingsRepository(
+            PlayerPreferencesRepository(repository.database),
+          ),
+        ),
+        tmdbSettingsRepositoryProvider.overrideWithValue(
+          FakeTmdbSettingsRepository(repository.database),
+        ),
+        embyCredentialStoresProvider.overrideWithValue(
+          (_) => MemoryCredentialStore(),
+        ),
+        sourcesProvider.overrideWith((ref) async => sources),
+        sidebarSourcesProvider.overrideWith((ref) async => sources),
+        sourceReachabilityProvider.overrideWith(
+          (ref) async => {for (final source in sources) source.id: true},
+        ),
+        appVersionProvider.overrideWith(
+          (ref) async => AppVersion.parse('0.1.0+1')!,
+        ),
+        if (homeRepository != null)
+          homeRepositoryProvider.overrideWithValue(homeRepository),
+      ],
+      child: const ReelNestApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  test('iOS router exposes four tabs and hides desktop-only branches', () {
+    final router = createRouter(ios: true);
+    addTearDown(router.dispose);
+    bool matches(String path) =>
+        !router.configuration.findMatch(Uri.parse(path)).isError;
+    expect(matches('/'), isTrue);
+    expect(matches('/sources'), isTrue);
+    expect(matches('/search'), isTrue);
+    expect(matches('/settings'), isTrue);
+    expect(matches('/music'), isFalse);
+    expect(matches('/health'), isFalse);
+    expect(matches('/sources/emby-1'), isFalse);
+  });
+
+  test('desktop router keeps its existing five branches', () {
+    final router = createRouter(ios: false);
+    addTearDown(router.dispose);
+    bool matches(String path) =>
+        !router.configuration.findMatch(Uri.parse(path)).isError;
+    expect(matches('/'), isTrue);
+    expect(matches('/sources'), isTrue);
+    expect(matches('/music'), isTrue);
+    expect(matches('/health'), isTrue);
+    expect(matches('/settings'), isTrue);
+    expect(matches('/search'), isFalse);
+  });
+
+  test('TargetPlatform iOS selects the iOS router by default', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(usesIosInterface, isTrue);
+    expect(usesDesktopInterface, isFalse);
+    final router = createRouter();
+    addTearDown(router.dispose);
+    bool matches(String path) =>
+        !router.configuration.findMatch(Uri.parse(path)).isError;
+    expect(matches('/search'), isTrue);
+    expect(matches('/music'), isFalse);
+    expect(matches('/health'), isFalse);
+  });
+
+  testWidgets('four-tab iOS shell replaces the legacy mobile tabs', (
+    tester,
+  ) async {
+    await _pumpIosApp(tester);
+    expect(find.byType(IosShell), findsOneWidget);
+    for (final key in [
+      'ios-tab-home',
+      'ios-tab-library',
+      'ios-tab-search',
+      'ios-tab-settings',
+    ]) {
+      expect(find.byKey(ValueKey(key)), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('ios-tab-music')), findsNothing);
+    expect(find.byKey(const ValueKey('ios-tab-health')), findsNothing);
+    expect(find.text('音乐'), findsNothing);
+    expect(find.text('仪表盘'), findsNothing);
+    expect(find.text('连接你的媒体服务器'), findsOneWidget);
+    final titleText = find.text('连接你的媒体服务器');
+    final richTitle = tester.widget<RichText>(
+      find.descendant(of: titleText, matching: find.byType(RichText)),
+    );
+    expect(richTitle.text.style?.decoration, isNot(TextDecoration.underline));
+    expect(
+      DefaultTextStyle.of(tester.element(titleText)).style.decoration,
+      isNot(TextDecoration.underline),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('ios-tab-library')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-add-server')), findsOneWidget);
+    expect(find.text('还没有媒体服务器'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('ios-tab-search')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-search-field')), findsOneWidget);
+    expect(find.text('还没有可搜索的媒体库'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('ios-tab-settings')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-appearance-system')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-settings-servers')), findsOneWidget);
+    expect(find.text('音乐输出'), findsNothing);
+    expect(find.text('TMDB'), findsNothing);
+    expect(find.text('Trakt'), findsNothing);
+    expect(find.text('保险库'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('add-server sheet lists only Emby, Jellyfin and Plex', (
+    tester,
+  ) async {
+    await _pumpIosApp(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-tab-library')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-add-server')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-server-option-emby')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-server-option-jellyfin')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-server-option-plex')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-server-option-localFolder')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('ios-server-option-url')), findsNothing);
+    expect(find.byKey(const ValueKey('ios-server-option-ftp')), findsNothing);
+    expect(find.text('本地文件夹'), findsNothing);
+    expect(find.text('URL 媒体源'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('ios-server-option-jellyfin')));
+    await tester.pumpAndSettle();
+    // The existing connector form opens for the chosen provider.
+    expect(find.byKey(const ValueKey('jellyfin-server')), findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('jellyfin-server')), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('remote server card exposes iOS management actions', (
+    tester,
+  ) async {
+    await _pumpIosApp(tester, sources: [_remoteSource()]);
+    await tester.tap(find.byKey(const ValueKey('ios-tab-library')));
+    await tester.pumpAndSettle();
+    expect(find.text('家庭 Emby'), findsOneWidget);
+    expect(find.text('在线'), findsOneWidget);
+    expect(find.text('12 项 · 192.168.1.20:8096'), findsNothing);
+    expect(find.textContaining('192.168.1.20:8096'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('ios-source-actions-emby-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('立即同步'), findsOneWidget);
+    expect(find.text('选库与同步策略…'), findsOneWidget);
+    expect(find.text('重新认证…'), findsOneWidget);
+    expect(find.text('移除服务器'), findsOneWidget);
+    await tester.tap(find.text('移除服务器'));
+    await tester.pumpAndSettle();
+    expect(find.text('移除媒体服务器？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-source-emby-1')), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS settings changes appearance and links to media servers', (
+    tester,
+  ) async {
+    await _pumpIosApp(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-tab-settings')));
+    await tester.pumpAndSettle();
+
+    final lightContext = tester.element(
+      find.byKey(const ValueKey('ios-appearance-dark')),
+    );
+    expect(Theme.of(lightContext).brightness, Brightness.light);
+
+    await tester.tap(find.byKey(const ValueKey('ios-appearance-dark')));
+    await tester.pumpAndSettle();
+    final darkContext = tester.element(
+      find.byKey(const ValueKey('ios-appearance-dark')),
+    );
+    expect(Theme.of(darkContext).brightness, Brightness.dark);
+    expect(IosPalette.of(darkContext).background, IosPalette.dark().background);
+
+    await tester.tap(find.byKey(const ValueKey('ios-appearance-light')));
+    await tester.pumpAndSettle();
+    final newLightContext = tester.element(
+      find.byKey(const ValueKey('ios-appearance-light')),
+    );
+    expect(Theme.of(newLightContext).brightness, Brightness.light);
+
+    await tester.tap(find.byKey(const ValueKey('ios-settings-servers')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-add-server')), findsOneWidget);
+    expect(find.text('还没有媒体服务器'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('cross-source search queries only remote sources', (
+    tester,
+  ) async {
+    final repository = memorySources();
+    addTearDown(repository.close);
+    final home = _EmptySearchHomeRepository(repository);
+    await _pumpIosApp(
+      tester,
+      repositoryOverride: repository,
+      sources: [
+        _remoteSource(),
+        _remoteSource(
+          id: 'plex-1',
+          name: '客厅 Plex',
+          kind: MediaSourceKind.plex,
+        ),
+      ],
+      homeRepository: home,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-search')));
+    await tester.pumpAndSettle();
+    expect(find.text('跨 2 个媒体服务器搜索'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('ios-search-field')),
+      '沙丘',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('未找到“沙丘”'), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('ios-search-field')), '');
+    await tester.pumpAndSettle();
+    expect(find.text('最近搜索'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-search-history-沙丘')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-search-clear-history')));
+    await tester.pumpAndSettle();
+    expect(find.text('最近搜索'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+}

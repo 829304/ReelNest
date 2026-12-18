@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart' show CupertinoTheme;
 import 'package:flutter/material.dart';
 
 import '../features/sources/application/emby_providers.dart';
@@ -20,6 +21,8 @@ import '../features/onboarding/application/onboarding_controller.dart';
 import '../features/onboarding/presentation/onboarding_gate.dart';
 import '../features/trakt/application/trakt_providers.dart';
 import '../features/updates/presentation/app_update_presenter.dart';
+import '../platform/app_platform.dart';
+import '../ui/ios/ios_theme.dart';
 import '../ui/theme/app_theme.dart';
 import '../ui/widgets/app_feedback.dart';
 import 'router.dart';
@@ -49,8 +52,10 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    ref.read(automaticScanIntervalProvider);
-    ref.read(automaticTmdbMatcherProvider);
+    if (!usesIosInterface) {
+      ref.read(automaticScanIntervalProvider);
+      ref.read(automaticTmdbMatcherProvider);
+    }
     unawaited(ref.read(embyOfflineProvider).start());
     if (widget.enableOnboarding) ref.read(traktProvider);
   }
@@ -103,6 +108,7 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    final ios = usesIosInterface;
     final onboardingComplete =
         !widget.enableOnboarding ||
         ref.watch(onboardingProvider).asData?.value == true;
@@ -112,49 +118,64 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
+      theme: ios ? IosTheme.light : AppTheme.light,
+      darkTheme: ios ? IosTheme.dark : AppTheme.dark,
       themeMode: ref.watch(appearanceProvider),
       routerConfig: router,
-      builder: (context, child) => AppFeedbackScope(
-        child: Builder(
-          builder: (context) {
-            final feedback = ref.read(libraryBackupActionsProvider)?.feedback;
-            if (!_restoreFeedbackShown && feedback != null) {
-              _restoreFeedbackShown = true;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!context.mounted) return;
-                showAppToast(
-                  context,
-                  feedback.message,
-                  kind: feedback.error
-                      ? AppFeedbackKind.error
-                      : AppFeedbackKind.success,
-                );
-              });
-            }
-            final startupVideo = widget.startupVideoPath;
-            if (startupVideo != null && !_startupVideoScheduled) {
-              _startupVideoScheduled = true;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                unawaited(_openStartupVideo(context, startupVideo));
-              });
-            }
-            final content = child ?? const SizedBox.shrink();
-            return AppUpdatePresenter(
-              navigatorKey: router.routerDelegate.navigatorKey,
-              checkOnStartup: widget.enableOnboarding,
-              readyToPresent: onboardingComplete,
-              child: widget.enableOnboarding
-                  ? OnboardingGate(
-                      onAddSource: () => router.go('/sources'),
-                      child: content,
-                    )
-                  : content,
-            );
-          },
-        ),
-      ),
+      builder: (context, child) {
+        final content = AppFeedbackScope(
+          child: Builder(
+            builder: (context) {
+              final feedback = ref.read(libraryBackupActionsProvider)?.feedback;
+              if (!_restoreFeedbackShown && feedback != null) {
+                _restoreFeedbackShown = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!context.mounted) return;
+                  showAppToast(
+                    context,
+                    feedback.message,
+                    kind: feedback.error
+                        ? AppFeedbackKind.error
+                        : AppFeedbackKind.success,
+                  );
+                });
+              }
+              final startupVideo = widget.startupVideoPath;
+              if (startupVideo != null && !_startupVideoScheduled) {
+                _startupVideoScheduled = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  unawaited(_openStartupVideo(context, startupVideo));
+                });
+              }
+              final content = child ?? const SizedBox.shrink();
+              return AppUpdatePresenter(
+                navigatorKey: router.routerDelegate.navigatorKey,
+                checkOnStartup: widget.enableOnboarding,
+                readyToPresent: onboardingComplete,
+                child: widget.enableOnboarding
+                    ? OnboardingGate(
+                        onAddSource: () => router.go('/sources'),
+                        child: content,
+                      )
+                    : content,
+              );
+            },
+          ),
+        );
+        if (!ios) return content;
+        final palette = IosPalette.of(context);
+        // MaterialApp uses a red/yellow underlined fallback DefaultTextStyle that
+        // expects a Material ancestor. iOS pages use CupertinoPageScaffold and
+        // no Material surface, so provide an explicit iOS default style above
+        // the navigator; otherwise every Text merges the fallback underline.
+        return CupertinoTheme(
+          data: IosTheme.cupertinoTheme(Theme.of(context).brightness),
+          child: DefaultTextStyle(
+            style: IosText.body(palette),
+            child: content,
+          ),
+        );
+      },
     );
   }
 }

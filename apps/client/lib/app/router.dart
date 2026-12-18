@@ -24,6 +24,11 @@ import '../features/collections/presentation/smart_video_collection_detail_page.
 import '../shell/app_shell.dart';
 import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
+import '../features/home/presentation/ios/ios_home_page.dart';
+import '../features/sources/presentation/ios/ios_library_page.dart';
+import '../features/search/presentation/ios/ios_search_page.dart';
+import '../features/settings/presentation/ios/ios_settings_page.dart';
+import '../platform/app_platform.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final router = createRouter();
@@ -31,10 +36,58 @@ final routerProvider = Provider<GoRouter>((ref) {
   return router;
 });
 
-GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
-  initialLocation: initialLocation,
-  routes: [
-    StatefulShellRoute.indexedStack(
+GoRouter createRouter({String initialLocation = '/', bool? ios}) {
+  final useIosRoutes = ios ?? usesIosInterface;
+  return GoRouter(
+    initialLocation: initialLocation,
+    routes: [
+      if (useIosRoutes)
+        _iosShellRoute()
+      else
+        _desktopShellRoute(),
+    ],
+  );
+}
+
+StatefulShellRoute _iosShellRoute() => StatefulShellRoute.indexedStack(
+  builder: (context, state, shell) => AppShell(navigationShell: shell),
+  branches: [
+    StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (context, state) => const IosHomePage(),
+        ),
+      ],
+    ),
+    StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: '/sources',
+          builder: (context, state) => const IosLibraryPage(),
+        ),
+      ],
+    ),
+    StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: '/search',
+          builder: (context, state) => const IosSearchPage(),
+        ),
+      ],
+    ),
+    StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: '/settings',
+          builder: (context, state) => const IosSettingsPage(),
+        ),
+      ],
+    ),
+  ],
+);
+
+StatefulShellRoute _desktopShellRoute() => StatefulShellRoute.indexedStack(
       builder: (context, state, shell) => AppShell(navigationShell: shell),
       branches: [
         StatefulShellBranch(
@@ -329,6 +382,4 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
           ],
         ),
       ],
-    ),
-  ],
-);
+    );

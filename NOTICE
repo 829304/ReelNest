@@ -23,3 +23,7 @@ CC BY-SA 4.0. Copyright Jellyfin contributors.
 Plex, the Plex Play logo and Plex Media Server are trademarks of Plex and used
 under a license. The Plex Play icon identifies connector compatibility and does
 not indicate endorsement by Plex.
+
+The iOS client uses cupertino_icons 1.0.9 (pinned in apps/client/pubspec.lock)
+for Apple-style system icons; cupertino_icons is distributed under the MIT
+License. Copyright Flutter contributors.
