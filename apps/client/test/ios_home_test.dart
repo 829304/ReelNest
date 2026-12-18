@@ -8,6 +8,7 @@ import 'package:reelnest/domain/playback_record.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
 import 'package:reelnest/domain/video_library.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
+import 'package:reelnest/features/home/application/ios_home_providers.dart';
 import 'package:reelnest/features/home/domain/home_recommendation.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/home/presentation/ios/ios_home_navigation.dart';
@@ -17,6 +18,7 @@ import 'package:reelnest/features/playback/application/online_subtitle_providers
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/presentation/media_server_brand_mark.dart';
 import 'package:reelnest/features/updates/application/update_provider.dart';
 import 'package:reelnest/shell/ios_dock.dart';
 import 'package:reelnest/shell/ios_shell.dart';
@@ -103,7 +105,9 @@ Future<void> _pumpHome(
   WidgetTester tester, {
   List<MediaSource> sources = const [],
   HomeRecommendation? board,
+  Map<String, HomeRecommendation>? boards,
   Map<HomeCollection, List<HomeVideo>> collections = const {},
+  Map<String, Map<HomeCollection, List<HomeVideo>>>? sourceCollections,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(393, 852);
@@ -142,6 +146,26 @@ Future<void> _pumpHome(
             items: collections[collection] ?? const <HomeVideo>[],
           ),
         ),
+        iosHomeActiveRecommendationProvider.overrideWith((ref) async {
+          if (boards != null) {
+            final active = ref.watch(iosActiveSourceProvider);
+            return boards[active?.id] ?? const HomeRecommendation();
+          }
+          return board ?? const HomeRecommendation();
+        }),
+        iosHomeCollectionProvider.overrideWith((ref, collection) {
+          if (sourceCollections != null) {
+            final active = ref.watch(iosActiveSourceProvider);
+            return HomeCollectionState(
+              items:
+                  sourceCollections[active?.id]?[collection] ??
+                  const <HomeVideo>[],
+            );
+          }
+          return HomeCollectionState(
+            items: collections[collection] ?? const <HomeVideo>[],
+          );
+        }),
         homeSeedProvider.overrideWith((ref, id) async {}),
       ],
       child: const ReelNestApp(),
@@ -330,6 +354,100 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
+
+  testWidgets('iOS library menu switches active library and shows brand logo', (
+    tester,
+  ) async {
+    final emby = _source();
+    final jellyfin = _source(
+      id: 'jellyfin-1',
+      name: '家庭 Jellyfin',
+      kind: MediaSourceKind.jellyfin,
+    );
+    final embyHero = _video(emby, 'movie-1', '星际穿越', rating: 9.2, year: 2014);
+    final jellyfinHero = _video(
+      jellyfin,
+      'movie-2',
+      '沙丘：第二部',
+      rating: 8.8,
+      year: 2024,
+    );
+    await _pumpHome(
+      tester,
+      sources: [emby, jellyfin],
+      boards: {
+        emby.id: HomeRecommendation(hero: [embyHero]),
+        jellyfin.id: HomeRecommendation(hero: [jellyfinHero]),
+      },
+      sourceCollections: {
+        emby.id: {
+          HomeCollection.continueWatching: [embyHero],
+        },
+        jellyfin.id: {
+          HomeCollection.continueWatching: [jellyfinHero],
+        },
+      },
+    );
+    expect(find.text('家庭 Emby'), findsOneWidget);
+    expect(
+      tester
+          .widget<MediaServerBrandMark>(
+            find.byKey(const ValueKey('ios-home-source-brand')),
+          )
+          .kind,
+      MediaSourceKind.emby,
+    );
+    expect(find.byKey(const ValueKey('ios-hero-title-0')), findsOneWidget);
+    expect(find.text('星际穿越'), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('ios-home-sources')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-library-menu-add')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-menu-refresh')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-library-menu-settings')),
+      findsOneWidget,
+    );
+    expect(find.text('添加媒体库'), findsOneWidget);
+    expect(find.text('刷新首页'), findsOneWidget);
+    expect(find.text('媒体库设置（家庭 Emby）'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-menu-source-jellyfin-1')),
+      findsOneWidget,
+    );
+    expect(find.text('家庭 Jellyfin'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('ios-library-menu-source-jellyfin-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('家庭 Jellyfin'), findsOneWidget);
+    expect(
+      tester
+          .widget<MediaServerBrandMark>(
+            find.byKey(const ValueKey('ios-home-source-brand')),
+          )
+          .kind,
+      MediaSourceKind.jellyfin,
+    );
+    expect(find.text('沙丘：第二部'), findsWidgets);
+    expect(find.text('星际穿越'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('ios-home-sources')));
+    await tester.pumpAndSettle();
+    expect(find.text('媒体库设置（家庭 Jellyfin）'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-menu-source-emby-1')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-library-menu-refresh')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-library-menu-add')), findsNothing);
+    expect(find.text('沙丘：第二部'), findsWidgets);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('recent tab shows browsing history and recently played', (
     tester,

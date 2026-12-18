@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart'
@@ -145,13 +146,73 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     }
     if (!mounted) return;
     ref.invalidate(sidebarSourcesProvider);
+    ref.invalidate(sourceReachabilityProvider);
     ref.invalidate(homeThresholdProvider);
     ref.invalidate(homeRecommendationProvider);
+    ref.invalidate(iosHomeActiveRecommendationProvider);
     ref.invalidate(homeRecommendationCandidatesProvider);
     ref.invalidate(homeVideoPageProvider);
     ref.invalidate(homeSourceStatsProvider);
     ref.invalidate(homeOfflineIDsProvider);
     if (retrySeeds) ref.invalidate(homeSeedProvider);
+  }
+
+  Future<void> _openLibraryMenu(
+    MediaSource? active,
+    List<MediaSource> sources,
+  ) async {
+    final result = await showGeneralDialog<_IosLibraryMenuResult>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierLabel: '关闭媒体库菜单',
+      barrierColor: Colors.black.withValues(alpha: .06),
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      pageBuilder: (_, _, _) => _IosLibraryMenuOverlay(
+        active: active,
+        others: sources
+            .where((source) => source.id != active?.id)
+            .toList(growable: false),
+        topInset: MediaQuery.paddingOf(context).top,
+      ),
+      transitionBuilder: (_, animation, _, child) {
+        if (MediaQuery.disableAnimationsOf(context)) return child;
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween(begin: .96, end: 1.0).animate(curved),
+            alignment: Alignment.topLeft,
+            child: child,
+          ),
+        );
+      },
+    );
+    if (!mounted || result == null) return;
+    switch (result.action) {
+      case _IosLibraryMenuAction.add:
+        await _addServer();
+      case _IosLibraryMenuAction.refresh:
+        HapticFeedback.selectionClick();
+        await _refreshHome(retrySeeds: true);
+      case _IosLibraryMenuAction.settings:
+        if (active == null) return;
+        await showIosSourceSettings(context, active);
+        if (mounted) await _refreshHome();
+      case _IosLibraryMenuAction.switchSource:
+        final source = result.source;
+        if (source == null) return;
+        HapticFeedback.selectionClick();
+        ref.read(iosActiveSourceIdProvider.notifier).select(source.id);
+        ref.read(iosDockCollapsedProvider.notifier).expand();
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+    }
   }
 
   void _openDetail(HomeVideo video) {
@@ -170,37 +231,39 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     final remoteSources = (remoteAsync.value ?? const <MediaSource>[])
         .where(HomeRepository.accepts)
         .toList(growable: false);
-    final remoteById = {for (final source in remoteSources) source.id: source};
+    final activeSource = ref.watch(iosActiveSourceProvider);
 
-    final recommendationAsync = ref.watch(homeRecommendationProvider);
-    final board = ref.watch(iosHomeVisibleRecommendationProvider);
+    final recommendationAsync = ref.watch(iosHomeActiveRecommendationProvider);
+    final board = recommendationAsync.value;
     final heroItems =
         board?.hero.take(7).toList(growable: false) ?? const <HomeVideo>[];
     final scans = ref.watch(sourceScansProvider);
-    final seedValues = [
-      for (final source in remoteSources)
-        ref.watch(homeSeedProvider(source.id)),
-    ];
+    final activeSeed = activeSource == null
+        ? null
+        : ref.watch(homeSeedProvider(activeSource.id));
 
     final rows = <_IosHomeRow>[];
     final errorMap = <String, String>{};
     var rowLoading = false;
     for (final (collection, title) in _iosHomeCollections) {
-      final state = ref.watch(homeCollectionProvider(collection));
+      final state = ref.watch(iosHomeCollectionProvider(collection));
       for (final entry in state.errors.entries) {
         if (entry.key != 'recommendation' &&
-            !remoteById.containsKey(entry.key)) {
+            entry.key != activeSource?.id) {
           continue;
         }
         errorMap.putIfAbsent(entry.key, () => entry.value);
       }
-      final items = state.items
-          .where((video) {
-            final source = remoteById[video.source.id];
-            return source != null && video.belongsTo(source);
-          })
-          .take(12)
-          .toList(growable: false);
+      final items = activeSource == null
+          ? const <HomeVideo>[]
+          : state.items
+                .where(
+                  (video) =>
+                      video.source.id == activeSource.id &&
+                      video.belongsTo(activeSource),
+                )
+                .take(12)
+                .toList(growable: false);
       rowLoading |= state.loading;
       rows.add(
         _IosHomeRow(
@@ -217,23 +280,19 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
         () => '首页推荐：${sourceErrorMessage(recommendationAsync.error!)}',
       );
     }
-    for (var index = 0; index < remoteSources.length; index++) {
-      final source = remoteSources[index];
-      final seed = seedValues[index];
-      if (seed.hasError) {
-        errorMap.putIfAbsent(
-          source.id,
-          () => '${source.name}：${sourceErrorMessage(seed.error!)}',
-        );
-      }
+    if (activeSource != null && activeSeed!.hasError) {
+      errorMap.putIfAbsent(
+        activeSource.id,
+        () => '${activeSource.name}：${sourceErrorMessage(activeSeed.error!)}',
+      );
     }
 
     final anyContent =
         heroItems.isNotEmpty || rows.any((row) => row.items.isNotEmpty);
-    final scanning = remoteSources.any(
-      (source) => (scans[source.id] ?? const SourceScanState()).busy,
-    );
-    final seedLoading = seedValues.any((value) => value.isLoading);
+    final scanning =
+        activeSource != null &&
+        (scans[activeSource.id] ?? const SourceScanState()).busy;
+    final seedLoading = activeSeed?.isLoading ?? false;
     final initialLoading =
         !anyContent &&
         remoteSources.isNotEmpty &&
@@ -245,8 +304,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
             rowLoading ||
             seedLoading);
     final failedScans = [
-      for (final source in remoteSources)
-        if ((scans[source.id] ?? const SourceScanState()).failed) source.name,
+      if (activeSource != null &&
+          (scans[activeSource.id] ?? const SourceScanState()).failed)
+        activeSource.name,
     ];
 
     final Widget body;
@@ -298,13 +358,10 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
               top: 0,
               child: _IosHomeTopBar(
                 overHero: overHero,
-                sourceLabel: remoteSources.isEmpty
-                    ? '媒体服务器'
-                    : remoteSources.length == 1
-                    ? remoteSources.first.name
-                    : '${remoteSources.length} 个服务器',
+                activeSource: activeSource,
                 onSearch: () => context.go('/search'),
-                onSources: () => context.go('/sources'),
+                onLibraries: () =>
+                    unawaited(_openLibraryMenu(activeSource, remoteSources)),
               ),
             ),
           ],
@@ -614,15 +671,15 @@ class _IosHomeRailList extends StatelessWidget {
 class _IosHomeTopBar extends StatelessWidget {
   const _IosHomeTopBar({
     required this.overHero,
-    required this.sourceLabel,
+    required this.activeSource,
     required this.onSearch,
-    required this.onSources,
+    required this.onLibraries,
   });
 
   final bool overHero;
-  final String sourceLabel;
+  final MediaSource? activeSource;
   final VoidCallback onSearch;
-  final VoidCallback onSources;
+  final VoidCallback onLibraries;
 
   @override
   Widget build(BuildContext context) {
@@ -630,6 +687,7 @@ class _IosHomeTopBar extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final top = MediaQuery.paddingOf(context).top;
     final foreground = overHero ? Colors.white : p.label;
+    final sourceLabel = activeSource?.name ?? '媒体服务器';
     final tint = overHero
         ? const Color(0x2EFFFFFF)
         : dark
@@ -666,13 +724,15 @@ class _IosHomeTopBar extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: Semantics(
                   button: true,
-                  label: '媒体服务器，$sourceLabel',
+                  label: activeSource == null
+                      ? '媒体库，$sourceLabel'
+                      : '当前媒体库，$sourceLabel',
                   excludeSemantics: true,
                   child: CupertinoButton(
                     key: const ValueKey('ios-home-sources'),
                     padding: EdgeInsets.zero,
                     minimumSize: const Size(44, 44),
-                    onPressed: onSources,
+                    onPressed: onLibraries,
                     child: IosGlassSurface(
                       borderRadius: const BorderRadius.all(
                         Radius.circular(999),
@@ -688,11 +748,18 @@ class _IosHomeTopBar extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                CupertinoIcons.rectangle_stack,
-                                size: 16,
-                                color: foreground,
-                              ),
+                              if (activeSource != null)
+                                MediaServerBrandMark(
+                                  key: const ValueKey('ios-home-source-brand'),
+                                  kind: activeSource!.kind,
+                                  size: 19,
+                                )
+                              else
+                                Icon(
+                                  CupertinoIcons.rectangle_stack,
+                                  size: 16,
+                                  color: foreground,
+                                ),
                               const SizedBox(width: 7),
                               Flexible(
                                 child: Text(
@@ -742,6 +809,182 @@ class _IosHomeTopBar extends StatelessWidget {
               iconSize: 18,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _IosLibraryMenuAction { add, refresh, settings, switchSource }
+
+class _IosLibraryMenuResult {
+  const _IosLibraryMenuResult(this.action, {this.source});
+  final _IosLibraryMenuAction action;
+  final MediaSource? source;
+}
+
+class _IosLibraryMenuOverlay extends StatelessWidget {
+  const _IosLibraryMenuOverlay({
+    required this.active,
+    required this.others,
+    required this.topInset,
+  });
+
+  final MediaSource? active;
+  final List<MediaSource> others;
+  final double topInset;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final screen = MediaQuery.sizeOf(context);
+    final menuWidth = math.min(272.0, screen.width - 32);
+    final top = topInset + 54;
+    final maxHeight = math.max(120.0, screen.height - top - 24);
+    final tint = dark ? const Color(0xF21F1913) : const Color(0xF5FFFBF4);
+    final border = dark ? const Color(0x3DFFFFFF) : const Color(0xE6FFFFFF);
+    return Stack(
+      children: [
+        Positioned(
+          left: 16,
+          top: top,
+          width: menuWidth,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: IosGlassSurface(
+              borderRadius: const BorderRadius.all(Radius.circular(20)),
+              tint: tint,
+              borderColor: border,
+              blur: 30,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _IosLibraryMenuItem(
+                      key: const ValueKey('ios-library-menu-add'),
+                      icon: CupertinoIcons.add,
+                      title: '添加媒体库',
+                      onTap: () => Navigator.of(context).pop(
+                        const _IosLibraryMenuResult(
+                          _IosLibraryMenuAction.add,
+                        ),
+                      ),
+                    ),
+                    _IosLibraryMenuItem(
+                      key: const ValueKey('ios-library-menu-refresh'),
+                      icon: CupertinoIcons.arrow_clockwise,
+                      title: '刷新首页',
+                      onTap: () => Navigator.of(context).pop(
+                        const _IosLibraryMenuResult(
+                          _IosLibraryMenuAction.refresh,
+                        ),
+                      ),
+                    ),
+                    if (active != null)
+                      _IosLibraryMenuItem(
+                        key: const ValueKey('ios-library-menu-settings'),
+                        icon: CupertinoIcons.slider_horizontal_3,
+                        title: '媒体库设置（${active!.name}）',
+                        onTap: () => Navigator.of(context).pop(
+                          const _IosLibraryMenuResult(
+                            _IosLibraryMenuAction.settings,
+                          ),
+                        ),
+                      ),
+                    if (others.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        child: Container(
+                          height: .6,
+                          color: p.separator.withValues(alpha: .8),
+                        ),
+                      ),
+                      for (final source in others)
+                        _IosLibraryMenuItem(
+                          key: ValueKey('ios-library-menu-source-${source.id}'),
+                          leading: MediaServerBrandMark(
+                            kind: source.kind,
+                            size: 18,
+                          ),
+                          title: source.name,
+                          onTap: () => Navigator.of(context).pop(
+                            _IosLibraryMenuResult(
+                              _IosLibraryMenuAction.switchSource,
+                              source: source,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _IosLibraryMenuItem extends StatelessWidget {
+  const _IosLibraryMenuItem({
+    super.key,
+    this.icon,
+    this.leading,
+    required this.title,
+    required this.onTap,
+  });
+
+  final IconData? icon;
+  final Widget? leading;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return CupertinoButton(
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(0, 0),
+      pressedOpacity: .55,
+      onPressed: onTap,
+      child: SizedBox(
+        height: 44,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 22,
+                child: Center(
+                  child:
+                      leading ??
+                      Icon(
+                        icon ?? CupertinoIcons.ellipsis,
+                        size: 18,
+                        color: p.accent,
+                      ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.callout(p).copyWith(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

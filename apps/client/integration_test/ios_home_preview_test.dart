@@ -9,20 +9,25 @@ import 'package:reelnest/domain/playback_record.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
 import 'package:reelnest/domain/video_library.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
+import 'package:reelnest/features/home/application/ios_home_providers.dart';
 import 'package:reelnest/features/home/domain/home_recommendation.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/updates/application/update_provider.dart';
 
-MediaSource _source() => MediaSource(
-  id: 'emby-demo',
-  kind: MediaSourceKind.emby,
-  name: '家庭 Emby',
+MediaSource _source({
+  String id = 'emby-demo',
+  String name = '家庭 Emby',
+  MediaSourceKind kind = MediaSourceKind.emby,
+}) => MediaSource(
+  id: id,
+  kind: kind,
+  name: name,
   location: Uri(
     scheme: 'emby',
     host: '192.168.1.20',
     port: 8096,
-    path: '/emby-demo',
+    path: '/$id',
   ).toString(),
   createdAt: DateTime(2026, 1, 1),
   updatedAt: DateTime(2026, 1, 1),
@@ -92,6 +97,11 @@ void main() {
 
   testWidgets('iOS home preview screenshots', (tester) async {
     final source = _source();
+    final jellyfin = _source(
+      id: 'jellyfin-demo',
+      name: '家庭 Jellyfin',
+      kind: MediaSourceKind.jellyfin,
+    );
     final interstellar = _video(
       source,
       'movie-interstellar',
@@ -220,10 +230,12 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          sourcesProvider.overrideWith((ref) async => [source]),
-          sidebarSourcesProvider.overrideWith((ref) async => [source]),
+          sourcesProvider.overrideWith((ref) async => [source, jellyfin]),
+          sidebarSourcesProvider.overrideWith(
+            (ref) async => [source, jellyfin],
+          ),
           sourceReachabilityProvider.overrideWith(
-            (ref) async => {source.id: true},
+            (ref) async => {source.id: true, jellyfin.id: true},
           ),
           appVersionProvider.overrideWith(
             (ref) async => AppVersion.parse('0.1.0+1')!,
@@ -234,6 +246,19 @@ void main() {
               items: collections[collection] ?? const <HomeVideo>[],
             ),
           ),
+          iosHomeActiveRecommendationProvider.overrideWith((ref) async {
+            final active = ref.watch(iosActiveSourceProvider);
+            return active?.id == source.id
+                ? board
+                : const HomeRecommendation();
+          }),
+          iosHomeCollectionProvider.overrideWith((ref, collection) {
+            final active = ref.watch(iosActiveSourceProvider);
+            if (active?.id != source.id) return const HomeCollectionState();
+            return HomeCollectionState(
+              items: collections[collection] ?? const <HomeVideo>[],
+            );
+          }),
           homeSeedProvider.overrideWith((ref, id) async {}),
         ],
         child: const ReelNestApp(),
@@ -290,6 +315,20 @@ void main() {
     );
     await settle(700);
     await shot('home-content-light-top');
+
+    await tapKey('ios-home-sources');
+    await settle(350);
+    expect(find.text('添加媒体库'), findsOneWidget);
+    expect(find.text('刷新首页'), findsOneWidget);
+    expect(find.text('媒体库设置（家庭 Emby）'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-menu-source-jellyfin-demo')),
+      findsOneWidget,
+    );
+    await shot('home-library-menu-light');
+    await tester.tapAt(const Offset(360, 240));
+    await settle(350);
+    expect(find.text('添加媒体库'), findsNothing);
 
     final scroll = find.descendant(
       of: find.byKey(const PageStorageKey<String>('ios-home-scroll')),
