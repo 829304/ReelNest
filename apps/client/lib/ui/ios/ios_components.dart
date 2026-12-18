@@ -1,16 +1,146 @@
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Brightness, Theme;
 
 import 'ios_theme.dart';
 
-/// Height reserved by the custom blur tab bar above the bottom safe area.
-const double iosTabBarHeight = 52;
+/// Height reserved by the floating glass dock.
+const double iosTabBarHeight = 56;
+
+/// Distance of the floating dock's bottom edge from the physical screen edge.
+///
+/// Keeps the capsule close to the home indicator, matching the compact VidHub
+/// style instead of leaving a large gap above the safe area.
+double iosDockBottom(BuildContext context) {
+  final inset = MediaQuery.paddingOf(context).bottom;
+  return inset > 12 ? inset - 12 : 8;
+}
 
 /// Shared bottom inset for tab-root scroll views so the last item clears the
-/// floating tab bar and the home indicator.
+/// floating dock and the home indicator.
 double iosBottomContentPadding(BuildContext context) =>
-    MediaQuery.paddingOf(context).bottom + iosTabBarHeight + 28;
+    MediaQuery.paddingOf(context).bottom + iosTabBarHeight + 24;
+
+/// Frosted glass surface modeled after the iOS 26 liquid-glass material.
+///
+/// Uses a clipped [BackdropFilter] plus a translucent tint, hairline border
+/// and soft shadow so it reads clearly over both artwork and page surfaces.
+class IosGlassSurface extends StatelessWidget {
+  const IosGlassSurface({
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(28)),
+    this.tint,
+    this.borderColor,
+    this.borderWidth = .7,
+    this.blur = 26,
+    this.shadow = true,
+    this.padding = EdgeInsets.zero,
+    super.key,
+  });
+
+  final Widget child;
+  final BorderRadius borderRadius;
+  final Color? tint;
+  final Color? borderColor;
+  final double borderWidth;
+  final double blur;
+  final bool shadow;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final color =
+        tint ?? const Color(0xFFFFFFFF).withValues(alpha: dark ? .12 : .58);
+    final border =
+        borderColor ??
+        const Color(0xFFFFFFFF).withValues(alpha: dark ? .18 : .72);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: shadow
+            ? [
+                BoxShadow(
+                  color: p.shadow.withValues(alpha: dark ? .28 : .10),
+                  blurRadius: 24,
+                  offset: Offset(0, dark ? 10 : 8),
+                  spreadRadius: -8,
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: borderRadius,
+              border: Border.all(color: border, width: borderWidth),
+            ),
+            child: Padding(padding: padding, child: child),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Circular frosted-glass icon button used over hero artwork and page chrome.
+class IosGlassIconButton extends StatelessWidget {
+  const IosGlassIconButton({
+    required this.icon,
+    required this.semanticLabel,
+    required this.onPressed,
+    this.foregroundColor,
+    this.tint,
+    this.borderColor,
+    this.size = 40,
+    this.iconSize = 18,
+    super.key,
+  });
+
+  final IconData icon;
+  final String semanticLabel;
+  final VoidCallback? onPressed;
+  final Color? foregroundColor;
+  final Color? tint;
+  final Color? borderColor;
+  final double size;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: CupertinoButton(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(44, 44),
+        onPressed: onPressed,
+        child: IosGlassSurface(
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          tint: tint,
+          borderColor: borderColor,
+          blur: 22,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(
+              icon,
+              size: iconSize,
+              color: foregroundColor ?? p.label,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class IosPageScaffold extends StatelessWidget {
   const IosPageScaffold({required this.child, super.key});
@@ -88,12 +218,22 @@ class IosCircleIconButton extends StatelessWidget {
     required this.icon,
     required this.semanticLabel,
     required this.onPressed,
+    this.backgroundColor,
+    this.foregroundColor,
+    this.borderColor,
+    this.size = 36,
+    this.iconSize = 20,
     super.key,
   });
 
   final IconData icon;
   final String semanticLabel;
   final VoidCallback? onPressed;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final Color? borderColor;
+  final double size;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -106,10 +246,16 @@ class IosCircleIconButton extends StatelessWidget {
         minimumSize: const Size(44, 44),
         onPressed: onPressed,
         child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(color: p.fill, shape: BoxShape.circle),
-          child: Icon(icon, size: 20, color: p.label),
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: backgroundColor ?? p.fill,
+            shape: BoxShape.circle,
+            border: borderColor == null
+                ? null
+                : Border.all(color: borderColor!, width: .7),
+          ),
+          child: Icon(icon, size: iconSize, color: foregroundColor ?? p.label),
         ),
       ),
     );
@@ -142,13 +288,10 @@ class IosPrimaryButton extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon case final icon?) ...[
-            Icon(icon, size: 18, color: const Color(0xFFFFFFFF)),
+            Icon(icon, size: 18, color: p.onAccent),
             const SizedBox(width: 6),
           ],
-          Text(
-            label,
-            style: IosText.button(p).copyWith(color: const Color(0xFFFFFFFF)),
-          ),
+          Text(label, style: IosText.button(p).copyWith(color: p.onAccent)),
         ],
       ),
     );

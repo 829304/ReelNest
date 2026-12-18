@@ -53,8 +53,11 @@ void main() {
     );
     expect(find.text('首页'), findsWidgets);
     expect(find.byKey(const ValueKey('ios-tab-library')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-tab-recent')), findsOneWidget);
     expect(find.byKey(const ValueKey('ios-tab-search')), findsOneWidget);
     expect(find.byKey(const ValueKey('ios-tab-settings')), findsOneWidget);
+    expect(find.text('最近'), findsWidgets);
+    expect(find.text('我的'), findsWidgets);
     expect(find.text('音乐'), findsNothing);
     expect(find.text('仪表盘'), findsNothing);
 
@@ -118,6 +121,13 @@ void main() {
           find.byKey(const ValueKey('ios-search-field')).evaluate().isNotEmpty,
     );
     await shot('search-empty');
+
+    await tapKey('ios-tab-recent');
+    await waitFor(
+      'recent tab',
+      () => find.text('浏览记录与最近播放').evaluate().isNotEmpty,
+    );
+    await shot('recent-empty');
 
     await tapKey('ios-tab-settings');
     await waitFor(

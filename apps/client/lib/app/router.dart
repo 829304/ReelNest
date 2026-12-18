@@ -24,9 +24,12 @@ import '../features/collections/presentation/smart_video_collection_detail_page.
 import '../shell/app_shell.dart';
 import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
+import '../features/home/presentation/ios/ios_home_navigation.dart';
 import '../features/home/presentation/ios/ios_home_page.dart';
+import '../features/home/presentation/ios/ios_media_preview_page.dart';
 import '../features/sources/presentation/ios/ios_library_page.dart';
 import '../features/search/presentation/ios/ios_search_page.dart';
+import '../features/recent/presentation/ios/ios_recent_page.dart';
 import '../features/settings/presentation/ios/ios_settings_page.dart';
 import '../platform/app_platform.dart';
 
@@ -41,13 +44,26 @@ GoRouter createRouter({String initialLocation = '/', bool? ios}) {
   return GoRouter(
     initialLocation: initialLocation,
     routes: [
-      if (useIosRoutes)
-        _iosShellRoute()
-      else
+      if (useIosRoutes) ...[_iosShellRoute(), _iosMediaPreviewRoute()] else
         _desktopShellRoute(),
     ],
   );
 }
+
+GoRoute _iosMediaPreviewRoute() => GoRoute(
+      path: '/media/:sourceId/:mediaKey',
+      builder: (context, state) {
+        final identity = iosMediaPreviewIdentity(
+          sourceId: state.pathParameters['sourceId']!,
+          mediaKey: state.pathParameters['mediaKey']!,
+        );
+        final extra = state.extra;
+        if (identity == null || extra is! HomeVideo) {
+          return const IosMediaPreviewInvalidPage();
+        }
+        return IosMediaPreviewPage(key: state.pageKey, video: extra);
+      },
+    );
 
 StatefulShellRoute _iosShellRoute() => StatefulShellRoute.indexedStack(
   builder: (context, state, shell) => AppShell(navigationShell: shell),
@@ -71,8 +87,8 @@ StatefulShellRoute _iosShellRoute() => StatefulShellRoute.indexedStack(
     StatefulShellBranch(
       routes: [
         GoRoute(
-          path: '/search',
-          builder: (context, state) => const IosSearchPage(),
+          path: '/recent',
+          builder: (context, state) => const IosRecentPage(),
         ),
       ],
     ),
@@ -81,6 +97,14 @@ StatefulShellRoute _iosShellRoute() => StatefulShellRoute.indexedStack(
         GoRoute(
           path: '/settings',
           builder: (context, state) => const IosSettingsPage(),
+        ),
+      ],
+    ),
+    StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: '/search',
+          builder: (context, state) => const IosSearchPage(),
         ),
       ],
     ),

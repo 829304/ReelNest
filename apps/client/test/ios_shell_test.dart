@@ -103,13 +103,14 @@ Future<void> _pumpIosApp(
 }
 
 void main() {
-  test('iOS router exposes four tabs and hides desktop-only branches', () {
+  test('iOS router exposes five tabs and hides desktop-only branches', () {
     final router = createRouter(ios: true);
     addTearDown(router.dispose);
     bool matches(String path) =>
         !router.configuration.findMatch(Uri.parse(path)).isError;
     expect(matches('/'), isTrue);
     expect(matches('/sources'), isTrue);
+    expect(matches('/recent'), isTrue);
     expect(matches('/search'), isTrue);
     expect(matches('/settings'), isTrue);
     expect(matches('/music'), isFalse);
@@ -144,7 +145,7 @@ void main() {
     expect(matches('/health'), isFalse);
   });
 
-  testWidgets('four-tab iOS shell replaces the legacy mobile tabs', (
+  testWidgets('five-tab iOS shell replaces the legacy mobile tabs', (
     tester,
   ) async {
     await _pumpIosApp(tester);
@@ -152,11 +153,14 @@ void main() {
     for (final key in [
       'ios-tab-home',
       'ios-tab-library',
+      'ios-tab-recent',
       'ios-tab-search',
       'ios-tab-settings',
     ]) {
       expect(find.byKey(ValueKey(key)), findsOneWidget);
     }
+    expect(find.text('最近'), findsWidgets);
+    expect(find.text('我的'), findsWidgets);
     expect(find.byKey(const ValueKey('ios-tab-music')), findsNothing);
     expect(find.byKey(const ValueKey('ios-tab-health')), findsNothing);
     expect(find.text('音乐'), findsNothing);
@@ -176,6 +180,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('ios-add-server')), findsOneWidget);
     expect(find.text('还没有媒体服务器'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('ios-tab-recent')));
+    await tester.pumpAndSettle();
+    expect(find.text('浏览记录与最近播放'), findsOneWidget);
+    expect(find.text('还没有最近记录'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('ios-tab-search')));
     await tester.pumpAndSettle();

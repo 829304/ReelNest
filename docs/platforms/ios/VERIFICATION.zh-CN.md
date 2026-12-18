@@ -17,6 +17,7 @@
 | iOS 模拟器启动到应用首屏 | 通过（2026-12-18，P2） | — | iPhone 18 Pro（iOS 27.2），`simctl install/launch` 成功，进程存活，日志无 MissingPluginException/Dart 异常；首屏为 iOS 4 Tab Shell（首页/媒体库/搜索/设置），无音乐/仪表盘/本地/URL/FTP 入口；启动跳过 window_manager/desktop_multi_window/便携存储 |
 | 桌面端全量回归（防回退） | 通过（2026-12-18，P2） | — | `flutter test` 全量 1613 通过、48 跳过、0 失败（含桌面路由/首页/设置/Emby 等既有测试）；`flutter analyze --fatal-infos` 无问题 |
 | 移动 Shell / 4 Tab 导航 / 设置 | 通过（模拟器 2026-12-18） | 未验证 | `test/ios_shell_test.dart` 8 项通过；`integration_test/ios_shell_smoke_test.dart` 在 iPhone 18 Pro 模拟器通过（真实 `bootstrap` 启动：4 Tab 切换、添加服务器弹层、共享 Emby 表单打开/取消、外观深浅色切换并恢复跟随系统）；截图核对首页/媒体库/搜索/设置及深浅色无文字下划线、图标缺字或溢出。iOS 原生接入表单、真实来源管理待 P3 |
+| iOS 首页（磨砂玻璃 / 暖金主题、无品牌大 Hero、首屏完整继续观看、悬浮可收起 Dock、最近页） | 通过（模拟器 2026-12-18） | 未验证 | 按用户 VidHub 参考反馈迭代：磨砂服务器胶囊 + 圆形搜索钮顶栏；按视口动态计算高度的无按钮 Hero（首屏完整露出继续观看横幅且与 Dock 留 10pt 空隙，轮播最多 7 张、至少 6 张参考可用，居中标题/金星期评分/左对齐简介/居中圆点、抽象电影感占位画）；继续观看卡（居中圆形播放、底部时间与金色进度线）；悬浮 Dock 靠近底边，左侧胶囊为首页/媒体库/最近/我的、右侧独立圆形搜索钮；向下滚动收起为左侧圆形首页按钮，回到顶部或点该按钮展开，展开时点首页回顶露出海报；新增最近页（本次会话浏览记录 + 共享最近播放）；底部内容留白与设置页标题同步适配；模拟器以空态真实启动及合成数据分别截图核对浅/深色顶部、收起/展开 Dock、最近页、内容行与预览页。完整详情与播放为后续批次，真实 Emby 数据与海报待连接真实服务器验证 |
 | Emby 连接、选库、同步、浏览、搜索 | 未验证 | 未验证 | P3 后端 BE2 已实现（`IosServerBackend`，无 UI 封装，复用共享连接/选库/同步逻辑）；本阶段按要求未测试；iOS UI、浏览与搜索详情待 P3-UI |
 | Emby 播放、画质、音轨/字幕、续播、进度写回 | 未验证 | 未验证 | P3 播放后端已实现（`IosPlaybackBackend`，无 UI，复用共享 `PlaybackSession`/`MediaKitVideoEngine`）；本阶段按要求未测试；需真实服务器（用户后续提供账号）验证 |
 | Jellyfin 闭环 | 未验证 | 未验证 | 待 P4 |
@@ -64,6 +65,31 @@
   - 新增 `lib/features/playback/application/ios_playback_backend.dart`：`iosPlaybackBackendProvider` 以单个 `PlaybackSession` + `MediaKitVideoEngine` 复用共享流准备、画质切换、音轨/字幕、续播与 `PlaybackProgress` 本地 checkpoint/Emby 会话上报；拒绝本地/URL/FTP/保险库等 iOS 范围外来源；不依赖 `window_manager`/`desktop_multi_window`/桌面 IPC，不关闭应用级共享数据库/连接/缓存。
   - `PlaybackSession` 增加 `pause()`（仅在播放时暂停并保存 checkpoint，供切后台）与 `isClosed` getter；后端通过 `WidgetsBindingObserver` 在 `paused/detached` 暂停并保存，`close` 保持桌面语义（保存失败返回仍打开的会话供重试/丢弃）；`checkpointChanges` 流替代桌面 IPC 通知进度刷新。
 - **检查结果**：`flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功（`Built build/ios/iphonesimulator/Runner.app`，Xcode build 19.4s）。按用户要求本阶段未编写/运行自动化测试、模拟器行为验证、桌面回归与真实服务器验证；因此 BE1/BE2/播放后端均只到“已实现+静态/编译检查”，未标记完成。
+
+## P3 UI 首页批次记录（2026-12-18）
+
+- 分支：`ios`（worktree `ReelNest-ios`），基线 `623ff18`；本轮仅推进首页，详情页与播放页、真实来源管理 UI 留待后续批次。
+- **主题与组件**：`lib/ui/ios/ios_theme.dart` 为暖色/金色系浅深色令牌（米白暖底/深棕黑底、金色强调、`onAccent` 保证亮金按钮对比度）；`ios_components.dart` 提供 `IosGlassSurface`（`BackdropFilter` 模糊 + 半透明 tint + 细白边 + 柔和阴影）与 `IosGlassIconButton`；`iosDockBottom` 将悬浮 Dock 置于安全区下方更靠近底部（有 Home Indicator 时距物理底边约 22pt），`iosBottomContentPadding` 同步收紧；底栏高度 56，选中项独立圆角高亮胶囊，Reduce Motion 时零动画。
+- **悬浮 Dock / 导航**（`lib/shell/ios_shell.dart`、`lib/shell/ios_dock.dart`）：
+  - 左侧圆角磨砂胶囊包含 首页 / 媒体库 / 最近 / 我的 四个目的地（`ios-tab-home/library/recent/settings`），右侧为独立圆形磨砂搜索按钮（`ios-tab-search`），两者以 10pt 间距分离；`我的` 页标题由“设置”改为“我的”。
+  - 向下滚动首页超过阈值时 Dock 胶囊收拢为左侧圆形首页按钮（`ios-tab-home-mini`）；首页滚回顶部（offset ≤ 2）或点击该按钮时展开；展开状态点击首页（含从其他 Tab 返回）会滚动到顶部露出 Hero 海报；切换 Tab 自动展开；动画使用 `TweenAnimationBuilder` 宽度与透明度过渡，Reduce Motion 零动画。
+  - 路由：iOS 分支顺序为 `/`、`/sources`、`/recent`、`/settings`、`/search`；桌面 5 分支保持原样。
+- **首页结构**（`lib/features/home/presentation/ios/`）：
+  - 顶部全宽 Hero 轮播（`iosHomeHeroHeight` 按视口扣除悬浮 Dock、10pt 空隙、继续观看行标题与 16:9 卡片高度动态计算并 clamp 360–680pt；iPhone 18 Pro 上约 594pt / 68% 屏高，使首屏完整显示继续观看横幅卡片且底边刚好位于 Dock 上方留有小空隙；最多 7 条、来自共享推荐板并按远程来源/归属过滤）：无品牌字标、无“今日精选”胶囊、无播放/详情按钮；白色大标题居中（31pt）、金色星评分 + `|` 分隔的元数据居中、左对齐三行简介、居中等宽圆点指示器（底部留白 26pt、背景渐隐 28pt、内容标题上边距 20pt，消除 Hero 与内容行之间的空档）；整块 Hero 可点进入预览页；6 秒自动轮播，支持手动滑动、点击指示点、Reduce Motion 暂停；背景复用 `LocalMediaArtwork`，无缓存图时使用抽象电影感占位画（暖色光晕、失焦光斑与层叠山脊剪影，不再使用大字水印）。
+  - 顶栏：左侧半透明磨砂服务器胶囊（图标 + 当前来源名/服务器数量 + 下拉箭头），右侧圆形磨砂搜索按钮；Hero 上透明白字与白色描边，离开 Hero 后切换浅色/主题描边并叠加随滚动出现、颜色自适应的顶部 scrim，状态栏图标随 Hero 区域与主题在浅色/深色间切换。
+  - 内容行：继续观看（16:9 卡片，居中圆形播放按钮、底部标题/集数·年份/时间与金色进度线）、最近添加、高分精选、剧集推荐、最近播放（2:3 海报卡），每行最多 12 项；数据全部来自共享 `HomeCollection`/`HomeVideoPolicy` 与推荐板，仅按远程视频来源过滤。
+  - 状态：来源读取中/无内容加载中显示暖色骨架屏（Hero 骨架同高度、无按钮条）；无来源显示“连接你的媒体服务器”引导；有来源但同步中显示同步态；无内容显示空库态；错误以 `IosNotice` 展示并支持重试；内容区下方有下拉刷新（仅重新读取本地 provider，不启动完整扫描）。
+  - 导航：Hero/卡片进入 `/media/:sourceId/:mediaKey` 的 `IosMediaPreviewPage`（占位详情页，磨砂返回按钮、浅色状态栏、暖色横幅占位与播放按钮，提示完整详情/播放后续接入）。
+- **最近页**（`lib/features/recent/`）：
+  - 标题“最近 / 浏览记录与最近播放”，三列海报网格分“最近浏览”和“最近播放”；最近浏览为本次 App 会话内打开预览页的记录（`iosRecentBrowsingProvider`，最多 30 条，按身份去重，可“清除浏览”，不写入数据库、不跨重启保留），最近播放复用共享 `HomeCollection.recentlyPlayed` 持久化数据；均只展示远程视频来源；无记录/无来源显示引导空态；点击卡片进入预览页。
+- **验证**：
+  - `flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功。
+  - `flutter test test/ios_home_test.dart test/ios_shell_test.dart` 共 16 项通过；覆盖 iOS 路由含 `/recent`、五入口 Dock 与隐藏桌面入口、最近页浏览记录/最近播放/清除、Dock 下滑收起与点首页按钮展开、展开点首页回顶、Hero/内容行展示（无 ReelNest 字标、有服务器胶囊）、6 张 Hero 轮播圆点与首屏继续观看卡底边位于 Dock 上方 10pt 空隙处、预览页往返、空态引导、空库态、浅/深色主题底色、路由编码/非法 key 拒绝。
+  - 全量 `flutter test`：1621 通过、48 跳过、0 失败（桌面端无回退）。
+  - 模拟器（iPhone 18 Pro / iOS 27.2）：
+    - `integration_test/ios_home_preview_test.dart`（ProviderScope 注入合成数据，不联网、不改本地数据库）通过，捕获浅/深色首页顶部、滚动后收起 Dock、点首页按钮展开 Dock、预览页、最近页截图；核对 Hero 尺寸/文字/6 个圆点、首屏继续观看整卡露出并与 Dock 留有小空隙、磨砂胶囊、收起/展开 Dock、最近浏览与最近播放、展开点首页回顶。
+    - `integration_test/ios_shell_smoke_test.dart`（真实 `bootstrap` 空库）通过，捕获空态首页浅/深色、最近空态、媒体库/搜索/我的与添加服务器弹层截图。
+- **未验证/留待后续**：真实 Emby/Jellyfin/Plex 连接后的海报/背景图加载、真实数量内容行的滚动性能与长标题；完整详情页与 iOS 播放页（当前为占位）；VoiceOver 实机朗读、极端动态字号与真机侧载。
 
 ## 记录模板
 

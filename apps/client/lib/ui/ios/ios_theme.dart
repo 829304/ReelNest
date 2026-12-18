@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_palette.dart';
 
-/// VidHub-inspired dark poster ambience with Apple system semantics.
+/// Warm VidHub-inspired palette with Apple system semantics.
 ///
 /// iOS-only tokens live here; desktop [AppPalette] remains untouched. Shared
 /// source dialogs still rely on brightness-based palettes, and [AppPalette] is
@@ -20,6 +20,7 @@ class IosPalette extends ThemeExtension<IosPalette> {
     required this.tertiaryLabel,
     required this.accent,
     required this.accentSoft,
+    required this.onAccent,
     required this.destructive,
     required this.success,
     required this.warning,
@@ -28,35 +29,37 @@ class IosPalette extends ThemeExtension<IosPalette> {
   });
 
   const IosPalette.light()
-    : background = const Color(0xFFF3F5F9),
-      card = const Color(0xFFFFFFFF),
-      fill = const Color(0xFFE8ECF3),
-      separator = const Color(0xFFDDE2EB),
-      label = const Color(0xFF10141C),
-      secondaryLabel = const Color(0xFF5F6B7D),
-      tertiaryLabel = const Color(0xFF9099AA),
-      accent = const Color(0xFF2E90FA),
-      accentSoft = const Color(0xFFE3F0FF),
-      destructive = const Color(0xFFE5484D),
-      success = const Color(0xFF18A058),
-      warning = const Color(0xFFD98A00),
-      chrome = const Color(0xFFF8F9FC),
-      shadow = const Color(0xFF0B1B36);
+    : background = const Color(0xFFF6F1E8),
+      card = const Color(0xFFFFFDF9),
+      fill = const Color(0xFFEEE6D9),
+      separator = const Color(0xFFDFD4C3),
+      label = const Color(0xFF211A12),
+      secondaryLabel = const Color(0xFF756A5C),
+      tertiaryLabel = const Color(0xFF978B7B),
+      accent = const Color(0xFF966013),
+      accentSoft = const Color(0xFFF6E5C7),
+      onAccent = const Color(0xFFFFFFFF),
+      destructive = const Color(0xFFC43C3C),
+      success = const Color(0xFF2C7A4B),
+      warning = const Color(0xFF9A650B),
+      chrome = const Color(0xFFFBF7F0),
+      shadow = const Color(0xFF1E1207);
 
   const IosPalette.dark()
-    : background = const Color(0xFF0A0D13),
-      card = const Color(0xFF151A24),
-      fill = const Color(0xFF1F2634),
-      separator = const Color(0xFF262E3D),
-      label = const Color(0xFFF4F6FA),
-      secondaryLabel = const Color(0xFFA4AFC2),
-      tertiaryLabel = const Color(0xFF6D788C),
-      accent = const Color(0xFF57A8FF),
-      accentSoft = const Color(0xFF162C45),
-      destructive = const Color(0xFFFF5A52),
-      success = const Color(0xFF32D36B),
-      warning = const Color(0xFFFFB340),
-      chrome = const Color(0xFF11151E),
+    : background = const Color(0xFF0D0A07),
+      card = const Color(0xFF1A1510),
+      fill = const Color(0xFF272019),
+      separator = const Color(0xFF342A20),
+      label = const Color(0xFFF7EFE2),
+      secondaryLabel = const Color(0xFFB5A693),
+      tertiaryLabel = const Color(0xFF7C6F5F),
+      accent = const Color(0xFFE3A84B),
+      accentSoft = const Color(0xFF3A2B16),
+      onAccent = const Color(0xFF1D1408),
+      destructive = const Color(0xFFFF6B62),
+      success = const Color(0xFF4CC38A),
+      warning = const Color(0xFFF2B24C),
+      chrome = const Color(0xFF120F0B),
       shadow = const Color(0xFF000000);
 
   static IosPalette of(BuildContext context) =>
@@ -74,6 +77,7 @@ class IosPalette extends ThemeExtension<IosPalette> {
   final Color tertiaryLabel;
   final Color accent;
   final Color accentSoft;
+  final Color onAccent;
   final Color destructive;
   final Color success;
   final Color warning;
@@ -91,6 +95,7 @@ class IosPalette extends ThemeExtension<IosPalette> {
     Color? tertiaryLabel,
     Color? accent,
     Color? accentSoft,
+    Color? onAccent,
     Color? destructive,
     Color? success,
     Color? warning,
@@ -106,6 +111,7 @@ class IosPalette extends ThemeExtension<IosPalette> {
     tertiaryLabel: tertiaryLabel ?? this.tertiaryLabel,
     accent: accent ?? this.accent,
     accentSoft: accentSoft ?? this.accentSoft,
+    onAccent: onAccent ?? this.onAccent,
     destructive: destructive ?? this.destructive,
     success: success ?? this.success,
     warning: warning ?? this.warning,
@@ -126,6 +132,7 @@ class IosPalette extends ThemeExtension<IosPalette> {
       tertiaryLabel: Color.lerp(tertiaryLabel, other.tertiaryLabel, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
+      onAccent: Color.lerp(onAccent, other.onAccent, t)!,
       destructive: Color.lerp(destructive, other.destructive, t)!,
       success: Color.lerp(success, other.success, t)!,
       warning: Color.lerp(warning, other.warning, t)!,
@@ -226,7 +233,7 @@ abstract final class IosTheme {
           brightness: brightness,
         ).copyWith(
           primary: palette.accent,
-          onPrimary: Colors.white,
+          onPrimary: palette.onAccent,
           surface: palette.card,
           onSurface: palette.label,
           onSurfaceVariant: palette.secondaryLabel,
@@ -294,7 +301,7 @@ abstract final class IosTheme {
     return CupertinoThemeData(
       brightness: brightness,
       primaryColor: p.accent,
-      primaryContrastingColor: CupertinoColors.white,
+      primaryContrastingColor: p.onAccent,
       barBackgroundColor: p.chrome,
       scaffoldBackgroundColor: p.background,
       textTheme: CupertinoTextThemeData(

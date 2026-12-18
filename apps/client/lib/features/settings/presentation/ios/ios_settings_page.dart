@@ -11,7 +11,8 @@ import '../../../sources/presentation/ios/ios_source_actions.dart';
 import '../../../updates/application/update_provider.dart';
 import '../../application/appearance_controller.dart';
 
-/// 设置 tab (iOS subset): appearance, remote server management entry and about.
+/// 我的 tab (iOS settings subset): appearance, remote server management entry
+/// and about.
 /// Desktop-only settings (music output, automatic scan, local covers, TMDB,
 /// Trakt, vault, health, backup, external player, updates) stay hidden.
 class IosSettingsPage extends ConsumerWidget {
@@ -39,7 +40,7 @@ class IosSettingsPage extends ConsumerWidget {
         ),
         slivers: [
           const SliverToBoxAdapter(
-            child: IosLargeTitleHeader(title: '设置', subtitle: '外观、媒体服务器与关于'),
+            child: IosLargeTitleHeader(title: '我的', subtitle: '外观、媒体服务器与关于'),
           ),
           SliverPadding(
             padding: EdgeInsets.only(bottom: iosBottomContentPadding(context)),

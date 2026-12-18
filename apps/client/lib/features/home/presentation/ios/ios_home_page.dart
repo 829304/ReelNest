@@ -1,19 +1,58 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart'
+    show Brightness, Colors, LinearGradient, Theme;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../domain/media_source.dart';
+import '../../../../shell/ios_dock.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
+import '../../../sources/application/ios_server_backend.dart';
 import '../../../sources/application/source_providers.dart';
 import '../../../sources/presentation/ios/ios_source_actions.dart';
 import '../../../sources/presentation/media_server_brand_mark.dart';
+import '../../application/home_providers.dart';
+import '../../application/ios_home_providers.dart';
+import '../../data/home_repository.dart';
+import '../../domain/home_snapshot.dart';
+import 'ios_home_navigation.dart';
+import 'ios_home_widgets.dart';
 
-/// 首页 tab (P2 skeleton): remote server overview and quick entries. Continue
-/// watching / recently added / recommendations rows are wired with the P3
-/// remote browsing and detail pipeline.
+const _iosHomeCollections = <(HomeCollection, String)>[
+  (HomeCollection.continueWatching, '继续观看'),
+  (HomeCollection.recentSeries, '最近添加'),
+  (HomeCollection.highRated, '高分精选'),
+  (HomeCollection.seriesRecommendations, '剧集推荐'),
+  (HomeCollection.recentlyPlayed, '最近播放'),
+];
+
+const _posterWidth = 132.0;
+const _continueWidth = iosHomeContinueWidth;
+
+class _IosHomeRow {
+  const _IosHomeRow({
+    required this.collection,
+    required this.title,
+    required this.items,
+    required this.loading,
+  });
+
+  final HomeCollection collection;
+  final String title;
+  final List<HomeVideo> items;
+  final bool loading;
+}
+
+/// iOS 首页: warm featured hero, continue watching, recently added, high-rated
+/// picks, series recommendations and recently played rows.
+///
+/// All recommendation scoring, filtering, progress and collection queries stay
+/// in the shared desktop providers; this page only applies iOS presentation and
+/// restricts content to connected remote video sources.
 class IosHomePage extends ConsumerStatefulWidget {
   const IosHomePage({super.key});
 
@@ -22,317 +61,977 @@ class IosHomePage extends ConsumerStatefulWidget {
 }
 
 class _IosHomePageState extends ConsumerState<IosHomePage> {
+  final _scroll = ScrollController();
+  late final IosHomeScrollToTop _scrollHome;
+  double _lastScrollOffset = 0;
+  bool _scrolled = false;
+  bool _statusOverHero = true;
   bool _adding = false;
-  String? _error;
+  String? _addError;
 
-  Future<void> _add() async {
+  @override
+  void initState() {
+    super.initState();
+    _scrollHome = ref.read(iosHomeScrollToTopProvider)..attach(_scrollToTop);
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollHome.detach();
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scrollToTop() {
+    if (!_scroll.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scroll.jumpTo(0);
+      return;
+    }
+    unawaited(
+      _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 480),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients || !mounted) return;
+    final offset = _scroll.offset;
+    final delta = offset - _lastScrollOffset;
+    _lastScrollOffset = offset;
+    final dock = ref.read(iosDockCollapsedProvider.notifier);
+    if (offset <= 2) {
+      dock.expand();
+    } else if (delta > 1.5 && offset > 96) {
+      dock.collapse();
+    }
+    final next = offset > 190;
+    final overHero =
+        offset < iosHomeHeroHeight(context) - MediaQuery.paddingOf(context).top;
+    if (next != _scrolled || overHero != _statusOverHero) {
+      setState(() {
+        _scrolled = next;
+        _statusOverHero = overHero;
+      });
+    }
+  }
+
+  Future<void> _addServer() async {
     if (_adding) return;
     setState(() {
       _adding = true;
-      _error = null;
+      _addError = null;
     });
     try {
       await showIosAddServerFlow(context);
     } catch (error) {
-      if (mounted) setState(() => _error = sourceErrorMessage(error));
+      if (mounted) setState(() => _addError = sourceErrorMessage(error));
     } finally {
       if (mounted) setState(() => _adding = false);
     }
   }
 
+  Future<void> _refreshHome({bool retrySeeds = false}) async {
+    try {
+      ref.invalidate(sourcesProvider);
+      await ref.read(sourcesProvider.future);
+    } catch (_) {
+      // The visible error state below carries the failure and retry action.
+    }
+    if (!mounted) return;
+    ref.invalidate(sidebarSourcesProvider);
+    ref.invalidate(homeThresholdProvider);
+    ref.invalidate(homeRecommendationProvider);
+    ref.invalidate(homeRecommendationCandidatesProvider);
+    ref.invalidate(homeVideoPageProvider);
+    ref.invalidate(homeSourceStatsProvider);
+    ref.invalidate(homeOfflineIDsProvider);
+    if (retrySeeds) ref.invalidate(homeSeedProvider);
+  }
+
+  void _openDetail(HomeVideo video) {
+    unawaited(
+      context.push(iosMediaPreviewLocation(video.item.identity), extra: video),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
-    final sources = ref.watch(sourcesProvider);
-    final scans = ref.watch(sourceScansProvider);
-    final remote = (sources.value ?? const <MediaSource>[])
-        .where((source) => source.kind.isRemoteVideoSource)
+    final top = MediaQuery.paddingOf(context).top;
+    final topBarHeight = top + 60;
+
+    final remoteAsync = ref.watch(iosRemoteSourcesProvider);
+    final remoteSources = (remoteAsync.value ?? const <MediaSource>[])
+        .where(HomeRepository.accepts)
         .toList(growable: false);
-    final subtitle = remote.isEmpty
-        ? '连接媒体服务器，开始你的观影主页'
-        : '${remote.length} 个媒体服务器';
-    return IosPageScaffold(
-      child: CustomScrollView(
-        key: const PageStorageKey<String>('ios-home-scroll'),
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
+    final remoteById = {for (final source in remoteSources) source.id: source};
+
+    final recommendationAsync = ref.watch(homeRecommendationProvider);
+    final board = ref.watch(iosHomeVisibleRecommendationProvider);
+    final heroItems =
+        board?.hero.take(7).toList(growable: false) ?? const <HomeVideo>[];
+    final scans = ref.watch(sourceScansProvider);
+    final seedValues = [
+      for (final source in remoteSources)
+        ref.watch(homeSeedProvider(source.id)),
+    ];
+
+    final rows = <_IosHomeRow>[];
+    final errorMap = <String, String>{};
+    var rowLoading = false;
+    for (final (collection, title) in _iosHomeCollections) {
+      final state = ref.watch(homeCollectionProvider(collection));
+      for (final entry in state.errors.entries) {
+        if (entry.key != 'recommendation' &&
+            !remoteById.containsKey(entry.key)) {
+          continue;
+        }
+        errorMap.putIfAbsent(entry.key, () => entry.value);
+      }
+      final items = state.items
+          .where((video) {
+            final source = remoteById[video.source.id];
+            return source != null && video.belongsTo(source);
+          })
+          .take(12)
+          .toList(growable: false);
+      rowLoading |= state.loading;
+      rows.add(
+        _IosHomeRow(
+          collection: collection,
+          title: title,
+          items: items,
+          loading: state.loading,
         ),
-        slivers: [
-          SliverToBoxAdapter(
-            child: IosLargeTitleHeader(title: '首页', subtitle: subtitle),
-          ),
-          ..._buildBody(context, p, sources, remote, scans),
-        ],
+      );
+    }
+    if (recommendationAsync.hasError) {
+      errorMap.putIfAbsent(
+        'recommendation',
+        () => '首页推荐：${sourceErrorMessage(recommendationAsync.error!)}',
+      );
+    }
+    for (var index = 0; index < remoteSources.length; index++) {
+      final source = remoteSources[index];
+      final seed = seedValues[index];
+      if (seed.hasError) {
+        errorMap.putIfAbsent(
+          source.id,
+          () => '${source.name}：${sourceErrorMessage(seed.error!)}',
+        );
+      }
+    }
+
+    final anyContent =
+        heroItems.isNotEmpty || rows.any((row) => row.items.isNotEmpty);
+    final scanning = remoteSources.any(
+      (source) => (scans[source.id] ?? const SourceScanState()).busy,
+    );
+    final seedLoading = seedValues.any((value) => value.isLoading);
+    final initialLoading =
+        !anyContent &&
+        remoteSources.isNotEmpty &&
+        (recommendationAsync.isLoading || rowLoading || seedLoading);
+    final loadingMore =
+        anyContent &&
+        (scanning ||
+            recommendationAsync.isLoading ||
+            rowLoading ||
+            seedLoading);
+    final failedScans = [
+      for (final source in remoteSources)
+        if ((scans[source.id] ?? const SourceScanState()).failed) source.name,
+    ];
+
+    final Widget body;
+    var overHero = false;
+    if (remoteAsync.hasError && !remoteAsync.hasValue) {
+      body = _buildBootstrapError(context, topBarHeight, remoteAsync.error!);
+    } else if (remoteAsync.isLoading && !remoteAsync.hasValue) {
+      overHero = true;
+      body = const _IosHomeSkeleton();
+    } else if (remoteSources.isEmpty) {
+      body = _buildOnboarding(context, topBarHeight);
+    } else if (initialLoading) {
+      overHero = true;
+      body = const _IosHomeSkeleton();
+    } else if (!anyContent && scanning) {
+      body = _buildSyncing(context, p, topBarHeight);
+    } else if (!anyContent) {
+      body = _buildEmptyLibrary(context, topBarHeight, errorMap, failedScans);
+    } else {
+      overHero = heroItems.isNotEmpty && !_scrolled;
+      body = _buildContent(
+        context,
+        topBarHeight,
+        heroItems,
+        board?.subtitle,
+        rows,
+        errorMap,
+        loadingMore: loadingMore,
+        scanning: scanning,
+      );
+    }
+
+    final darkTheme = Theme.of(context).brightness == Brightness.dark;
+    final statusStyle =
+        overHero || (heroItems.isNotEmpty && _statusOverHero) || darkTheme
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: statusStyle,
+      child: IosPageScaffold(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            body,
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: _IosHomeTopBar(
+                overHero: overHero,
+                sourceLabel: remoteSources.isEmpty
+                    ? '媒体服务器'
+                    : remoteSources.length == 1
+                    ? remoteSources.first.name
+                    : '${remoteSources.length} 个服务器',
+                onSearch: () => context.go('/search'),
+                onSources: () => context.go('/sources'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  List<Widget> _buildBody(
+  Widget _buildContent(
     BuildContext context,
-    IosPalette p,
-    AsyncValue<List<MediaSource>> sources,
-    List<MediaSource> remote,
-    Map<String, SourceScanState> scans,
-  ) {
-    final errorSliver = _error == null
-        ? const <Widget>[]
-        : [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                child: IosNotice(
-                  kind: IosNoticeKind.error,
-                  message: _error!,
-                  actionLabel: '关闭',
-                  onAction: () => setState(() => _error = null),
-                ),
-              ),
-            ),
-          ];
-    if (sources.isLoading && !sources.hasValue) {
-      return [
-        ...errorSliver,
-        const SliverFillRemaining(
-          hasScrollBody: false,
-          child: IosLoadingState(label: '正在读取媒体服务器…'),
+    double topBarHeight,
+    List<HomeVideo> heroItems,
+    String? subtitle,
+    List<_IosHomeRow> rows,
+    Map<String, String> errorMap, {
+    required bool loadingMore,
+    required bool scanning,
+  }) {
+    final notices = <Widget>[
+      if (_addError case final error?)
+        IosNotice(
+          kind: IosNoticeKind.error,
+          message: error,
+          actionLabel: '关闭',
+          onAction: () => setState(() => _addError = null),
         ),
-      ];
-    }
-    if (sources.hasError && !sources.hasValue) {
-      return [
-        ...errorSliver,
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Center(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                iosBottomContentPadding(context),
-              ),
-              child: IosNotice(
-                kind: IosNoticeKind.error,
-                message: sourceErrorMessage(sources.error!),
-                actionLabel: '重试',
-                onAction: () => ref.invalidate(sourcesProvider),
-              ),
+      if (errorMap.isNotEmpty)
+        IosNotice(
+          kind: IosNoticeKind.error,
+          message: _errorSummary(errorMap),
+          actionLabel: '重试',
+          onAction: () => unawaited(_refreshHome(retrySeeds: true)),
+        ),
+      if (loadingMore)
+        IosNotice(
+          kind: IosNoticeKind.info,
+          message: scanning ? '正在同步媒体库，已载入的内容可先浏览。' : '正在更新首页内容…',
+        ),
+    ];
+    final posterRailHeight = _posterRailHeight(context);
+    return CustomScrollView(
+      key: const PageStorageKey<String>('ios-home-scroll'),
+      controller: _scroll,
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      slivers: [
+        CupertinoSliverRefreshControl(
+          onRefresh: () => _refreshHome(),
+          refreshIndicatorExtent: 56,
+        ),
+        if (heroItems.isNotEmpty)
+          SliverToBoxAdapter(
+            child: IosHomeHero(
+              items: heroItems,
+              fallbackSubtitle: subtitle,
+              onOpen: _openDetail,
+            ),
+          )
+        else
+          SliverToBoxAdapter(child: SizedBox(height: topBarHeight)),
+        if (notices.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(20, heroItems.isEmpty ? 6 : 2, 20, 0),
+            sliver: SliverList.separated(
+              itemCount: notices.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (_, index) => notices[index],
             ),
           ),
+        for (final row in rows)
+          if (row.items.isNotEmpty) ...[
+            SliverToBoxAdapter(child: IosHomeRailHeader(title: row.title)),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: row.collection == HomeCollection.continueWatching
+                    ? _continueWidth * 9 / 16
+                    : posterRailHeight,
+                child: _IosHomeRailList(row: row, onOpen: _openDetail),
+              ),
+            ),
+          ],
+        SliverToBoxAdapter(
+          child: SizedBox(height: iosBottomContentPadding(context) + 16),
         ),
-      ];
-    }
-    if (remote.isEmpty) {
-      return [
-        ...errorSliver,
+      ],
+    );
+  }
+
+  Widget _buildBootstrapError(
+    BuildContext context,
+    double topBarHeight,
+    Object error,
+  ) {
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
         SliverFillRemaining(
           hasScrollBody: false,
           child: Padding(
-            padding: EdgeInsets.only(bottom: iosBottomContentPadding(context)),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              topBarHeight + 16,
+              20,
+              iosBottomContentPadding(context),
+            ),
             child: Center(
-              child: IosEmptyState(
-                icon: CupertinoIcons.play_rectangle,
-                title: '连接你的媒体服务器',
-                message: '添加 Emby、Jellyfin 或 Plex 服务器，即可在首页浏览媒体库、继续观看并跨来源搜索。',
-                actionLabel: _adding ? '正在打开…' : '添加媒体服务器',
-                actionIcon: CupertinoIcons.add,
-                onAction: _adding ? null : _add,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IosNotice(
+                    kind: IosNoticeKind.error,
+                    message: sourceErrorMessage(error),
+                    actionLabel: '重试',
+                    onAction: () => unawaited(_refreshHome(retrySeeds: true)),
+                  ),
+                  const SizedBox(height: 16),
+                  IosSecondaryButton(
+                    label: '前往媒体库',
+                    icon: CupertinoIcons.rectangle_stack,
+                    onPressed: () => context.go('/sources'),
+                  ),
+                ],
               ),
             ),
           ),
         ),
-      ];
-    }
-    return [
-      ...errorSliver,
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: _IosQuickAction(
-                  key: const ValueKey('ios-home-quick-search'),
-                  icon: CupertinoIcons.search,
-                  title: '搜索',
-                  subtitle: '跨来源查找',
-                  onTap: () => context.go('/search'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _IosQuickAction(
-                  key: const ValueKey('ios-home-quick-add'),
-                  icon: CupertinoIcons.add,
-                  title: '添加服务器',
-                  subtitle: 'Emby / Jellyfin / Plex',
-                  onTap: _adding ? null : _add,
-                ),
-              ),
-            ],
+      ],
+    );
+  }
+
+  Widget _buildOnboarding(BuildContext context, double topBarHeight) {
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      slivers: [
+        CupertinoSliverRefreshControl(onRefresh: () => _refreshHome()),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _IosHomeOnboarding(
+            topPadding: topBarHeight + 12,
+            adding: _adding,
+            error: _addError,
+            onAdd: _addServer,
+            onDismissError: () => setState(() => _addError = null),
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildSyncing(
+    BuildContext context,
+    IosPalette p,
+    double topBarHeight,
+  ) {
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
       ),
-      SliverToBoxAdapter(
-        child: IosSectionHeader(
-          title: '我的媒体服务器',
-          action: IosInlineAction(
-            label: '管理',
-            onPressed: () => context.go('/sources'),
+      slivers: [
+        CupertinoSliverRefreshControl(onRefresh: () => _refreshHome()),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              topBarHeight + 16,
+              24,
+              iosBottomContentPadding(context),
+            ),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const IosLoadingState(label: '正在同步媒体库…'),
+                  Text(
+                    '同步完成后，电影、剧集与续播进度会自动出现在首页。',
+                    textAlign: TextAlign.center,
+                    style: IosText.subhead(p),
+                  ),
+                  const SizedBox(height: 18),
+                  IosSecondaryButton(
+                    label: '查看同步进度',
+                    icon: CupertinoIcons.arrow_2_circlepath,
+                    onPressed: () => context.go('/sources'),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyLibrary(
+    BuildContext context,
+    double topBarHeight,
+    Map<String, String> errorMap,
+    List<String> failedScans,
+  ) {
+    final message = failedScans.isNotEmpty
+        ? '${failedScans.join('、')} 同步失败，请检查服务器连接后重试。'
+        : '媒体库中暂无公开视频，完成同步后内容会显示在这里。';
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
       ),
-      SliverPadding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          0,
-          20,
-          iosBottomContentPadding(context),
-        ),
-        sliver: SliverList.builder(
-          itemCount: remote.length,
-          itemBuilder: (_, index) {
-            final source = remote[index];
-            final scan = scans[source.id] ?? const SourceScanState();
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _IosHomeSourceCard(
-                key: ValueKey('ios-home-source-${source.id}'),
-                source: source,
-                scan: scan,
-                onTap: () => context.go('/sources'),
+      slivers: [
+        CupertinoSliverRefreshControl(onRefresh: () => _refreshHome()),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              topBarHeight + 8,
+              20,
+              iosBottomContentPadding(context),
+            ),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (errorMap.isNotEmpty) ...[
+                    IosNotice(
+                      kind: IosNoticeKind.error,
+                      message: _errorSummary(errorMap),
+                      actionLabel: '重试',
+                      onAction: () => unawaited(_refreshHome(retrySeeds: true)),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  IosEmptyState(
+                    icon: CupertinoIcons.film,
+                    title: '还没有可展示的影片',
+                    message: message,
+                    actionLabel: '管理媒体服务器',
+                    actionIcon: CupertinoIcons.rectangle_stack,
+                    onAction: () => context.go('/sources'),
+                  ),
+                ],
               ),
-            );
-          },
+            ),
+          ),
         ),
-      ),
-    ];
+      ],
+    );
+  }
+
+  String _errorSummary(Map<String, String> errors) {
+    final values = errors.values.toList(growable: false);
+    if (values.length <= 2) return values.join('\n');
+    return '${values.take(2).join('\n')}\n…另有 ${values.length - 2} 项读取失败';
+  }
+
+  double _posterRailHeight(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final title = scaler.scale(13.5) * 1.25;
+    final meta = scaler.scale(11.5) * 1.25;
+    return _posterWidth * 1.5 + 8 + title + 2 + meta + 3;
   }
 }
 
-class _IosQuickAction extends StatelessWidget {
-  const _IosQuickAction({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    super.key,
+class _IosHomeRailList extends StatelessWidget {
+  const _IosHomeRailList({required this.row, required this.onOpen});
+
+  final _IosHomeRow row;
+  final ValueChanged<HomeVideo> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = row.collection == HomeCollection.continueWatching;
+    return ListView.separated(
+      key: PageStorageKey<String>('ios-home-row-${row.collection.name}'),
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      itemCount: row.items.length,
+      separatorBuilder: (_, _) => SizedBox(width: progress ? 12 : 10),
+      itemBuilder: (_, index) {
+        final video = row.items[index];
+        final identity = video.item.identity;
+        final key = ValueKey(
+          'ios-home-card-${row.collection.name}-${identity.sourceId}-${identity.localId}',
+        );
+        if (progress) {
+          return IosHomeContinueCard(
+            key: key,
+            video: video,
+            width: _continueWidth,
+            onTap: () => onOpen(video),
+          );
+        }
+        return IosHomePosterCard(
+          key: key,
+          video: video,
+          width: _posterWidth,
+          onTap: () => onOpen(video),
+        );
+      },
+    );
+  }
+}
+
+class _IosHomeTopBar extends StatelessWidget {
+  const _IosHomeTopBar({
+    required this.overHero,
+    required this.sourceLabel,
+    required this.onSearch,
+    required this.onSources,
   });
 
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback? onTap;
+  final bool overHero;
+  final String sourceLabel;
+  final VoidCallback onSearch;
+  final VoidCallback onSources;
 
   @override
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
-    return IosCard(
-      onTap: onTap,
-      semanticLabel: title,
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: p.accentSoft,
-              borderRadius: BorderRadius.circular(11),
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final top = MediaQuery.paddingOf(context).top;
+    final foreground = overHero ? Colors.white : p.label;
+    final tint = overHero
+        ? const Color(0x2EFFFFFF)
+        : dark
+        ? const Color(0xA61A1510)
+        : const Color(0xB8FFFDF9);
+    final border = overHero
+        ? const Color(0x4DFFFFFF)
+        : dark
+        ? const Color(0x29FFFFFF)
+        : const Color(0xD9FFFFFF);
+
+    final scrim = overHero
+        ? const <Color>[Color(0x59000000), Color(0x1F000000), Color(0x00000000)]
+        : <Color>[
+            p.background.withValues(alpha: .96),
+            p.background.withValues(alpha: .78),
+            p.background.withValues(alpha: 0),
+          ];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0, .62, 1],
+          colors: scrim,
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, top + 8, 16, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  button: true,
+                  label: '媒体服务器，$sourceLabel',
+                  excludeSemantics: true,
+                  child: CupertinoButton(
+                    key: const ValueKey('ios-home-sources'),
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(44, 44),
+                    onPressed: onSources,
+                    child: IosGlassSurface(
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(999),
+                      ),
+                      tint: tint,
+                      borderColor: border,
+                      blur: 24,
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 190),
+                        child: SizedBox(
+                          height: 40,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                CupertinoIcons.rectangle_stack,
+                                size: 16,
+                                color: foreground,
+                              ),
+                              const SizedBox(width: 7),
+                              Flexible(
+                                child: Text(
+                                  sourceLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: IosText.callout(p).copyWith(
+                                    color: foreground,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    shadows: overHero
+                                        ? const [
+                                            Shadow(
+                                              color: Color(0x80000000),
+                                              blurRadius: 8,
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 3),
+                              Icon(
+                                CupertinoIcons.chevron_down,
+                                size: 11,
+                                color: foreground.withValues(alpha: .8),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            child: Icon(icon, size: 19, color: p.accent),
-          ),
-          const SizedBox(height: 10),
-          Text(title, style: IosText.headline(p)),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: IosText.caption(p),
-          ),
-        ],
+            const SizedBox(width: 8),
+            IosGlassIconButton(
+              key: const ValueKey('ios-home-search'),
+              icon: CupertinoIcons.search,
+              semanticLabel: '搜索',
+              onPressed: onSearch,
+              foregroundColor: foreground,
+              tint: tint,
+              borderColor: border,
+              size: 40,
+              iconSize: 18,
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _IosHomeSourceCard extends StatelessWidget {
-  const _IosHomeSourceCard({
-    required this.source,
-    required this.scan,
-    required this.onTap,
-    super.key,
+class _IosHomeOnboarding extends StatelessWidget {
+  const _IosHomeOnboarding({
+    required this.topPadding,
+    required this.adding,
+    required this.error,
+    required this.onAdd,
+    required this.onDismissError,
   });
 
-  final MediaSource source;
-  final SourceScanState scan;
-  final VoidCallback onTap;
+  final double topPadding;
+  final bool adding;
+  final String? error;
+  final VoidCallback onAdd;
+  final VoidCallback onDismissError;
 
   @override
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
-    final brandColor = mediaServerBrandColor(source.kind);
-    final status = scan.busy
-        ? (scan.queued ? '等待同步' : '同步中')
-        : scan.failed
-        ? '同步失败'
-        : source.lastScan == null
-        ? '等待同步'
-        : '已连接';
-    final statusColor = scan.failed
-        ? p.destructive
-        : scan.busy || source.lastScan == null
-        ? p.warning
-        : p.success;
-    final detail = [
-      source.kind.label,
-      if (source.itemCount > 0) '${source.itemCount} 项',
-    ].join(' · ');
-    return IosCard(
-      onTap: onTap,
-      semanticLabel: '${source.name}，$detail，$status',
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: brandColor.withValues(alpha: .15),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: MediaServerBrandMark(kind: source.kind, size: 26),
-          ),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  source.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: IosText.headline(p),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        28,
+        topPadding,
+        28,
+        iosBottomContentPadding(context) + 12,
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 116,
+              height: 116,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [p.accentSoft, p.card],
                 ),
-                const SizedBox(height: 3),
+                borderRadius: BorderRadius.circular(36),
+                border: Border.all(
+                  color: p.accent.withValues(alpha: .16),
+                  width: .8,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: p.shadow.withValues(alpha: .10),
+                    blurRadius: 30,
+                    offset: const Offset(0, 14),
+                  ),
+                ],
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(CupertinoIcons.film, size: 48, color: p.accent),
+                  Positioned(
+                    right: 24,
+                    top: 24,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFE9B45C),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            Semantics(
+              header: true,
+              child: Text(
+                '连接你的媒体服务器',
+                textAlign: TextAlign.center,
+                style: IosText.title(p).copyWith(fontSize: 25),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '添加 Emby、Jellyfin 或 Plex，把电影、剧集、续播和每日推荐带进首页。',
+              textAlign: TextAlign.center,
+              style: IosText.callout(p, color: p.secondaryLabel),
+            ),
+            const SizedBox(height: 18),
+            const _IosServerSupportRow(),
+            const SizedBox(height: 22),
+            IosPrimaryButton(
+              key: const ValueKey('ios-home-add-server'),
+              label: adding ? '正在打开…' : '添加媒体服务器',
+              icon: CupertinoIcons.add,
+              onPressed: adding ? null : onAdd,
+            ),
+            if (error case final error?) ...[
+              const SizedBox(height: 16),
+              IosNotice(
+                kind: IosNoticeKind.error,
+                message: error,
+                actionLabel: '关闭',
+                onAction: onDismissError,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IosServerSupportRow extends StatelessWidget {
+  const _IosServerSupportRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final kind in const [
+          MediaSourceKind.emby,
+          MediaSourceKind.jellyfin,
+          MediaSourceKind.plex,
+        ])
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: p.card,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: p.separator.withValues(alpha: .75),
+                width: .7,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MediaServerBrandMark(kind: kind, size: 15),
+                const SizedBox(width: 6),
                 Text(
-                  detail,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: IosText.footnote(p),
+                  kind.label,
+                  style: IosText.footnote(p).copyWith(
+                    color: p.secondaryLabel,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          IosStatusChip(label: status, color: statusColor),
-          const SizedBox(width: 4),
-          Icon(CupertinoIcons.chevron_right, size: 16, color: p.tertiaryLabel),
-        ],
-      ),
+      ],
     );
   }
+}
+
+class _IosHomeSkeleton extends StatelessWidget {
+  const _IosHomeSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final posterRailHeight = _posterWidth * 1.5 + 40;
+    return CustomScrollView(
+      physics: const NeverScrollableScrollPhysics(),
+      slivers: [
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: iosHomeHeroHeight(context),
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF382314),
+                    Color(0xFF2A1B12),
+                    Color(0xFF1C130D),
+                  ],
+                ),
+              ),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 30),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      _bar(const Color(0x5CFFFFFF), width: 210, height: 28),
+                      const SizedBox(height: 12),
+                      _bar(const Color(0x38FFFFFF), width: 160, height: 12),
+                      const SizedBox(height: 14),
+                      _bar(const Color(0x29FFFFFF), width: 300, height: 12),
+                      const SizedBox(height: 7),
+                      _bar(const Color(0x29FFFFFF), width: 252, height: 12),
+                      const SizedBox(height: 7),
+                      _bar(const Color(0x29FFFFFF), width: 282, height: 12),
+                      const SizedBox(height: 15),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _bar(
+                            const Color(0xD9FFFFFF),
+                            width: 6,
+                            height: 6,
+                            radius: 999,
+                          ),
+                          const SizedBox(width: 8),
+                          _bar(
+                            const Color(0x52FFFFFF),
+                            width: 6,
+                            height: 6,
+                            radius: 999,
+                          ),
+                          const SizedBox(width: 8),
+                          _bar(
+                            const Color(0x52FFFFFF),
+                            width: 6,
+                            height: 6,
+                            radius: 999,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+            child: _bar(p.fill, width: 96, height: 20, radius: 7),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: posterRailHeight,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              itemCount: 4,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (_, index) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _bar(
+                    p.fill,
+                    width: _posterWidth,
+                    height: _posterWidth * 1.5,
+                    radius: 16,
+                  ),
+                  const SizedBox(height: 10),
+                  _bar(p.fill, width: 92, height: 13, radius: 5),
+                  const SizedBox(height: 7),
+                  _bar(
+                    p.fill.withValues(alpha: .7),
+                    width: 58,
+                    height: 10,
+                    radius: 4,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _bar(
+    Color color, {
+    required double width,
+    required double height,
+    double radius = 8,
+  }) => Container(
+    width: width,
+    height: height,
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+    ),
+  );
 }
