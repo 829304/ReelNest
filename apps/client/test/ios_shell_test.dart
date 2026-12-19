@@ -12,6 +12,10 @@ import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
 import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
+import 'package:reelnest/features/ratings/data/mdblist_client.dart';
+import 'package:reelnest/features/ratings/domain/media_rating.dart';
+import 'package:reelnest/features/ratings/application/ratings_providers.dart';
+import 'package:reelnest/features/ratings/data/ratings_settings_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
@@ -63,6 +67,7 @@ Future<void> _pumpIosApp(
   List<MediaSource> sources = const [],
   HomeRepository? homeRepository,
   SourceRepository? repositoryOverride,
+  RatingsClient? ratingsClient,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(393, 852);
@@ -85,6 +90,9 @@ Future<void> _pumpIosApp(
         embyCredentialStoresProvider.overrideWithValue(
           (_) => MemoryCredentialStore(),
         ),
+        ratingsSettingsRepositoryProvider.overrideWithValue(
+          RatingsSettingsRepository(store: MemoryCredentialStore()),
+        ),
         sourcesProvider.overrideWith((ref) async => sources),
         sidebarSourcesProvider.overrideWith((ref) async => sources),
         sourceReachabilityProvider.overrideWith(
@@ -95,6 +103,8 @@ Future<void> _pumpIosApp(
         ),
         if (homeRepository != null)
           homeRepositoryProvider.overrideWithValue(homeRepository),
+        if (ratingsClient != null)
+          ratingsClientProvider.overrideWithValue(ratingsClient),
       ],
       child: const ReelNestApp(),
     ),
@@ -337,4 +347,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('最近搜索'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS ratings settings saves, tests and clears MDBList key', (
+    tester,
+  ) async {
+    await _pumpIosApp(tester, ratingsClient: _FakeRatingsClient());
+    await tester.tap(find.byKey(const ValueKey('ios-tab-settings')));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('ios-ratings-key-input'));
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-settings-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(input, 280, scrollable: scroll.first);
+    expect(find.text('未配置'), findsOneWidget);
+    await tester.enterText(input, 'valid-key');
+    await tester.tap(find.byKey(const ValueKey('ios-ratings-key-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('已配置'), findsOneWidget);
+    expect(find.text('已保存并通过连接测试。'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-ratings-key-clear')));
+    await tester.pumpAndSettle();
+    expect(find.text('未配置'), findsOneWidget);
+    expect(find.text('已清除 MDBList API Key。'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+}
+
+class _FakeRatingsClient implements RatingsClient {
+  @override
+  Future<List<MediaRating>> fetchRatings({
+    required String mediaType,
+    String? tmdbId,
+    String? imdbId,
+    required String apiKey,
+    ScanCancellation? cancellation,
+  }) async => const [];
+
+  @override
+  Future<void> validateKey(
+    String apiKey, {
+    ScanCancellation? cancellation,
+  }) async {
+    if (apiKey != 'valid-key') throw const RatingsFailure('invalid');
+  }
 }

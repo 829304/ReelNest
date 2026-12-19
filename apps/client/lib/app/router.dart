@@ -26,7 +26,7 @@ import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
 import '../features/home/presentation/ios/ios_home_navigation.dart';
 import '../features/home/presentation/ios/ios_home_page.dart';
-import '../features/home/presentation/ios/ios_media_preview_page.dart';
+import '../features/home/presentation/ios/ios_media_detail_page.dart';
 import '../features/sources/presentation/ios/ios_library_page.dart';
 import '../features/search/presentation/ios/ios_search_page.dart';
 import '../features/recent/presentation/ios/ios_recent_page.dart';
@@ -61,7 +61,7 @@ GoRoute _iosMediaPreviewRoute() => GoRoute(
         if (identity == null || extra is! HomeVideo) {
           return const IosMediaPreviewInvalidPage();
         }
-        return IosMediaPreviewPage(key: state.pageKey, video: extra);
+        return IosMediaDetailPage(key: state.pageKey, video: extra);
       },
     );
 

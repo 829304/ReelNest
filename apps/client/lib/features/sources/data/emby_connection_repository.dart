@@ -517,6 +517,46 @@ class EmbyConnectionRepository {
     );
   }
 
+  Future<Uint8List?> logo(
+    IndexedMedia item, {
+    int? maxWidth,
+    ScanCancellation? cancellation,
+  }) async {
+    cancellation?.check();
+    await _requireSource(item.identity.sourceId);
+    final remote = item.remote;
+    if (remote == null) return null;
+    return _foreground(
+      item.identity.sourceId,
+      (api, session) => api.logo(
+        session,
+        remote.externalId,
+        maxWidth: maxWidth,
+        cancellation: cancellation,
+      ),
+      cancellation: cancellation,
+    );
+  }
+
+  Future<List<EmbyRemoteImage>> remoteImages(
+    IndexedMedia item, {
+    ScanCancellation? cancellation,
+  }) async {
+    cancellation?.check();
+    await _requireSource(item.identity.sourceId);
+    final remote = item.remote;
+    if (remote == null) throw const SourceFailure('此媒体没有远程图片信息。');
+    return _foreground(
+      item.identity.sourceId,
+      (api, session) => api.remoteImages(
+        session,
+        remote.externalId,
+        cancellation: cancellation,
+      ),
+      cancellation: cancellation,
+    );
+  }
+
   Future<List<EmbySubtitle>> subtitles(
     IndexedMedia item, {
     ScanCancellation? cancellation,

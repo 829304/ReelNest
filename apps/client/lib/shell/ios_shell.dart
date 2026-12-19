@@ -3,6 +3,7 @@ import 'package:flutter/material.dart' show Brightness, Theme;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/home/application/ios_detail_artwork_providers.dart';
 import '../ui/ios/ios_components.dart';
 import '../ui/ios/ios_theme.dart';
 import 'ios_dock.dart';
@@ -118,8 +119,34 @@ class _IosShellState extends ConsumerState<IosShell> {
     final reduced = MediaQuery.disableAnimationsOf(context);
     final collapsed = ref.watch(iosDockCollapsedProvider);
     final bottom = iosDockBottom(context);
-    final tint = dark ? const Color(0xB31A1510) : const Color(0xBFFFFDF9);
-    final border = dark ? const Color(0x3DFFFFFF) : const Color(0xE6FFFFFF);
+    final ambient = widget.selectedIndex == 0
+        ? ref.watch(iosHomeAmbientProvider)
+        : null;
+    final dynamicForeground = ambient == null
+        ? null
+        : ambient.isDark
+        ? const Color(0xFFFFFFFF)
+        : const Color(0xFF171717);
+    final foreground = dynamicForeground ?? p.label;
+    final accent = dynamicForeground ?? p.accent;
+    final inactive =
+        dynamicForeground?.withValues(alpha: .62) ?? p.secondaryLabel;
+    final tint = ambient == null
+        ? (dark ? const Color(0xB31A1510) : const Color(0xBFFFFDF9))
+        : (ambient.isDark
+              ? const Color(0x99202024)
+              : const Color(0x99FFFFFF));
+    final border = ambient == null
+        ? (dark ? const Color(0x3DFFFFFF) : const Color(0xE6FFFFFF))
+        : (ambient.isDark
+              ? const Color(0x38FFFFFF)
+              : const Color(0x80FFFFFF));
+    final selectedFill = ambient == null
+        ? (dark ? const Color(0xD93A2B16) : const Color(0xD9F6E5C7))
+        : (ambient.isDark
+              ? const Color(0x33FFFFFF)
+              : const Color(0x66FFFFFF));
+    final miniColor = dynamicForeground ?? p.label;
 
     return Stack(
       fit: StackFit.expand,
@@ -143,10 +170,12 @@ class _IosShellState extends ConsumerState<IosShell> {
                         collapsed: collapsed,
                         selectedIndex: widget.selectedIndex,
                         destinations: iosShellDestinations,
-                        accent: p.accent,
-                        inactive: p.secondaryLabel,
+                        accent: accent,
+                        inactive: inactive,
                         tint: tint,
                         border: border,
+                        selectedFill: selectedFill,
+                        miniColor: miniColor,
                         reduced: reduced,
                         onDestinationTap: _onDestinationTap,
                       ),
@@ -157,8 +186,8 @@ class _IosShellState extends ConsumerState<IosShell> {
                     size: iosTabBarHeight,
                     selected: widget.selectedIndex == iosSearchBranchIndex,
                     foreground: widget.selectedIndex == iosSearchBranchIndex
-                        ? p.accent
-                        : p.label,
+                        ? accent
+                        : foreground,
                     tint: tint,
                     border: border,
                     onTap: () => _select(iosSearchBranchIndex),
@@ -183,6 +212,8 @@ class _IosDockPill extends StatelessWidget {
     required this.inactive,
     required this.tint,
     required this.border,
+    required this.selectedFill,
+    required this.miniColor,
     required this.reduced,
     required this.onDestinationTap,
   });
@@ -195,12 +226,13 @@ class _IosDockPill extends StatelessWidget {
   final Color inactive;
   final Color tint;
   final Color border;
+  final Color selectedFill;
+  final Color miniColor;
   final bool reduced;
   final ValueChanged<int> onDestinationTap;
 
   @override
   Widget build(BuildContext context) {
-    final p = IosPalette.of(context);
     final collapsedWidth = iosTabBarHeight;
     final target = collapsed ? collapsedWidth : expandedWidth;
     return TweenAnimationBuilder<double>(
@@ -251,6 +283,7 @@ class _IosDockPill extends StatelessWidget {
                                   selected: selectedIndex == index,
                                   accent: accent,
                                   inactive: inactive,
+                                  selectedFill: selectedFill,
                                   onTap: () => onDestinationTap(index),
                                 ),
                               ),
@@ -279,7 +312,7 @@ class _IosDockPill extends StatelessWidget {
                                 child: Icon(
                                   CupertinoIcons.house_fill,
                                   size: 22,
-                                  color: p.label,
+                                  color: miniColor,
                                 ),
                               ),
                             ),
@@ -349,6 +382,7 @@ class _IosTabItem extends StatelessWidget {
     required this.selected,
     required this.accent,
     required this.inactive,
+    required this.selectedFill,
     required this.onTap,
     super.key,
   });
@@ -357,12 +391,12 @@ class _IosTabItem extends StatelessWidget {
   final bool selected;
   final Color accent;
   final Color inactive;
+  final Color selectedFill;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final reduced = MediaQuery.disableAnimationsOf(context);
     final color = selected ? accent : inactive;
     return Semantics(
@@ -381,9 +415,7 @@ class _IosTabItem extends StatelessWidget {
                 : const Duration(milliseconds: 200),
             curve: Curves.easeOut,
             decoration: BoxDecoration(
-              color: selected
-                  ? (dark ? const Color(0xD93A2B16) : const Color(0xD9F6E5C7))
-                  : const Color(0x00000000),
+              color: selected ? selectedFill : const Color(0x00000000),
               borderRadius: BorderRadius.circular(999),
             ),
             child: Column(

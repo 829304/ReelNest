@@ -69,6 +69,13 @@ abstract interface class RemoteMediaClient {
     ScanCancellation? cancellation,
   });
 
+  /// Remote image candidates when the server has no local artwork.
+  Future<List<EmbyRemoteImage>> remoteImages(
+    EmbySession session,
+    String itemId, {
+    ScanCancellation? cancellation,
+  });
+
   Future<List<EmbySubtitle>> subtitles(
     EmbySession session,
     String itemId,
@@ -105,6 +112,14 @@ abstract interface class RemoteMediaClient {
     String itemId, {
     bool backdrop = false,
     int index = 0,
+    int? maxWidth,
+    ScanCancellation? cancellation,
+  });
+
+  /// Server-stored transparent title logo when the item has one.
+  Future<Uint8List?> logo(
+    EmbySession session,
+    String itemId, {
     int? maxWidth,
     ScanCancellation? cancellation,
   });

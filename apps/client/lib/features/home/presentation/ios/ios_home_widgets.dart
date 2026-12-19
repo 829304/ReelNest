@@ -3,13 +3,18 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Colors;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../domain/media.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../sources/data/artwork_image_pipeline.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
+import '../../../ratings/application/ratings_providers.dart';
+import '../../../ratings/domain/media_rating.dart';
+import '../../application/ios_detail_artwork_providers.dart';
 import '../../domain/home_snapshot.dart';
+import 'ios_rating_row.dart';
 
 /// Width of the 16:9 continue-watching card on the home rail.
 const double iosHomeContinueWidth = 244;
@@ -21,8 +26,8 @@ const double iosHomeContinueWidth = 244;
 double iosHomeHeroHeight(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
   final scaler = MediaQuery.textScalerOf(context);
-  // Matches IosHomeRailHeader: top 20 + title line + bottom 12.
-  final headerBlock = 20 + scaler.scale(20) * 1.15 + 12;
+  // Matches the first IosHomeRailHeader: top 4 + title line + bottom 12.
+  final headerBlock = 4 + scaler.scale(20) * 1.15 + 12;
   const continueCardHeight = iosHomeContinueWidth * 9 / 16;
   // Small gap between the continue card and the floating dock.
   const cardGap = 10.0;
@@ -41,12 +46,14 @@ class IosHomeHero extends StatefulWidget {
     required this.items,
     required this.fallbackSubtitle,
     required this.onOpen,
+    this.onPageChanged,
     super.key,
   });
 
   final List<HomeVideo> items;
   final String? fallbackSubtitle;
   final ValueChanged<HomeVideo> onOpen;
+  final ValueChanged<int>? onPageChanged;
 
   @override
   State<IosHomeHero> createState() => _IosHomeHeroState();
@@ -141,6 +148,7 @@ class _IosHomeHeroState extends State<IosHomeHero> {
               controller: _controller,
               itemCount: items.length,
               onPageChanged: (index) {
+                widget.onPageChanged?.call(index);
                 if (mounted) setState(() => _page = index);
               },
               itemBuilder: (_, index) => _IosHomeHeroSlide(
@@ -177,7 +185,7 @@ class _IosHomeHeroState extends State<IosHomeHero> {
   }
 }
 
-class _IosHomeHeroSlide extends StatelessWidget {
+class _IosHomeHeroSlide extends ConsumerWidget {
   const _IosHomeHeroSlide({
     required this.index,
     required this.video,
@@ -197,7 +205,7 @@ class _IosHomeHeroSlide extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final item = video.item;
     final genres = item.remote?.genres.isNotEmpty == true
         ? item.remote!.genres
@@ -215,6 +223,118 @@ class _IosHomeHeroSlide extends StatelessWidget {
       landscape: true,
       hero: true,
     );
+    final revision = video.source.lastScan?.millisecondsSinceEpoch ?? 0;
+    final remoteArtwork = ref
+        .watch(
+          iosMovieRemoteArtworkProvider((
+            identity: item.identity,
+            revision: revision,
+          )),
+        )
+        .value;
+    final coverArtwork = ref
+        .watch(
+          iosMovieCoverArtworkProvider((
+            identity: item.identity,
+            revision: revision,
+            hasPoster: item.posterPath != null,
+          )),
+        )
+        .value;
+    final artwork = remoteArtwork ?? coverArtwork;
+    final rawLogo = ref
+        .watch(
+          iosMovieLogoProvider((
+            identity: item.identity,
+            revision: revision,
+          )),
+        )
+        .value;
+    final palette = artwork?.palette;
+    final logoBytes =
+        rawLogo != null && iosLogoContrasts(rawLogo, palette)
+        ? rawLogo.bytes
+        : null;
+    MediaRatings? externalRatings;
+    final tmdbId = item.remote?.tmdbId;
+    if (tmdbId != null && tmdbId > 0) {
+      externalRatings = ref
+          .watch(
+            mediaRatingsProvider((
+              mediaType: item.isSeries ? 'show' : 'movie',
+              tmdbId: tmdbId.toString(),
+              imdbId: null,
+            )),
+          )
+          .value;
+    }
+    final ratingItems = externalRatings?.items ?? const <MediaRating>[];
+    final ambientDark = palette?.isDark ?? true;
+    final foreground = palette == null
+        ? Colors.white
+        : ambientDark
+        ? Colors.white
+        : const Color(0xFF171717);
+    final secondary = foreground.withValues(alpha: ambientDark ? .86 : .80);
+    final starColor = ambientDark
+        ? const Color(0xFFF2C36B)
+        : const Color(0xFFC98621);
+    final titleShadows = ambientDark || palette == null
+        ? const [
+            Shadow(
+              color: Color(0xB3000000),
+              blurRadius: 24,
+              offset: Offset(0, 5),
+            ),
+          ]
+        : null;
+    final textShadows = ambientDark || palette == null
+        ? const [Shadow(color: Color(0xA6000000), blurRadius: 12)]
+        : null;
+    final gradientColors = palette == null
+        ? const [
+            Color(0x8C000000),
+            Color(0x47000000),
+            Color(0x12000000),
+            Color(0x52000000),
+            Color(0xC7000000),
+            Color(0xE6000000),
+            Color(0xFA000000),
+          ]
+        : ambientDark
+        ? [
+            const Color(0x59000000),
+            const Color(0x1F000000),
+            const Color(0x00000000),
+            palette.background.withValues(alpha: .18),
+            palette.background.withValues(alpha: .62),
+            palette.background.withValues(alpha: .90),
+            palette.background,
+          ]
+        : [
+            palette.background.withValues(alpha: .26),
+            palette.background.withValues(alpha: .06),
+            const Color(0x00000000),
+            palette.background.withValues(alpha: .28),
+            palette.background.withValues(alpha: .72),
+            palette.background.withValues(alpha: .92),
+            palette.background,
+          ];
+
+    Widget fallbackTitle() => Text(
+      item.title,
+      textAlign: TextAlign.center,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: foreground,
+        fontSize: 31,
+        height: 1.1,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -.7,
+        shadows: titleShadows,
+      ),
+    );
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -225,61 +345,62 @@ class _IosHomeHeroSlide extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          LocalMediaArtwork(
-            source: video.source,
-            item: item,
-            backdrop: true,
-            minimumDecodeWidth: homeBackdropDecodeWidth,
-            placeholder: fallback,
-          ),
-          // Keep status-bar icons and overlay text legible over bright artwork.
-          const DecoratedBox(
+          if (artwork != null)
+            Image.memory(
+              artwork.bytes,
+              key: ValueKey('ios-home-hero-image-$index'),
+              fit: BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) => fallback,
+            )
+          else
+            fallback,
+          DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                stops: [0, .18, .42, .66, .86, 1],
-                colors: [
-                  Color(0x8C000000),
-                  Color(0x47000000),
-                  Color(0x12000000),
-                  Color(0x52000000),
-                  Color(0xC7000000),
-                  Color(0xF0000000),
-                ],
+                stops: const [0, .18, .42, .60, .76, .90, 1],
+                colors: gradientColors,
               ),
             ),
           ),
           Positioned(
             left: 20,
             right: 20,
-            bottom: 26,
+            bottom: 8,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    item.title,
-                    key: ValueKey('ios-hero-title-$index'),
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 31,
-                      height: 1.1,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -.7,
-                      shadows: [
-                        Shadow(
-                          color: Color(0xB3000000),
-                          blurRadius: 24,
-                          offset: Offset(0, 5),
-                        ),
-                      ],
-                    ),
+                KeyedSubtree(
+                  key: ValueKey('ios-hero-title-$index'),
+                  child: Semantics(
+                    header: true,
+                    label: logoBytes != null ? item.title : null,
+                    excludeSemantics: logoBytes != null,
+                    child: logoBytes != null
+                        ? Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxWidth: iosTitleLogoMaxWidth,
+                                maxHeight: iosTitleLogoMaxHeight,
+                              ),
+                              child: Image.memory(
+                                logoBytes,
+                                key: ValueKey('ios-hero-logo-$index'),
+                                fit: BoxFit.contain,
+                                gaplessPlayback: true,
+                                excludeFromSemantics: true,
+                                errorBuilder: (_, _, _) => fallbackTitle(),
+                              ),
+                            ),
+                          )
+                        : fallbackTitle(),
                   ),
                 ),
                 const SizedBox(height: 9),
@@ -289,7 +410,7 @@ class _IosHomeHeroSlide extends StatelessWidget {
                       if (rating != null && rating > 0) ...[
                         TextSpan(
                           text: '★ ${rating.toStringAsFixed(1)}',
-                          style: const TextStyle(color: Color(0xFFF2C36B)),
+                          style: TextStyle(color: starColor),
                         ),
                         if (metaParts.isNotEmpty) const TextSpan(text: '  |  '),
                       ],
@@ -299,12 +420,12 @@ class _IosHomeHeroSlide extends StatelessWidget {
                   textAlign: TextAlign.center,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xF2FFFFFF),
+                  style: TextStyle(
+                    color: secondary,
                     fontSize: 13,
                     height: 1.25,
                     fontWeight: FontWeight.w600,
-                    shadows: [Shadow(color: Color(0xA6000000), blurRadius: 12)],
+                    shadows: textShadows,
                   ),
                 ),
                 const SizedBox(height: 11),
@@ -315,14 +436,22 @@ class _IosHomeHeroSlide extends StatelessWidget {
                   textAlign: TextAlign.left,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xE0FFFFFF),
+                  style: TextStyle(
+                    color: secondary,
                     fontSize: 14,
                     height: 1.45,
                     fontWeight: FontWeight.w400,
-                    shadows: [Shadow(color: Color(0xA6000000), blurRadius: 14)],
+                    shadows: textShadows,
                   ),
                 ),
+                if (ratingItems.isNotEmpty) ...[
+                  const SizedBox(height: 9),
+                  IosRatingsRow(
+                    ratings: ratingItems,
+                    labelColor: secondary,
+                    padding: EdgeInsets.zero,
+                  ),
+                ],
                 if (count > 1) ...[
                   const SizedBox(height: 12),
                   Center(
@@ -330,6 +459,10 @@ class _IosHomeHeroSlide extends StatelessWidget {
                       count: count,
                       current: current,
                       onSelected: onSelected,
+                      activeColor: foreground,
+                      inactiveColor: foreground.withValues(
+                        alpha: ambientDark ? .38 : .32,
+                      ),
                     ),
                   ),
                 ],
@@ -347,11 +480,14 @@ class _IosHeroDots extends StatelessWidget {
     required this.count,
     required this.current,
     required this.onSelected,
+    this.activeColor = Colors.white,
+    this.inactiveColor = const Color(0x61FFFFFF),
   });
 
   final int count;
   final int current;
   final ValueChanged<int> onSelected;
+  final Color activeColor, inactiveColor;
 
   @override
   Widget build(BuildContext context) {
@@ -380,8 +516,8 @@ class _IosHeroDots extends StatelessWidget {
                     height: 6,
                     decoration: BoxDecoration(
                       color: index == current
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: .38),
+                          ? activeColor
+                          : inactiveColor,
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
@@ -699,16 +835,22 @@ String _playbackClock(Duration value) {
 
 /// Section header shared by the horizontal home rails.
 class IosHomeRailHeader extends StatelessWidget {
-  const IosHomeRailHeader({required this.title, this.subtitle, super.key});
+  const IosHomeRailHeader({
+    required this.title,
+    this.subtitle,
+    this.topPadding = 20,
+    super.key,
+  });
 
   final String title;
   final String? subtitle;
+  final double topPadding;
 
   @override
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+      padding: EdgeInsets.fromLTRB(20, topPadding, 20, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [

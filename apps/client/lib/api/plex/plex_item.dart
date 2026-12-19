@@ -64,6 +64,22 @@ double? _rating(String? text) {
 }
 
 /// Translate protocol fields at the boundary; the shared index remains token-free.
+String? _plexRatingSource(String? image, {required bool audience}) {
+  final value = image?.toLowerCase() ?? '';
+  if (value.isEmpty) return null;
+  if (value.contains('imdb')) return 'imdb';
+  if (value.contains('rottentomatoes') ||
+      value.contains('rottentomato') ||
+      value.contains('tomato')) {
+    return audience ? 'rottentomatoesAudience' : 'rottentomatoesCritics';
+  }
+  if (value.contains('trakt')) return 'trakt';
+  if (value.contains('themoviedb') || value.contains('tmdb')) return 'tmdb';
+  if (value.contains('douban')) return 'douban';
+  return audience ? 'audience' : 'critic';
+}
+
+
 EmbyItem plexItem(XmlElement node, Uri server) {
   final id = plexText(node, 'ratingKey');
   final name = plexText(node, 'title');
@@ -204,6 +220,24 @@ EmbyItem plexItem(XmlElement node, Uri server) {
       'Tmdb': plexProviderId(node, 'tmdb'),
       'Imdb': plexProviderId(node, 'imdb'),
     },
+    'Ratings': [
+      if (_rating(plexText(node, 'rating')) case final rating?)
+        {
+          'Source': _plexRatingSource(
+            plexText(node, 'ratingImage'),
+            audience: false,
+          ),
+          'Value': rating,
+        },
+      if (_rating(plexText(node, 'audienceRating')) case final audience?)
+        {
+          'Source': _plexRatingSource(
+            plexText(node, 'audienceRatingImage'),
+            audience: true,
+          ),
+          'Value': audience,
+        },
+    ],
     'OfficialRating': plexText(node, 'contentRating'),
     'Studios': [
       if (plexText(node, 'studio') != null) {'Name': plexText(node, 'studio')},

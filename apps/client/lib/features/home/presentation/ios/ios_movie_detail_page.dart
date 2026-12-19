@@ -1,0 +1,2187 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show Brightness, Theme;
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../../api/emby/emby_detail.dart';
+import '../../../../domain/media_source.dart';
+import '../../../../domain/playback_record.dart';
+import '../../../../ui/ios/ios_components.dart';
+import '../../../../ui/ios/ios_theme.dart';
+import '../../../library/application/video_preferences_provider.dart';
+import '../../../metadata/application/tmdb_providers.dart';
+import '../../../playback/application/playback_providers.dart';
+import '../../../ratings/application/ratings_providers.dart';
+import '../../../ratings/domain/media_rating.dart';
+import '../../../sources/application/emby_providers.dart';
+import '../../../sources/application/source_providers.dart';
+import '../../../sources/presentation/emby_detail_extras.dart';
+import '../../application/ios_detail_artwork_providers.dart';
+import '../../application/ios_detail_providers.dart';
+import '../../domain/home_snapshot.dart';
+import 'ios_rating_row.dart';
+
+enum _MovieMenuAction { watched, unwatched, share }
+
+class _MoviePalette {
+  const _MoviePalette({
+    required this.dark,
+    required this.background,
+    required this.heroBase,
+    required this.label,
+    required this.secondary,
+    required this.tertiary,
+    required this.border,
+    required this.card,
+    required this.chip,
+    required this.playTrack,
+    required this.playFill,
+    required this.buttonForeground,
+    required this.star,
+    required this.controlFill,
+    required this.controlForeground,
+    required this.menuBackground,
+    required this.menuForeground,
+  });
+
+  final bool dark;
+  final Color background;
+  final Color heroBase;
+  final Color label;
+  final Color secondary;
+  final Color tertiary;
+  final Color border;
+  final Color card;
+  final Color chip;
+  final Color playTrack;
+  final Color playFill;
+  final Color buttonForeground;
+  final Color star;
+  final Color controlFill;
+  final Color controlForeground;
+  final Color menuBackground;
+  final Color menuForeground;
+
+  factory _MoviePalette.of(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final p = IosPalette.of(context);
+    if (isDark) {
+      return const _MoviePalette(
+        dark: true,
+        background: Color(0xFF333333),
+        heroBase: Color(0xFF3A3A3A),
+        label: Color(0xFFF5F5F5),
+        secondary: Color(0xFFB8B8B8),
+        tertiary: Color(0xFF8E8E93),
+        border: Color(0x38FFFFFF),
+        card: Color(0xFF383838),
+        chip: Color(0xFF3A3A3A),
+        playTrack: Color(0x99D9D9DB),
+        playFill: Color(0xFFFFFFFF),
+        buttonForeground: Color(0xFF111111),
+        star: Color(0xFFF5C542),
+        controlFill: Color(0x996E6E71),
+        controlForeground: Color(0xFF141414),
+        menuBackground: Color(0xD9D3D3D6),
+        menuForeground: Color(0xFF101010),
+      );
+    }
+    return _MoviePalette(
+      dark: false,
+      background: p.background,
+      heroBase: p.background,
+      label: p.label,
+      secondary: p.secondaryLabel,
+      tertiary: p.tertiaryLabel,
+      border: p.separator.withValues(alpha: .85),
+      card: p.card,
+      chip: p.card,
+      playTrack: const Color(0xFFE9DFCF),
+      playFill: const Color(0xFFFFFDF9),
+      buttonForeground: p.label,
+      star: const Color(0xFFD99A1A),
+      controlFill: const Color(0xB3FFFFFF),
+      controlForeground: p.label,
+      menuBackground: p.card.withValues(alpha: .96),
+      menuForeground: p.label,
+    );
+  }
+
+  factory _MoviePalette.fromAmbient(IosAmbientPalette ambient) {
+    final background = ambient.background;
+    if (ambient.isDark) {
+      return _MoviePalette(
+        dark: true,
+        background: background,
+        heroBase: background,
+        label: const Color(0xFFF8F8F8),
+        secondary: const Color(0xD9FFFFFF),
+        tertiary: const Color(0xA6FFFFFF),
+        border: const Color(0x3DFFFFFF),
+        card: const Color(0x1FFFFFFF),
+        chip: const Color(0x1FFFFFFF),
+        playTrack: const Color(0xB8FFFFFF),
+        playFill: const Color(0xFFFFFFFF),
+        buttonForeground: const Color(0xFF111111),
+        star: const Color(0xFFF5C542),
+        controlFill: const Color(0x8CFFFFFF),
+        controlForeground: const Color(0xFF111111),
+        menuBackground: const Color(0xD9D3D3D6),
+        menuForeground: const Color(0xFF101010),
+      );
+    }
+    return _MoviePalette(
+      dark: false,
+      background: background,
+      heroBase: background,
+      label: const Color(0xFF171717),
+      secondary: const Color(0x99000000),
+      tertiary: const Color(0x66000000),
+      border: const Color(0x21000000),
+      card: const Color(0xB8FFFFFF),
+      chip: const Color(0xB8FFFFFF),
+      playTrack: const Color(0xB3FFFFFF),
+      playFill: const Color(0xFFFFFFFF),
+      buttonForeground: const Color(0xFF111111),
+      star: const Color(0xFFD99A1A),
+      controlFill: const Color(0xB8FFFFFF),
+      controlForeground: const Color(0xFF171717),
+      menuBackground: const Color(0xF2FFFFFF),
+      menuForeground: const Color(0xFF171717),
+    );
+  }
+}
+
+/// VidHub-inspired single movie detail layout. Series keep the existing layout
+/// until their separate redesign batch.
+class IosMovieDetailPage extends ConsumerStatefulWidget {
+  const IosMovieDetailPage({required this.video, required this.root, super.key});
+
+  final HomeVideo video;
+  final IndexedMedia root;
+
+  @override
+  ConsumerState<IosMovieDetailPage> createState() => _IosMovieDetailPageState();
+}
+
+class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
+  final ScrollController _scrollController = ScrollController();
+  int _detailRefresh = 0;
+  bool _expandedOverview = false;
+  bool _busy = false;
+  bool _scrolled = false;
+  bool _pastHero = false;
+  OverlayEntry? _toastEntry;
+  Timer? _toastTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    _toastTimer?.cancel();
+    final entry = _toastEntry;
+    _toastEntry = null;
+    if (entry != null && entry.mounted) entry.remove();
+    super.dispose();
+  }
+
+  double _heroExtent(MediaQueryData media) => math.min(
+    media.size.width * 1.46,
+    media.size.height * .70,
+  );
+
+  void _onScroll() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final media = MediaQuery.of(context);
+    final hero = _heroExtent(media);
+    final past = _scrollController.position.pixels > hero - media.padding.top - 64;
+    final scrolled = _scrollController.position.pixels > 4;
+    if (past != _pastHero || scrolled != _scrolled) {
+      setState(() {
+        _pastHero = past;
+        _scrolled = scrolled;
+      });
+    }
+  }
+
+  void _showToast(String message, {bool error = false}) {
+    if (!mounted) return;
+    _toastTimer?.cancel();
+    final previous = _toastEntry;
+    if (previous != null && previous.mounted) previous.remove();
+    final colors = _MoviePalette.of(context);
+    final entry = OverlayEntry(
+      builder: (_) => Positioned(
+        left: 24,
+        right: 24,
+        bottom: MediaQuery.paddingOf(context).bottom + 28,
+        child: IgnorePointer(
+          child: Center(
+            child: Container(
+              key: const ValueKey('ios-detail-toast'),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: error
+                    ? const Color(0xE6C43C3C)
+                    : colors.dark
+                    ? const Color(0xE61B1B1D)
+                    : const Color(0xF2FFFFFF),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: error
+                      ? const Color(0x33FFFFFF)
+                      : colors.border.withValues(alpha: .9),
+                  width: .6,
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 18,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: error ? const Color(0xFFFFFFFF) : colors.label,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    _toastEntry = entry;
+    Overlay.of(context, rootOverlay: true).insert(entry);
+    _toastTimer = Timer(const Duration(seconds: 2), () {
+      if (entry.mounted) entry.remove();
+      if (_toastEntry == entry) _toastEntry = null;
+    });
+  }
+
+  PlaybackRecord _effectiveRecord(
+    PlaybackRecord? current,
+    PlaybackRecord fallback,
+  ) {
+    if (current != null &&
+        (current.position > Duration.zero ||
+            current.duration > Duration.zero ||
+            current.watched ||
+            current.lastPlayedAt != null)) {
+      return current;
+    }
+    return fallback;
+  }
+
+  Future<void> _showPlaybackPending(String title) async {
+    if (!mounted) return;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (dialogContext) => CupertinoAlertDialog(
+        key: const ValueKey('ios-detail-play-pending'),
+        title: const Text('iOS 播放页即将接入'),
+        content: Text('已定位到「$title」。播放器与手势控制将在下一批实现。'),
+        actions: [
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _runAction(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) _showToast(sourceErrorMessage(error), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _toggleFavorite(bool favorite) => _runAction(() async {
+    await ref.read(iosDetailActionsProvider).setFavorite(
+      widget.root.identity,
+      !favorite,
+    );
+    if (mounted) _showToast(favorite ? '已取消收藏' : '已收藏');
+  });
+
+  Future<void> _toggleWatchlist(bool watchlist) => _runAction(() async {
+    await ref.read(iosDetailActionsProvider).setWatchlist(
+      widget.root.identity,
+      !watchlist,
+    );
+    if (mounted) _showToast(watchlist ? '已移出想看' : '已加入想看');
+  });
+
+  Future<void> _markWatched(bool watched) => _runAction(() async {
+    final failed = await ref
+        .read(iosDetailActionsProvider)
+        .markWatched(widget.root.identity, watched);
+    if (!mounted) return;
+    _showToast(
+      failed == 0
+          ? (watched ? '已标记为已观看' : '已标记为未观看')
+          : '有 $failed 个条目未能写回远程服务器，本机状态已保存，请检查连接后重新操作。',
+      error: failed > 0,
+    );
+  });
+
+  Future<void> _share(String title, String? overview, double? rating) =>
+      _runAction(() async {
+        final year = widget.root.year;
+        final text = [
+          '$title${year != null ? ' ($year)' : ''}'
+              '${rating != null && rating > 0 ? ' · ★${rating.toStringAsFixed(1)}' : ''}',
+          if (overview != null && overview.trim().isNotEmpty)
+            overview.trim(),
+        ].join('\n');
+        await ref
+            .read(shareTextServiceProvider)
+            .share(text: text, subject: title);
+        if (mounted) _showToast('已打开分享');
+      });
+
+  Future<void> _openMoreMenu(bool watched, _MoviePalette colors) async {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final action = await showGeneralDialog<_MovieMenuAction>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭更多菜单',
+      barrierColor: const Color(0x26000000),
+      transitionDuration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      pageBuilder: (dialogContext, _, _) => Stack(
+        children: [
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 58,
+            right: 14,
+            child: _MovieMoreMenu(
+              colors: colors,
+              onSelected: (value) => Navigator.of(dialogContext).pop(value),
+            ),
+          ),
+        ],
+      ),
+      transitionBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: .92, end: 1).animate(curved),
+            alignment: Alignment.topRight,
+            child: child,
+          ),
+        );
+      },
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _MovieMenuAction.watched:
+        await _markWatched(true);
+      case _MovieMenuAction.unwatched:
+        await _markWatched(false);
+      case _MovieMenuAction.share:
+        await _share(
+          widget.root.title,
+          _overviewFor(widget.video, widget.root, null),
+          widget.video.providerRating,
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final video = widget.video;
+    final root = widget.root;
+    final detailIdentity = root.identity;
+    final detailAsync = video.source.kind.isRemoteVideoSource
+        ? ref.watch(
+            embyDetailProvider((
+              identity: detailIdentity,
+              refresh: _detailRefresh,
+            )),
+          )
+        : null;
+    final snapshot = detailAsync?.value;
+    final detail = snapshot?.detail;
+    final revision = math.max(
+      snapshot?.fetchedAt.millisecondsSinceEpoch ?? 0,
+      video.source.lastScan?.millisecondsSinceEpoch ?? 0,
+    );
+    final hasLocalPoster = detail?.hasPoster ?? root.posterPath != null;
+    final detailLoading = detailAsync?.isLoading == true && snapshot == null;
+    final remoteArtwork = detailLoading
+        ? null
+        : ref
+              .watch(
+                iosMovieRemoteArtworkProvider((
+                  identity: detailIdentity,
+                  revision: revision,
+                )),
+              )
+              .value;
+    final coverArtwork = ref
+        .watch(
+          iosMovieCoverArtworkProvider((
+            identity: detailIdentity,
+            revision: revision,
+            hasPoster: hasLocalPoster,
+          )),
+        )
+        .value;
+    final artwork = remoteArtwork ?? coverArtwork;
+    final rawLogo = detail?.hasLogo == true
+        ? ref
+              .watch(
+                iosMovieLogoProvider((
+                  identity: detailIdentity,
+                  revision: revision,
+                )),
+              )
+              .value
+        : null;
+    final colors = artwork != null
+        ? _MoviePalette.fromAmbient(artwork.palette)
+        : _MoviePalette.of(context);
+    final logoBytes =
+        rawLogo != null && iosLogoContrasts(rawLogo, artwork?.palette)
+        ? rawLogo.bytes
+        : null;
+    final recordAsync = ref.watch(playbackRecordProvider(detailIdentity));
+    final record = _effectiveRecord(recordAsync.value, video.entry.record);
+    final prefsAsync = ref.watch(videoPreferencesProvider(detailIdentity));
+    final prefs = prefsAsync.value;
+    final favorite = prefs?.favorite ?? root.remote?.favorite == true;
+    final watchlist = prefs?.watchlist ?? video.entry.watchlist;
+    final progress = record.duration.inMilliseconds > 0
+        ? record.progress
+        : 0.0;
+    final playLabel = record.watched
+        ? '重新播放'
+        : progress > .02 && record.position > Duration.zero
+        ? '继续播放'
+        : '播放';
+    final overview = _overviewFor(video, root, detail);
+    final genres = detail != null && detail.genres.isNotEmpty
+        ? detail.genres
+        : root.remote?.genres.isNotEmpty == true
+        ? root.remote!.genres
+        : video.genres;
+    final rating = video.providerRating;
+    final media = MediaQuery.of(context);
+    final screenWidth = media.size.width;
+    final top = media.padding.top;
+    final heroHeight = _heroExtent(media);
+    final metaLine = _secondMetaLine(detail, record);
+    final fileCard = _fileCardInfo(root, detail, metaLine);
+    final tmdbRating = ref
+        .watch(tmdbMovieMetadataProvider(detailIdentity))
+        .value
+        ?.candidate
+        .rating;
+    final ratingTmdbId =
+        detail?.tmdbId ?? root.remote?.tmdbId?.toString();
+    final ratingImdbId = detail?.imdbId;
+    MediaRatings? externalRatings;
+    if ((ratingTmdbId?.isNotEmpty ?? false) ||
+        (ratingImdbId?.isNotEmpty ?? false)) {
+      externalRatings = ref
+          .watch(
+            mediaRatingsProvider((
+              mediaType: 'movie',
+              tmdbId: ratingTmdbId,
+              imdbId: ratingImdbId,
+            )),
+          )
+          .value;
+    }
+    final ratings = _movieRatings(
+      detail,
+      tmdbRating,
+      externalRatings?.items,
+    );
+    final showResume = !record.watched && record.position > Duration.zero;
+    final progressFraction = record.watched
+        ? 0.0
+        : record.duration.inMilliseconds > 0
+        ? record.progress.clamp(0.0, 1.0).toDouble()
+        : 0.0;
+    final playHeight = showResume ? 60.0 : 52.0;
+    final useLightStatusIcons = _scrolled
+        ? colors.dark
+        : (artwork?.palette.topIsDark ?? colors.dark);
+    final titleColor = colors.label;
+
+    Widget heroBackground() => Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: colors.heroBase),
+        if (artwork != null)
+          Image.memory(
+            artwork.bytes,
+            key: const ValueKey('ios-detail-hero-image'),
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => ColoredBox(color: colors.heroBase),
+          ),
+        if (artwork != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipRect(
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (bounds) => LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [.80, .99],
+                    colors: const [Color(0x00FFFFFF), Color(0xFFFFFFFF)],
+                  ).createShader(bounds),
+                  child: ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                    child: Image.memory(
+                      artwork.bytes,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: double.infinity,
+                      gaplessPlayback: true,
+                      excludeFromSemantics: true,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, _, _) =>
+                          ColoredBox(color: colors.heroBase),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0, .08, .56, .66, .76, .86, .95, 1],
+                  colors: [
+                    colors.background.withValues(
+                      alpha: colors.dark ? .16 : .08,
+                    ),
+                    const Color(0x00000000),
+                    const Color(0x00000000),
+                    colors.background.withValues(alpha: .45),
+                    colors.background.withValues(alpha: .60),
+                    colors.background.withValues(alpha: .78),
+                    colors.background.withValues(alpha: .94),
+                    colors.background,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    Widget playPill() => Center(
+      child: SizedBox(
+        width: math.min(330, screenWidth * .82),
+        height: playHeight,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(playHeight / 2),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(
+                      key: const ValueKey('ios-detail-play-track'),
+                      color: colors.playTrack,
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        key: const ValueKey('ios-detail-play-progress'),
+                        widthFactor: progressFraction,
+                        heightFactor: 1,
+                        child: ColoredBox(color: colors.playFill),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: CupertinoButton(
+                key: const ValueKey('ios-detail-play'),
+                padding: EdgeInsets.zero,
+                color: const Color(0x00000000),
+                borderRadius: BorderRadius.circular(playHeight / 2),
+                onPressed: () => _showPlaybackPending(root.title),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          CupertinoIcons.play_fill,
+                          size: 17,
+                          color: colors.buttonForeground,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          playLabel,
+                          style: TextStyle(
+                            color: colors.buttonForeground,
+                            fontSize: 16.5,
+                            height: 1.15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (showResume) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '上次播放到: ${_clock(record.position)}',
+                        style: TextStyle(
+                          color: colors.buttonForeground.withValues(
+                            alpha: .86,
+                          ),
+                          fontSize: 11.5,
+                          height: 1.1,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Widget actionButtons() => Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _MovieIconAction(
+          key: const ValueKey('ios-detail-favorite'),
+          icon: favorite ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+          color: favorite ? const Color(0xFFFF453A) : colors.label,
+          semanticLabel: favorite ? '取消收藏' : '收藏',
+          onTap: _busy ? null : () => _toggleFavorite(favorite),
+        ),
+        const SizedBox(width: 14),
+        _MovieIconAction(
+          key: const ValueKey('ios-detail-watchlist'),
+          icon: watchlist
+              ? CupertinoIcons.flag_fill
+              : CupertinoIcons.flag,
+          color: colors.label,
+          semanticLabel: watchlist ? '移出想看' : '加入想看',
+          onTap: _busy ? null : () => _toggleWatchlist(watchlist),
+        ),
+      ],
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: useLightStatusIcons
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: CupertinoPageScaffold(
+        backgroundColor: colors.background,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            CustomScrollView(
+              controller: _scrollController,
+              key: const PageStorageKey<String>('ios-detail-scroll'),
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              slivers: [
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: heroHeight,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        heroBackground(),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 6,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                ),
+                                child: KeyedSubtree(
+                                  key: const ValueKey('ios-detail-title'),
+                                  child: Semantics(
+                                    header: true,
+                                    label: logoBytes != null
+                                        ? root.title
+                                        : null,
+                                    excludeSemantics: logoBytes != null,
+                                    child: logoBytes != null
+                                        ? Center(
+                                            child: ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: iosTitleLogoMaxWidth,
+                                                maxHeight: iosTitleLogoMaxHeight,
+                                              ),
+                                              child: Image.memory(
+                                                logoBytes,
+                                                key: const ValueKey(
+                                                  'ios-detail-logo',
+                                                ),
+                                                fit: BoxFit.contain,
+                                                gaplessPlayback: true,
+                                                excludeFromSemantics: true,
+                                                errorBuilder: (_, _, _) => Text(
+                                                  root.title,
+                                                  textAlign: TextAlign.center,
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: titleColor,
+                                                    fontSize: 31,
+                                                    height: 1.14,
+                                                    fontWeight: FontWeight.w800,
+                                                    letterSpacing: -.4,
+                                                    shadows: [
+                                                      Shadow(
+                                                        color: colors.background
+                                                            .withValues(
+                                                              alpha: colors.dark
+                                                                  ? .55
+                                                                  : .72,
+                                                            ),
+                                                        blurRadius: 16,
+                                                        offset: const Offset(
+                                                          0,
+                                                          2,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        : Text(
+                                            root.title,
+                                            textAlign: TextAlign.center,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: titleColor,
+                                              fontSize: 31,
+                                              height: 1.14,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: -.4,
+                                              shadows: [
+                                                Shadow(
+                                                  color: colors.background
+                                                      .withValues(
+                                                        alpha: colors.dark
+                                                            ? .55
+                                                            : .72,
+                                                      ),
+                                                  blurRadius: 16,
+                                                  offset: const Offset(0, 2),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              _MovieMetaLine(
+                                colors: colors,
+                                rating: rating,
+                                dateLabel: _dateLabel(
+                                  detail?.firstAirDate,
+                                  root.year,
+                                ),
+                                genres: genres,
+                                contentRating: detail?.contentRating,
+                              ),
+                              if (metaLine.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 24,
+                                  ),
+                                  child: Text(
+                                    metaLine,
+                                    textAlign: TextAlign.center,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: colors.label.withValues(
+                                        alpha: .92,
+                                      ),
+                                      fontSize: 13.5,
+                                      height: 1.25,
+                                      shadows: [
+                                        Shadow(
+                                          color: colors.background.withValues(
+                                            alpha: colors.dark ? .45 : .65,
+                                          ),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 1),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 16),
+                              playPill(),
+                              const SizedBox(height: 10),
+                              actionButtons(),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 12),
+                      if (overview.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(
+                              () => _expandedOverview = !_expandedOverview,
+                            ),
+                            child: Text(
+                              overview,
+                              key: const ValueKey('ios-detail-overview'),
+                              maxLines: _expandedOverview ? null : 3,
+                              overflow: _expandedOverview
+                                  ? TextOverflow.visible
+                                  : TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.label,
+                                fontSize: 15,
+                                height: 1.42,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (ratings.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        IosRatingsRow(ratings: ratings, labelColor: colors.label),
+                      ],
+                      if (detailAsync?.hasError == true && snapshot == null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+                          child: IosNotice(
+                            kind: IosNoticeKind.info,
+                            message: '扩展详情暂时无法读取，已显示本机基础信息。',
+                            actionLabel: '重试',
+                            onAction: () => setState(() => _detailRefresh++),
+                          ),
+                        ),
+                      if (snapshot?.refreshError != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+                          child: IosNotice(message: snapshot!.refreshError!),
+                        ),
+                      if (detail != null && detail.people.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        _SectionTitle('演职人员', colors: colors),
+                        const SizedBox(height: 12),
+                        _MovieCastStrip(
+                          sourceId: video.source.id,
+                          people: detail.people,
+                          revision: revision,
+                          colors: colors,
+                        ),
+                      ],
+                      if (detail != null && detail.backdropCount > 0) ...[
+                        const SizedBox(height: 24),
+                        _MovieSectionHeader(
+                          title: '剧照',
+                          trailing: '${detail.backdropCount} 张',
+                          colors: colors,
+                        ),
+                        const SizedBox(height: 12),
+                        _MovieStillStrip(
+                          sourceId: video.source.id,
+                          itemId: detail.itemId,
+                          title: root.title,
+                          count: detail.backdropCount,
+                          revision: revision,
+                          colors: colors,
+                        ),
+                      ],
+                      if (genres.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        _SectionTitle('风格', colors: colors),
+                        const SizedBox(height: 12),
+                        _MovieGenreChips(genres: genres, colors: colors),
+                      ],
+                      ..._mediaInfoSection(detail, colors),
+                      if (fileCard != null) ...[
+                        const SizedBox(height: 26),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            0,
+                            20,
+                            media.padding.bottom + 30,
+                          ),
+                          child: _MovieFileCard(
+                            colors: colors,
+                            fileName: fileCard.fileName,
+                            metaLine: fileCard.metaLine,
+                          ),
+                        ),
+                      ] else
+                        SizedBox(height: media.padding.bottom + 30),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            _MovieTopBar(
+              colors: colors,
+              top: top,
+              showScrim: _scrolled,
+              onBack: () =>
+                  context.canPop() ? context.pop() : context.go('/'),
+              onMore: () => _openMoreMenu(record.watched, colors),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MovieTopBar extends StatelessWidget {
+  const _MovieTopBar({
+    required this.colors,
+    required this.top,
+    required this.showScrim,
+    required this.onBack,
+    required this.onMore,
+  });
+
+  final _MoviePalette colors;
+  final double top;
+  final bool showScrim;
+  final VoidCallback onBack;
+  final VoidCallback onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: SizedBox(
+        height: top + 84,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (showScrim)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0, .62, 1],
+                    colors: [
+                      colors.background.withValues(alpha: .98),
+                      colors.background.withValues(alpha: .82),
+                      colors.background.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            Positioned(
+              top: top + 6,
+              left: 14,
+              right: 14,
+              child: Row(
+                children: [
+                  IosGlassIconButton(
+                    key: const ValueKey('ios-detail-back'),
+                    icon: CupertinoIcons.chevron_back,
+                    semanticLabel: '返回',
+                    onPressed: onBack,
+                    foregroundColor: colors.controlForeground,
+                    tint: colors.controlFill,
+                    borderColor: colors.dark
+                        ? const Color(0x33FFFFFF)
+                        : colors.border,
+                    size: 40,
+                    iconSize: 20,
+                  ),
+                  const Spacer(),
+                  IosGlassIconButton(
+                    key: const ValueKey('ios-detail-more'),
+                    icon: CupertinoIcons.ellipsis,
+                    semanticLabel: '更多',
+                    onPressed: onMore,
+                    foregroundColor: colors.controlForeground,
+                    tint: colors.controlFill,
+                    borderColor: colors.dark
+                        ? const Color(0x33FFFFFF)
+                        : colors.border,
+                    size: 40,
+                    iconSize: 20,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MovieMetaLine extends StatelessWidget {
+  const _MovieMetaLine({
+    required this.colors,
+    required this.rating,
+    required this.dateLabel,
+    required this.genres,
+    required this.contentRating,
+  });
+
+  final _MoviePalette colors;
+  final double? rating;
+  final String? dateLabel;
+  final List<String> genres;
+  final String? contentRating;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasRating = rating != null && rating! > 0;
+    final genreLabel = genres.join(',');
+    if (!hasRating &&
+        dateLabel == null &&
+        genreLabel.isEmpty &&
+        contentRating == null) {
+      return const SizedBox.shrink();
+    }
+    final items = <Widget>[];
+    void addSeparator() {
+      if (items.isNotEmpty) {
+        items.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text(
+              '|',
+              style: TextStyle(
+                color: colors.tertiary,
+                fontSize: 13.5,
+                height: 1.2,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    if (hasRating) {
+      addSeparator();
+      items.add(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(CupertinoIcons.star_fill, size: 15, color: colors.star),
+            const SizedBox(width: 4),
+            Text(
+              rating!.toStringAsFixed(1),
+              style: TextStyle(
+                color: colors.label,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (dateLabel != null) {
+      addSeparator();
+      items.add(
+        Text(
+          dateLabel!,
+          style: TextStyle(
+            color: colors.label,
+            fontSize: 13.5,
+            height: 1.2,
+          ),
+        ),
+      );
+    }
+    if (genreLabel.isNotEmpty) {
+      addSeparator();
+      items.add(
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.sizeOf(context).width - 130,
+          ),
+          child: Text(
+            genreLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: colors.label,
+              fontSize: 13.5,
+              height: 1.2,
+            ),
+          ),
+        ),
+      );
+    }
+    if (contentRating != null) {
+      addSeparator();
+      items.add(
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: colors.secondary, width: 1),
+          ),
+          child: Text(
+            contentRating!,
+            style: TextStyle(
+              color: colors.label,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              height: 1.1,
+            ),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 7,
+        runSpacing: 6,
+        children: items,
+      ),
+    );
+  }
+}
+
+class _MovieIconAction extends StatelessWidget {
+  const _MovieIconAction({
+    required this.icon,
+    required this.color,
+    required this.semanticLabel,
+    required this.onTap,
+    super.key,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String semanticLabel;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: CupertinoButton(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(40, 40),
+        onPressed: onTap,
+        child: Icon(icon, size: 20, color: color),
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.title, {required this.colors});
+
+  final String title;
+  final _MoviePalette colors;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    child: Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: TextStyle(
+          color: colors.label,
+          fontSize: 17.5,
+          height: 1.2,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+  );
+}
+
+class _MovieSectionHeader extends StatelessWidget {
+  const _MovieSectionHeader({
+    required this.title,
+    required this.trailing,
+    required this.colors,
+  });
+
+  final String title, trailing;
+  final _MoviePalette colors;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    child: Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: TextStyle(
+                color: colors.label,
+                fontSize: 17.5,
+                height: 1.2,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+        Text(
+          trailing,
+          style: TextStyle(color: colors.secondary, fontSize: 12.5, height: 1.2),
+        ),
+      ],
+    ),
+  );
+}
+
+class _MovieCastStrip extends StatelessWidget {
+  const _MovieCastStrip({
+    required this.sourceId,
+    required this.people,
+    required this.revision,
+    required this.colors,
+  });
+
+  final String sourceId;
+  final List<EmbyPerson> people;
+  final int revision;
+  final _MoviePalette colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = people.take(24).toList(growable: false);
+    return SizedBox(
+      height: 128,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        itemCount: shown.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, index) {
+          final person = shown[index];
+          return SizedBox(
+            key: ValueKey('ios-detail-cast-$index'),
+            width: 78,
+            child: Column(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: SizedBox.square(
+                    dimension: 68,
+                    child: person.imageId == null
+                        ? ColoredBox(
+                            color: colors.card,
+                            child: Icon(
+                              CupertinoIcons.person_fill,
+                              color: colors.tertiary,
+                              size: 26,
+                            ),
+                          )
+                        : EmbyDetailImage(
+                            sourceId: sourceId,
+                            itemId: person.imageId!,
+                            width: 220,
+                            revision: revision,
+                            person: true,
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  person.name,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.label,
+                    fontSize: 12,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  person.role,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.secondary,
+                    fontSize: 10.5,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _MovieStillStrip extends StatelessWidget {
+  const _MovieStillStrip({
+    required this.sourceId,
+    required this.itemId,
+    required this.title,
+    required this.count,
+    required this.revision,
+    required this.colors,
+  });
+
+  final String sourceId, itemId, title;
+  final int count, revision;
+  final _MoviePalette colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 112,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        itemCount: count,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, index) => Semantics(
+          button: true,
+          label: '查看第 ${index + 1} 张剧照',
+          child: GestureDetector(
+            key: ValueKey('ios-detail-still-$index'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => unawaited(
+              Navigator.of(context, rootNavigator: true).push(
+                CupertinoPageRoute<void>(
+                  fullscreenDialog: true,
+                  builder: (_) => _MovieStillViewer(
+                    sourceId: sourceId,
+                    itemId: itemId,
+                    title: title,
+                    count: count,
+                    initialIndex: index,
+                    revision: revision,
+                  ),
+                ),
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(13),
+              child: SizedBox(
+                width: 196,
+                height: 110,
+                child: EmbyDetailImage(
+                  sourceId: sourceId,
+                  itemId: itemId,
+                  backdrop: true,
+                  index: index,
+                  width: 480,
+                  revision: revision,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MovieGenreChips extends StatelessWidget {
+  const _MovieGenreChips({required this.genres, required this.colors});
+
+  final List<String> genres;
+  final _MoviePalette colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          for (var i = 0; i < genres.length; i++) ...[
+            if (i > 0) const SizedBox(width: 10),
+            Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: colors.chip,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: colors.border, width: 1),
+              ),
+              child: Text(
+                genres[i],
+                style: TextStyle(
+                  color: colors.label,
+                  fontSize: 14.5,
+                  height: 1.1,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MediaInfoCardData {
+  const _MediaInfoCardData(this.title, this.icon, this.rows);
+
+  final String title;
+  final IconData icon;
+  final List<({String label, String value})> rows;
+}
+
+List<Widget> _mediaInfoSection(EmbyDetail? detail, _MoviePalette colors) {
+  final cards = detail == null ? const <_MediaInfoCardData>[] : _mediaInfoCards(detail);
+  if (cards.isEmpty) return const [];
+  final maxRows = cards.fold<int>(0, (value, card) => math.max(value, card.rows.length));
+  final cardHeight = 70.0 + maxRows * 22.0;
+  return [
+    const SizedBox(height: 24),
+    _SectionTitle('音视频字幕信息', colors: colors),
+    const SizedBox(height: 12),
+    SizedBox(
+      height: cardHeight,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        itemCount: cards.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, index) => _MediaInfoCard(
+          key: ValueKey('ios-detail-media-card-$index'),
+          data: cards[index],
+          colors: colors,
+        ),
+      ),
+    ),
+  ];
+}
+
+List<_MediaInfoCardData> _mediaInfoCards(EmbyDetail detail) {
+  final cards = <_MediaInfoCardData>[];
+  final videos = detail.streams.where((s) => s.type == 'video').toList();
+  final audios = detail.streams.where((s) => s.type == 'audio').toList();
+  final subtitles = detail.streams.where((s) => s.type == 'subtitle').toList();
+  for (var i = 0; i < videos.length; i++) {
+    final s = videos[i];
+    final rows = <({String label, String value})>[];
+    String? add(String label, String? value) =>
+        value != null && value.trim().isNotEmpty ? value.trim() : null;
+    void row(String label, String? value) {
+      final text = add(label, value);
+      if (text != null) rows.add((label: label, value: text));
+    }
+
+    final display = s.displayTitle;
+    final title = s.title;
+    row('标题', display);
+    if (title != null && title != display) row('内嵌标题', title);
+    row('语言', _languageLabel(s.language));
+    row('编码', s.codec?.toUpperCase());
+    row('配置文件', s.profile);
+    row('等级', s.level?.toString());
+    final width = s.width;
+    final height = s.height;
+    row('分辨率', width != null && height != null ? '${width}x$height' : null);
+    row('宽高比', s.aspectRatio);
+    row('帧率', s.frameRate?.toStringAsFixed(1));
+    final videoBitrate = s.bitrate;
+    row(
+      '比特率',
+      videoBitrate == null ? null : '${(videoBitrate / 1000).round()} kbps',
+    );
+    row('视频范围', s.videoRange);
+    final bitDepth = s.bitDepth;
+    row('位深度', bitDepth == null ? null : '$bitDepth bit');
+    row('像素格式', s.pixelFormat);
+    row('参考帧', s.refFrames?.toString());
+    if (rows.isNotEmpty) {
+      cards.add(
+        _MediaInfoCardData(
+          videos.length > 1 ? '视频 ${i + 1}' : '视频',
+          CupertinoIcons.videocam_fill,
+          rows,
+        ),
+      );
+    }
+  }
+  for (var i = 0; i < audios.length; i++) {
+    final s = audios[i];
+    final rows = <({String label, String value})>[];
+    void row(String label, String? value) {
+      if (value != null && value.trim().isNotEmpty) {
+        rows.add((label: label, value: value.trim()));
+      }
+    }
+
+    final display = s.displayTitle;
+    final title = s.title;
+    row('标题', display);
+    if (title != null && title != display) row('内嵌标题', title);
+    row('语言', _languageLabel(s.language));
+    row('编码', s.codec?.toUpperCase());
+    row('声道布局', s.channelLayout);
+    row('声道数', s.channels == null ? null : '${s.channels} ch');
+    row('采样率', s.sampleRate == null ? null : '${s.sampleRate} Hz');
+    row('配置文件', s.profile);
+    final audioBitrate = s.bitrate;
+    row(
+      '比特率',
+      audioBitrate == null ? null : '${(audioBitrate / 1000).round()} kbps',
+    );
+    row('默认', s.isDefault ? '是' : null);
+    if (rows.isNotEmpty) {
+      cards.add(
+        _MediaInfoCardData(
+          audios.length > 1 ? '音频 ${i + 1}' : '音频',
+          CupertinoIcons.music_note,
+          rows,
+        ),
+      );
+    }
+  }
+  for (var i = 0; i < subtitles.length; i++) {
+    final s = subtitles[i];
+    final rows = <({String label, String value})>[];
+    void row(String label, String? value) {
+      if (value != null && value.trim().isNotEmpty) {
+        rows.add((label: label, value: value.trim()));
+      }
+    }
+
+    final display = s.displayTitle;
+    final title = s.title;
+    row('标题', display);
+    if (title != null && title != display) row('内嵌标题', title);
+    row('语言', _languageLabel(s.language));
+    row('编码', s.codec?.toUpperCase());
+    row('默认', s.isDefault ? '是' : null);
+    row('强制', s.isForced ? '是' : null);
+    row('外部', s.isExternal ? '是' : null);
+    if (rows.isNotEmpty) {
+      cards.add(
+        _MediaInfoCardData(
+          subtitles.length > 1 ? '字幕 ${i + 1}' : '字幕',
+          CupertinoIcons.captions_bubble,
+          rows,
+        ),
+      );
+    }
+  }
+  return cards;
+}
+
+class _MediaInfoCard extends StatelessWidget {
+  const _MediaInfoCard({
+    required this.data,
+    required this.colors,
+    super.key,
+  });
+
+  final _MediaInfoCardData data;
+  final _MoviePalette colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = math.min(232.0, MediaQuery.sizeOf(context).width * .53);
+    return Container(
+      width: width,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: colors.card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.border, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(data.icon, size: 16, color: colors.label),
+              const SizedBox(width: 8),
+              Text(
+                data.title,
+                style: TextStyle(
+                  color: colors.label,
+                  fontSize: 16,
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final row in data.rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '${row.label}: ',
+                            style: TextStyle(color: colors.secondary),
+                          ),
+                          TextSpan(
+                            text: row.value,
+                            style: TextStyle(color: colors.label),
+                          ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12.5, height: 1.25),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MovieFileCard extends StatelessWidget {
+  const _MovieFileCard({
+    required this.colors,
+    required this.fileName,
+    required this.metaLine,
+  });
+
+  final _MoviePalette colors;
+  final String fileName;
+  final String metaLine;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('ios-detail-file-card'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.border, width: 1),
+      ),
+      child: Column(
+        children: [
+          Text(
+            fileName,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: colors.label,
+              fontSize: 13,
+              height: 1.25,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          if (metaLine.isNotEmpty) ...[
+            const SizedBox(height: 7),
+            Text(
+              metaLine,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: colors.label.withValues(alpha: .92),
+                fontSize: 12,
+                height: 1.25,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MovieMoreMenu extends StatelessWidget {
+  const _MovieMoreMenu({required this.colors, required this.onSelected});
+
+  final _MoviePalette colors;
+  final ValueChanged<_MovieMenuAction> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = [
+      (
+        _MovieMenuAction.watched,
+        CupertinoIcons.flag,
+        '标记为已观看',
+        'ios-detail-more-watched',
+      ),
+      (
+        _MovieMenuAction.unwatched,
+        CupertinoIcons.flag_slash,
+        '标记为未观看',
+        'ios-detail-more-unwatched',
+      ),
+      (
+        _MovieMenuAction.share,
+        CupertinoIcons.share,
+        '分享',
+        'ios-detail-more-share',
+      ),
+    ];
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+        child: Container(
+          key: const ValueKey('ios-detail-more-menu'),
+          width: 232,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: colors.menuBackground,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0x4DFFFFFF), width: .7),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 24,
+                offset: Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final item in items)
+                Semantics(
+                  button: true,
+                  label: item.$3,
+                  child: GestureDetector(
+                    key: ValueKey(item.$4),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelected(item.$1),
+                    child: SizedBox(
+                      height: 52,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Row(
+                          children: [
+                            Icon(
+                              item.$2,
+                              size: 20,
+                              color: colors.menuForeground,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Text(
+                                item.$3,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: colors.menuForeground,
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MovieStillViewer extends StatefulWidget {
+  const _MovieStillViewer({
+    required this.sourceId,
+    required this.itemId,
+    required this.title,
+    required this.count,
+    required this.initialIndex,
+    required this.revision,
+  });
+
+  final String sourceId, itemId, title;
+  final int count, initialIndex, revision;
+
+  @override
+  State<_MovieStillViewer> createState() => _MovieStillViewerState();
+}
+
+class _MovieStillViewerState extends State<_MovieStillViewer> {
+  late final PageController _controller = PageController(
+    initialPage: widget.initialIndex,
+  );
+  late int _index = widget.initialIndex.clamp(0, math.max(0, widget.count - 1));
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: ColoredBox(
+        key: const ValueKey('ios-detail-still-viewer'),
+        color: const Color(0xFF000000),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            PageView.builder(
+              controller: _controller,
+              itemCount: widget.count,
+              onPageChanged: (value) => setState(() => _index = value),
+              itemBuilder: (_, index) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 96),
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: EmbyDetailImage(
+                      sourceId: widget.sourceId,
+                      itemId: widget.itemId,
+                      backdrop: true,
+                      index: index,
+                      width: 1280,
+                      revision: widget.revision,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 8,
+              left: 14,
+              right: 16,
+              child: Row(
+                children: [
+                  IosGlassIconButton(
+                    key: const ValueKey('ios-still-viewer-close'),
+                    icon: CupertinoIcons.xmark,
+                    semanticLabel: '关闭剧照',
+                    onPressed: () => Navigator.of(context).pop(),
+                    foregroundColor: const Color(0xFFFFFFFF),
+                    tint: const Color(0x73000000),
+                    borderColor: const Color(0x40FFFFFF),
+                    size: 40,
+                    iconSize: 17,
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${_index + 1} / ${widget.count}',
+                    style: const TextStyle(
+                      color: Color(0xFFFFFFFF),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: MediaQuery.paddingOf(context).bottom + 22,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFFFFFFF),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < widget.count; i++)
+                        Container(
+                          width: 7,
+                          height: 7,
+                          margin: const EdgeInsets.symmetric(horizontal: 4),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i == _index
+                                ? const Color(0xFFFFFFFF)
+                                : const Color(0x66FFFFFF),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _clock(Duration value) {
+  final total = value.inSeconds.clamp(0, 359999);
+  final hours = total ~/ 3600;
+  final minutes = (total % 3600) ~/ 60;
+  final seconds = total % 60;
+  final mm = minutes.toString().padLeft(2, '0');
+  final ss = seconds.toString().padLeft(2, '0');
+  return hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss';
+}
+
+List<MediaRating> _movieRatings(
+  EmbyDetail? detail,
+  double? tmdbRating,
+  List<MediaRating>? external,
+) {
+  if (external != null && external.isNotEmpty) return external;
+  final values = <MediaRating>[
+    for (final rating in detail?.ratings ?? const <EmbyRating>[])
+      MediaRating(
+        source: rating.source,
+        value: rating.value,
+        percent: rating.percent,
+      ),
+  ];
+  final hasTmdb = values.any((rating) {
+    final key = rating.source.toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]'),
+      '',
+    );
+    return key == 'tmdb' || key == 'themoviedb';
+  });
+  if (!hasTmdb && tmdbRating != null && tmdbRating.isFinite && tmdbRating > 0) {
+    values.add(MediaRating(source: 'tmdb', value: tmdbRating));
+  }
+  return values.where((rating) => rating.value > 0).toList(growable: false);
+}
+
+String _overviewFor(
+  HomeVideo video,
+  IndexedMedia root,
+  EmbyDetail? detail,
+) {
+  final original = video.item;
+  return (original.overview?.trim().isNotEmpty == true
+          ? original.overview!.trim()
+          : root.overview?.trim().isNotEmpty == true
+          ? root.overview!.trim()
+          : detail?.overview?.trim()) ??
+      '';
+}
+
+String? _dateLabel(String? firstAirDate, int? year) {
+  final raw = firstAirDate?.trim();
+  if (raw != null && raw.isNotEmpty) {
+    final parsed = DateTime.tryParse(raw);
+    if (parsed != null) {
+      final local = parsed.toLocal();
+      return '${local.year}/${local.month}/${local.day}';
+    }
+    final match = RegExp(r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})').firstMatch(raw);
+    if (match != null) {
+      return '${match.group(1)}/${int.parse(match.group(2)!)}/${int.parse(match.group(3)!)}';
+    }
+  }
+  return year?.toString();
+}
+
+String _formatDuration(Duration value) {
+  final minutes = value.inMinutes;
+  if (minutes <= 0) return '';
+  final hours = minutes ~/ 60;
+  final rest = minutes % 60;
+  if (hours == 0) return '$rest分钟';
+  return rest == 0 ? '$hours小时' : '$hours小时 $rest分钟';
+}
+
+String _formatSize(int? bytes) {
+  if (bytes == null || bytes <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var value = bytes.toDouble();
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  final decimals = unit >= 3 ? 2 : unit >= 2 ? 1 : 0;
+  return '${value.toStringAsFixed(decimals)} ${units[unit]}';
+}
+
+String? _resolution(EmbyTechnicalInfo? technical) {
+  final width = technical?.width;
+  final height = technical?.height;
+  if (width == null || height == null || width <= 0 || height <= 0) {
+    return null;
+  }
+  final short = math.min(width, height);
+  final long = math.max(width, height);
+  return long >= 3800 ? '4K' : '${short}p';
+}
+
+String _secondMetaLine(EmbyDetail? detail, PlaybackRecord record) {
+  final technical = detail?.technical;
+  final totalMs = technical?.durationMs;
+  final duration = totalMs != null && totalMs > 0
+      ? Duration(milliseconds: totalMs)
+      : record.duration;
+  final parts = <String>[
+    if (duration.inMinutes > 0) _formatDuration(duration),
+    if (_formatSize(technical?.size).isNotEmpty) _formatSize(technical?.size),
+    [
+      _resolution(technical) ?? '',
+      (technical?.videoCodec ?? '').toUpperCase(),
+    ].where((value) => value.isNotEmpty).join(' '),
+  ].where((value) => value.isNotEmpty).toList();
+  return parts.join(' · ');
+}
+
+({String fileName, String metaLine})? _fileCardInfo(
+  IndexedMedia root,
+  EmbyDetail? detail,
+  String secondLine,
+) {
+  final fileNameRaw = detail?.mediaFileName;
+  final technical = detail?.technical;
+  final year = root.year;
+  final base = year != null ? '${root.title} ($year)' : root.title;
+  final resolution = _resolution(technical);
+  final container = technical?.container?.toLowerCase();
+  final fallbackName = [
+    base,
+    ?resolution,
+  ].join(' - ') + (container != null && container.isNotEmpty ? '.$container' : '');
+  var fileName = fileNameRaw != null && fileNameRaw.trim().isNotEmpty
+      ? fileNameRaw.trim()
+      : fallbackName;
+  if (container != null &&
+      container.isNotEmpty &&
+      !fileName.toLowerCase().endsWith('.$container') &&
+      !RegExp(r'\.[a-z0-9]{2,5}$', caseSensitive: false).hasMatch(fileName)) {
+    fileName = '$fileName.$container';
+  }
+  final meta = [
+    if (secondLine.isNotEmpty) secondLine.replaceAll(' · ', ' '),
+  ].join();
+  if (fileName.isEmpty && meta.isEmpty) return null;
+  return (fileName: fileName, metaLine: meta);
+}
+
+String? _languageLabel(String? value) {
+  final raw = value?.trim();
+  if (raw == null || raw.isEmpty) return null;
+  final key = raw.toLowerCase();
+  return switch (key) {
+    'chi' || 'zho' || 'zh' || 'chs' || 'cht' || 'chinese' => '中文',
+    'zhs' || 'zhcn' || 'zhhans' => '简体中文',
+    'zht' || 'zhtw' || 'zhhant' => '繁体中文',
+    'eng' || 'en' || 'english' => '英语',
+    'jpn' || 'ja' || 'japanese' => '日语',
+    'kor' || 'ko' || 'korean' => '韩语',
+    'fra' || 'fre' || 'fr' || 'french' => '法语',
+    'deu' || 'ger' || 'de' || 'german' => '德语',
+    'spa' || 'es' || 'spanish' => '西班牙语',
+    _ => raw,
+  };
+}

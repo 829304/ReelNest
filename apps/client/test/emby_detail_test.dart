@@ -45,7 +45,7 @@ Map<String, dynamic> fixtureDetail(String id) => {
   'Genres': ['剧情', '科幻'],
   'ProviderIds': {'Tmdb': '123', 'Imdb': 'tt456'},
   'BackdropImageTags': ['first', 'second'],
-  'ImageTags': {'Primary': 'poster'},
+  'ImageTags': {'Primary': 'poster', 'Logo': 'logo'},
   'People': [
     {
       'Id': 'director',
@@ -71,6 +71,7 @@ Map<String, dynamic> fixtureDetail(String id) => {
     },
     {
       'Id': 'resource',
+      'Name': '神探蒲松龄 (2019) - 1080p.mkv',
       'Size': 987654321,
       'Bitrate': 12345678,
       'Container': 'mkv',
@@ -82,11 +83,36 @@ Map<String, dynamic> fixtureDetail(String id) => {
           'Width': 3840,
           'Height': 2160,
           'BitRate': 10000000,
+          'DisplayTitle': '4K HEVC',
+          'Title': 'Main video',
+          'Language': 'chi',
+          'Profile': 'Main 10',
+          'Level': 153,
+          'RealFrameRate': 23.976,
+          'VideoRange': 'HDR',
+          'BitDepth': 10,
+          'PixelFormat': 'yuv420p10le',
+          'RefFrames': 1,
+          'DeliveryUrl': '/video?api_key=SECRET',
         },
-        {'Type': 'Audio', 'Codec': 'aac'},
+        {
+          'Type': 'Audio',
+          'Codec': 'aac',
+          'DisplayTitle': 'Chinese AAC 5.1',
+          'Language': 'chi',
+          'Channels': 6,
+          'ChannelLayout': '5.1',
+          'SampleRate': 48000,
+          'BitRate': 384000,
+          'IsDefault': true,
+        },
         {'Type': 'Subtitle', 'DeliveryUrl': '/sub?api_key=SECRET'},
       ],
     },
+  ],
+  'Ratings': [
+    {'Source': 'imdb', 'Value': 7.3},
+    {'Source': 'rottentomatoesCritics', 'Value': 98},
   ],
   'UserData': {'IsFavorite': true, 'Played': true},
 };
@@ -170,8 +196,19 @@ void main() {
     expect(snapshot.detail.technical.videoCodec, 'hevc');
     expect(snapshot.detail.technical.audioCodec, 'aac');
     expect(snapshot.detail.technical.bitrate, 12345678);
+    expect(snapshot.detail.mediaFileName, '神探蒲松龄 (2019) - 1080p.mkv');
+    expect(snapshot.detail.streams.map((s) => s.type), ['video', 'audio', 'subtitle']);
+    expect(snapshot.detail.streams.first.displayTitle, '4K HEVC');
+    expect(snapshot.detail.streams.first.language, 'chi');
+    expect(snapshot.detail.streams.first.frameRate, 23.976);
+    expect(snapshot.detail.streams[1].channels, 6);
+    expect(snapshot.detail.streams[1].isDefault, isTrue);
+    expect(snapshot.detail.ratings.map((r) => r.source), ['imdb', 'rottentomatoescritics']);
+    expect(snapshot.detail.ratings.first.value, 7.3);
+    expect(snapshot.detail.ratings.last.percent, isTrue);
     expect(snapshot.detail.backdropCount, 2);
     expect(snapshot.detail.hasPoster, isTrue);
+    expect(snapshot.detail.hasLogo, isTrue);
     final request = server.requests.last;
     expect(request.uri.path, '/proxy/emby/Users/user-1/Items/film');
     expect(request.uri.queryParameters['Fields'], contains('People'));

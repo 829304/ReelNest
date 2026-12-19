@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart'
@@ -17,6 +18,7 @@ import '../../../sources/application/source_providers.dart';
 import '../../../sources/presentation/ios/ios_source_actions.dart';
 import '../../../sources/presentation/media_server_brand_mark.dart';
 import '../../application/home_providers.dart';
+import '../../application/ios_detail_artwork_providers.dart';
 import '../../application/ios_home_providers.dart';
 import '../../data/home_repository.dart';
 import '../../domain/home_snapshot.dart';
@@ -67,6 +69,8 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
   double _lastScrollOffset = 0;
   bool _scrolled = false;
   bool _statusOverHero = true;
+  int _heroPage = 0;
+  IosMovieArtwork? _lastHeroArtwork;
   bool _adding = false;
   String? _addError;
 
@@ -237,6 +241,47 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     final board = recommendationAsync.value;
     final heroItems =
         board?.hero.take(7).toList(growable: false) ?? const <HomeVideo>[];
+    final heroIndex = heroItems.isEmpty
+        ? 0
+        : _heroPage.clamp(0, heroItems.length - 1);
+    final currentHero = heroItems.isEmpty ? null : heroItems[heroIndex];
+    IosMovieArtwork? heroArtwork;
+    var heroLoading = false;
+    if (currentHero != null) {
+      final heroRevision =
+          currentHero.source.lastScan?.millisecondsSinceEpoch ?? 0;
+      final remoteHero = ref.watch(
+        iosMovieRemoteArtworkProvider((
+          identity: currentHero.item.identity,
+          revision: heroRevision,
+        )),
+      );
+      final coverHero = ref.watch(
+        iosMovieCoverArtworkProvider((
+          identity: currentHero.item.identity,
+          revision: heroRevision,
+          hasPoster: currentHero.item.posterPath != null,
+        )),
+      );
+      heroArtwork = remoteHero.value ?? coverHero.value;
+      heroLoading = remoteHero.isLoading || coverHero.isLoading;
+    }
+    final displayedHeroArtwork =
+        heroItems.isEmpty
+        ? null
+        : heroArtwork ?? (heroLoading ? _lastHeroArtwork : null);
+    final heroAmbient = displayedHeroArtwork?.palette;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (heroArtwork != null && heroArtwork != _lastHeroArtwork) {
+        setState(() => _lastHeroArtwork = heroArtwork);
+      } else if (heroItems.isEmpty && _lastHeroArtwork != null) {
+        setState(() => _lastHeroArtwork = null);
+      }
+      ref
+          .read(iosHomeAmbientProvider.notifier)
+          .update(heroItems.isEmpty ? null : heroAmbient);
+    });
     final scans = ref.watch(sourceScansProvider);
     final activeSeed = activeSource == null
         ? null
@@ -340,31 +385,62 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     }
 
     final darkTheme = Theme.of(context).brightness == Brightness.dark;
-    final statusStyle =
-        overHero || (heroItems.isNotEmpty && _statusOverHero) || darkTheme
+    final statusStyle = overHero
+        ? (heroAmbient == null
+              ? SystemUiOverlayStyle.light
+              : heroAmbient.topIsDark
+              ? SystemUiOverlayStyle.light
+              : SystemUiOverlayStyle.dark)
+        : (heroItems.isNotEmpty && _statusOverHero) || darkTheme
         ? SystemUiOverlayStyle.light
         : SystemUiOverlayStyle.dark;
 
+    final baseTheme = Theme.of(context);
+    final homeTheme = heroAmbient == null
+        ? baseTheme
+        : baseTheme.copyWith(
+            brightness: heroAmbient.isDark ? Brightness.dark : Brightness.light,
+            extensions: [
+              for (final extension in baseTheme.extensions.values)
+                if (extension is! IosPalette) extension,
+              _ambientHomePalette(heroAmbient, p),
+            ],
+          );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: statusStyle,
-      child: IosPageScaffold(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            body,
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: _IosHomeTopBar(
-                overHero: overHero,
-                activeSource: activeSource,
-                onSearch: () => context.go('/search'),
-                onLibraries: () =>
-                    unawaited(_openLibraryMenu(activeSource, remoteSources)),
+      child: Theme(
+        data: homeTheme,
+        child: IosPageScaffold(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (displayedHeroArtwork != null &&
+                  heroAmbient != null &&
+                  heroItems.isNotEmpty)
+                Positioned.fill(
+                  child: _IosHomeAmbientBackground(
+                    identityKey:
+                        '${currentHero!.item.identity.sourceId}:${currentHero.item.identity.localId}',
+                    artwork: displayedHeroArtwork,
+                    palette: heroAmbient,
+                  ),
+                ),
+              body,
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: _IosHomeTopBar(
+                  overHero: overHero,
+                  ambient: heroAmbient,
+                  activeSource: activeSource,
+                  onSearch: () => context.go('/search'),
+                  onLibraries: () =>
+                      unawaited(_openLibraryMenu(activeSource, remoteSources)),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -419,6 +495,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
               items: heroItems,
               fallbackSubtitle: subtitle,
               onOpen: _openDetail,
+              onPageChanged: (index) {
+                if (_heroPage != index) setState(() => _heroPage = index);
+              },
             ),
           )
         else
@@ -432,9 +511,16 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
               itemBuilder: (_, index) => notices[index],
             ),
           ),
-        for (final row in rows)
+        for (final (rowIndex, row) in rows.indexed)
           if (row.items.isNotEmpty) ...[
-            SliverToBoxAdapter(child: IosHomeRailHeader(title: row.title)),
+            SliverToBoxAdapter(
+              child: IosHomeRailHeader(
+                title: row.title,
+                topPadding: rowIndex == 0 || !rows[rowIndex - 1].items.isNotEmpty
+                    ? 4
+                    : 20,
+              ),
+            ),
             SliverToBoxAdapter(
               child: SizedBox(
                 height: row.collection == HomeCollection.continueWatching
@@ -671,12 +757,14 @@ class _IosHomeRailList extends StatelessWidget {
 class _IosHomeTopBar extends StatelessWidget {
   const _IosHomeTopBar({
     required this.overHero,
+    required this.ambient,
     required this.activeSource,
     required this.onSearch,
     required this.onLibraries,
   });
 
   final bool overHero;
+  final IosAmbientPalette? ambient;
   final MediaSource? activeSource;
   final VoidCallback onSearch;
   final VoidCallback onLibraries;
@@ -686,21 +774,34 @@ class _IosHomeTopBar extends StatelessWidget {
     final p = IosPalette.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final top = MediaQuery.paddingOf(context).top;
-    final foreground = overHero ? Colors.white : p.label;
+    final topDark = ambient?.topIsDark ?? true;
+    final foreground = overHero
+        ? (topDark ? Colors.white : const Color(0xFF171717))
+        : p.label;
     final sourceLabel = activeSource?.name ?? '媒体服务器';
     final tint = overHero
-        ? const Color(0x2EFFFFFF)
+        ? (topDark ? const Color(0x2EFFFFFF) : const Color(0xB8FFFFFF))
         : dark
         ? const Color(0xA61A1510)
         : const Color(0xB8FFFDF9);
     final border = overHero
-        ? const Color(0x4DFFFFFF)
+        ? (topDark ? const Color(0x4DFFFFFF) : const Color(0x33000000))
         : dark
         ? const Color(0x29FFFFFF)
         : const Color(0xD9FFFFFF);
 
     final scrim = overHero
-        ? const <Color>[Color(0x59000000), Color(0x1F000000), Color(0x00000000)]
+        ? (topDark
+              ? const <Color>[
+                  Color(0x59000000),
+                  Color(0x1F000000),
+                  Color(0x00000000),
+                ]
+              : const <Color>[
+                  Color(0x66FFFFFF),
+                  Color(0x26FFFFFF),
+                  Color(0x00FFFFFF),
+                ])
         : <Color>[
             p.background.withValues(alpha: .96),
             p.background.withValues(alpha: .78),
@@ -1277,4 +1378,123 @@ class _IosHomeSkeleton extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
     ),
   );
+}
+
+IosPalette _ambientHomePalette(IosAmbientPalette ambient, IosPalette base) {
+  if (ambient.isDark) {
+    return IosPalette(
+      background: ambient.background,
+      card: const Color(0x1FFFFFFF),
+      fill: const Color(0x24FFFFFF),
+      separator: const Color(0x2EFFFFFF),
+      label: const Color(0xFFF8F8F8),
+      secondaryLabel: const Color(0xD9FFFFFF),
+      tertiaryLabel: const Color(0xA6FFFFFF),
+      accent: const Color(0xFFFFFFFF),
+      accentSoft: const Color(0x29FFFFFF),
+      onAccent: const Color(0xFF111111),
+      destructive: base.destructive,
+      success: base.success,
+      warning: base.warning,
+      chrome: ambient.background,
+      shadow: const Color(0xFF000000),
+    );
+  }
+  return IosPalette(
+    background: ambient.background,
+    card: const Color(0xCCFFFFFF),
+    fill: const Color(0x1F000000),
+    separator: const Color(0x24000000),
+    label: const Color(0xFF171717),
+    secondaryLabel: const Color(0xB3000000),
+    tertiaryLabel: const Color(0x80000000),
+    accent: const Color(0xFF171717),
+    accentSoft: const Color(0x14000000),
+    onAccent: const Color(0xFFFFFFFF),
+    destructive: base.destructive,
+    success: base.success,
+    warning: base.warning,
+    chrome: ambient.background,
+    shadow: base.shadow,
+  );
+}
+
+class _IosHomeAmbientBackground extends StatelessWidget {
+  const _IosHomeAmbientBackground({
+    required this.identityKey,
+    required this.artwork,
+    required this.palette,
+  });
+
+  final String identityKey;
+  final IosMovieArtwork artwork;
+  final IosAmbientPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final screen = MediaQuery.sizeOf(context);
+    final heroFraction = (iosHomeHeroHeight(context) / screen.height).clamp(
+      0.35,
+      0.9,
+    );
+    final fadeEnd = (heroFraction + 0.22).clamp(heroFraction, 1.0);
+    final background = palette.background;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return IgnorePointer(
+      child: ClipRect(
+        child: AnimatedSwitcher(
+          duration: reduce ? Duration.zero : const Duration(milliseconds: 420),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: KeyedSubtree(
+            key: ValueKey(identityKey),
+            child: Stack(
+              key: const ValueKey('ios-home-ambient-background'),
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: background),
+                Positioned.fill(
+                  child: ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 46, sigmaY: 46),
+                    child: Image.memory(
+                      artwork.bytes,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: double.infinity,
+                      cacheWidth: 480,
+                      gaplessPlayback: true,
+                      excludeFromSemantics: true,
+                      filterQuality: FilterQuality.low,
+                      errorBuilder: (_, _, _) => ColoredBox(color: background),
+                    ),
+                  ),
+                ),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: [0, heroFraction, fadeEnd, 1],
+                        colors: [
+                          background,
+                          background,
+                          background.withValues(
+                            alpha: palette.isDark ? .62 : .58,
+                          ),
+                          background.withValues(
+                            alpha: palette.isDark ? .66 : .62,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

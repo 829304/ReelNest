@@ -15,10 +15,10 @@
 |---|---|---|---|
 | iOS 工程静态分析与编译 | 通过（2026-12-18） | — | `flutter analyze --fatal-infos` 无问题；`flutter build ios --simulator --debug` 成功（`Built build/ios/iphonesimulator/Runner.app`，Xcode build 14.5s，P2 文案微调后重建；P3 后端改动后静态分析通过、Xcode build 19.4s） |
 | iOS 模拟器启动到应用首屏 | 通过（2026-12-18，P2） | — | iPhone 18 Pro（iOS 27.2），`simctl install/launch` 成功，进程存活，日志无 MissingPluginException/Dart 异常；首屏为 iOS 4 Tab Shell（首页/媒体库/搜索/设置），无音乐/仪表盘/本地/URL/FTP 入口；启动跳过 window_manager/desktop_multi_window/便携存储 |
-| 桌面端全量回归（防回退） | 通过（2026-12-18，P2） | — | `flutter test` 全量 1613 通过、48 跳过、0 失败（含桌面路由/首页/设置/Emby 等既有测试）；`flutter analyze --fatal-infos` 无问题 |
+| 桌面端全量回归（防回退） | 通过（2026-12-18，详情页批次） | — | `flutter test` 全量 1623 通过、48 跳过、0 失败（含桌面路由/首页/设置/Emby 等既有测试）；`flutter analyze --fatal-infos` 无问题 |
 | 移动 Shell / 4 Tab 导航 / 设置 | 通过（模拟器 2026-12-18） | 未验证 | `test/ios_shell_test.dart` 8 项通过；`integration_test/ios_shell_smoke_test.dart` 在 iPhone 18 Pro 模拟器通过（真实 `bootstrap` 启动：4 Tab 切换、添加服务器弹层、共享 Emby 表单打开/取消、外观深浅色切换并恢复跟随系统）；截图核对首页/媒体库/搜索/设置及深浅色无文字下划线、图标缺字或溢出。iOS 原生接入表单、真实来源管理待 P3 |
-| iOS 首页（磨砂玻璃 / 暖金主题、无品牌大 Hero、首屏完整继续观看、悬浮可收起 Dock、最近页） | 通过（模拟器 2026-12-18） | 未验证 | 按用户 VidHub 参考反馈迭代：左上角平台品牌标识（Emby/Jellyfin/Plex）磨砂当前媒体库胶囊 + 二级菜单（添加媒体库、刷新首页、当前媒体库设置、分割线及其他媒体库切换）+ 圆形搜索钮顶栏；按视口动态计算高度的无按钮 Hero（首屏完整露出继续观看横幅且与 Dock 留 10pt 空隙，轮播最多 7 张、至少 6 张参考可用，居中标题/金星期评分/左对齐简介/居中圆点、抽象电影感占位画）；继续观看卡（居中圆形播放、底部时间与金色进度线）；悬浮 Dock 靠近底边，左侧胶囊为首页/媒体库/最近/我的、右侧独立圆形搜索钮；向下滚动收起为左侧圆形首页按钮，回到顶部或点该按钮展开，展开时点首页回顶露出海报；新增最近页（本次会话浏览记录 + 共享最近播放）；底部内容留白与设置页标题同步适配；模拟器以空态真实启动及合成数据分别截图核对浅/深色顶部、收起/展开 Dock、最近页、内容行与预览页。完整详情与播放为后续批次，真实 Emby 数据与海报待连接真实服务器验证 |
-| Emby 连接、选库、同步、浏览、搜索 | 未验证 | 未验证 | P3 后端 BE2 已实现（`IosServerBackend`，无 UI 封装，复用共享连接/选库/同步逻辑）；本阶段按要求未测试；iOS UI、浏览与搜索详情待 P3-UI |
+| iOS 首页（磨砂玻璃 / 暖金主题、无品牌大 Hero、首屏完整继续观看、悬浮可收起 Dock、最近页） | 通过（模拟器 2026-12-18） | 未验证 | 按用户 VidHub 参考反馈迭代：左上角平台品牌标识（Emby/Jellyfin/Plex）磨砂当前媒体库胶囊 + 二级菜单（添加媒体库、刷新首页、当前媒体库设置、分割线及其他媒体库切换）+ 圆形搜索钮顶栏；按视口动态计算高度的无按钮 Hero（首屏完整露出继续观看横幅且与 Dock 留 10pt 空隙，轮播最多 7 张、至少 6 张参考可用，居中标题/金星期评分/左对齐简介/居中圆点、抽象电影感占位画）；继续观看卡（居中圆形播放、底部时间与金色进度线）；悬浮 Dock 靠近底边，左侧胶囊为首页/媒体库/最近/我的、右侧独立圆形搜索钮；向下滚动收起为左侧圆形首页按钮，回到顶部或点该按钮展开，展开时点首页回顶露出海报；新增最近页（本次会话浏览记录 + 共享最近播放）；底部内容留白与设置页标题同步适配；模拟器以空态真实启动及合成数据分别截图核对浅/深色顶部、收起/展开 Dock、最近页、内容行与详情页。占位预览页已替换为完整详情页；单集详情已按 VidHub 截图重做为居中片名/元数据/胶囊播放/收藏与想看/简介/演员/剧照横幅/风格/音视频字幕卡/文件卡/更多菜单，深色模式炭灰视觉，剧集详情暂保持原布局待单独确认；iOS 播放页仍为后续批次，真实 Emby 数据与海报待连接真实服务器验证 |
+| Emby 连接、选库、同步、浏览、搜索 | 部分通过（模拟器真实 Emby 2026-12-18） | 未验证 | 用模拟器真实连接用户提供的 Emby 4.10.1.0，限定“动画电影”库（868 项）完成同步、搜索与真实单集详情浅/深色验证；其余库选库/移除/重新认证/真实播放与真机验证待后续 |
 | Emby 播放、画质、音轨/字幕、续播、进度写回 | 未验证 | 未验证 | P3 播放后端已实现（`IosPlaybackBackend`，无 UI，复用共享 `PlaybackSession`/`MediaKitVideoEngine`）；本阶段按要求未测试；需真实服务器（用户后续提供账号）验证 |
 | Jellyfin 闭环 | 未验证 | 未验证 | 待 P4 |
 | Plex 闭环 | 未验证 | 未验证 | 待 P4 |
@@ -90,6 +90,166 @@
     - `integration_test/ios_home_preview_test.dart`（ProviderScope 注入合成数据，不联网、不改本地数据库）通过，注入 Emby 与 Jellyfin 两个合成媒体库，捕获浅/深色首页顶部、媒体库二级菜单、滚动后收起 Dock、点首页按钮展开 Dock、预览页、最近页截图；核对 Hero 尺寸/文字/6 个圆点、首屏继续观看整卡露出并与 Dock 留有小空隙、Emby 品牌 Logo 与二级菜单顺序/其他媒体库条目、收起/展开 Dock、最近浏览与最近播放、展开点首页回顶。
     - `integration_test/ios_shell_smoke_test.dart`（真实 `bootstrap` 空库）通过，捕获空态首页浅/深色、最近空态、媒体库/搜索/我的与添加服务器弹层截图。
 - **未验证/留待后续**：真实 Emby/Jellyfin/Plex 连接后的海报/背景图加载、真实数量内容行的滚动性能与长标题；完整详情页与 iOS 播放页（当前为占位）；VoiceOver 实机朗读、极端动态字号与真机侧载。
+
+## P3 UI 详情页批次记录（2026-12-18）
+
+- 分支：`ios`（worktree `ReelNest-ios`），基线 `67e75c8`；本轮改动位于当前工作区（未提交）。
+- **详情页替换占位**：`lib/features/home/presentation/ios/ios_media_detail_page.dart`（新增）替换原 `ios_media_preview_page.dart`（删除），路由 `/media/:sourceId/:mediaKey` 继续接收 `HomeVideo` extra，非法或缺失 extra 时保留 `IosMediaPreviewInvalidPage`（返回按钮 key `ios-detail-back`）。首页 Hero/内容行、最近页和搜索结果均进入同一详情页，进入时把条目写入本次会话的最近浏览（`iosRecentBrowsingProvider`）。
+- **共享数据复用**：
+  - 详情与图片复用 `embyDetailProvider` / `embyDetailImageProvider`；原条目为单集时通过新增 `iosDetailRootProvider` 解析父剧集作为详情根，解析失败回退原条目。
+  - 剧集复用 `sourceSeasonsProvider` 与新增 `iosSeasonEpisodesProvider`（按季分页读取共享 `SourceRepository.episodes`，处理到总数或上限）；播放进度复用 `playbackRecordProvider`，并以 `HomeVideo.entry.record` / `episodePlayback` 作为共享数据尚未返回时的回退。
+  - 默认选中原始单集；从剧集进入时优先上次播放或最近有记录的剧集，无记录回退第一集。
+- **页面内容**：
+  - 16:9 横幅背景复用 `LocalMediaArtwork`，顶部渐变过渡到页面底色，固定磨砂圆形返回按钮；状态栏图标在 Hero 区域与滚动过 Hero 后按主题自适应（深色底/深色主题用浅色图标，浅色主题滚动后切深色图标）。
+  - 标题、评分/年份/类型、来源品牌标识与名称、信息 chips（分级、时长、分辨率、视频编码、地区）；全宽主按钮按进度显示“播放 / 继续播放 / 重新播放”；进度卡展示集号（剧集为 SxxExx）、已观看时间/总时长、百分比与金色进度条；简介、扩展详情/刷新失败提示。
+  - 剧集区块：季 chips、集数统计、加载/错误/空态与剧集行（缩略图、集号、标题、简介、已看完/看到百分比、选中态）；切换季刷新剧集列表，点击剧集切换当前续播目标。
+  - 剧照区块：横向剧照条（“剧照 N 张”），点击打开 `CupertinoPageRoute(fullscreenDialog: true)` 全屏黑底查看器，支持左右翻页、页码 `当前 / 总数`、标题、圆点与关闭按钮；首期不做复杂缩放。
+  - 演员区块：横向人员卡片展示姓名与角色。
+  - 播放按钮暂未接入播放器，点击弹出“iOS 播放页即将接入”提示（含目标标题）；播放器与手势控制留待下一批。
+- **搜索页接入**：`ios_search_page.dart` 的搜索结果卡支持点击，跳转到对应 `/media/:sourceId/:mediaKey` 详情页。
+- **验证**：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `flutter test test/ios_home_test.dart test/ios_shell_test.dart` 共 18 项通过；新增覆盖电影/剧集详情展示、续播文案与进度、季切换与剧集选中、剧照条与全屏查看器页码/关闭、播放占位提示、搜索跳转与路由非法 key 防护。
+  - 全量 `flutter test`：1623 通过、48 跳过、0 失败（桌面端无回退）。
+  - 模拟器（iPhone 18 Pro / iOS 27.2，`integration_test/ios_home_preview_test.dart`，ProviderScope 注入合成 Emby/Jellyfin 数据，不联网、不改本地数据库）通过：从首页进入电影详情（续播进度）、滚动到剧照与演员、点击剧照打开全屏查看器并关闭；搜索“漫长的季节”进入剧集详情，核对续播 S01E02 进度、季 chips 与剧集行（含 S01E02 看到 49%）、切换到第 2 季显示对应单集；返回后核对最近浏览。截图（含 `media-detail-light.png`、`media-detail-stills-light.png`、`still-viewer-light.png`、`media-detail-series-light.png`、`media-detail-series-episodes-light.png`、`search-results-light.png`）位于 `apps/client/build/ios-home-preview-v3/`。
+- **未验证/留待后续**：真实 Emby/Jellyfin/Plex 详情字段、真实剧照图片加载与缓存、真实播放进度写回；详情页深色主题与极端动态字号/长文本截图；iOS 播放页与手势（待下一批）；真机侧载与 VoiceOver 实机朗读。
+
+### 单集详情页 VidHub 风格重做（2026-12-18）
+
+- 范围：按用户提供的 VidHub 单集详情截图重做电影/单集详情页；**剧集详情暂保持原布局**，待后续单独确认。
+- 视觉与主题：跟随应用浅/深色主题；深色模式严格使用截图的炭灰视觉（背景 `#333333`、顶部 `#3A3A3A`、标签白/次级灰、黄色星标、浅灰胶囊播放按钮 `#D9D9DB` + 深色文字、细描边圆角信息卡、浅色半透明更多菜单）；浅色模式沿用应用暖色/金色令牌。顶部返回/更多为悬浮圆形按钮，滚动时顶部渐变过渡，不再出现硬边或内容压住状态栏。
+- 页面结构（单集，自上而下）：
+  - 顶部 Hero：全宽 16:9 背景图（无缓存图时深色为纯炭灰/浅色为页面底色）、标题居中大号加粗；无品牌行与信息 chips。
+  - 元数据：`★ 评分 | 日期/年份 | 类型,类型 | 分级描边标签`；第二行 `时长 · 文件大小 · 分辨率 编码`（时长格式如 `1小时 48分钟`）。
+  - 全宽圆角胶囊主按钮（保持“播放 / 继续播放 / 重新播放”进度语义）；下方爱心（收藏）与旗帜（想看）图标，接入共享 `setFavorite` / `VideoPreferencesRepository.setWatchlist` 并刷新状态与提示。
+  - 简介无标题直接展示，默认 3 行省略，点击可展开/收起。
+  - 演职人员：横向 2:3 圆角人物卡，姓名 + 角色/职务，无图片时灰色占位；保留主创与演员顺序。
+  - 剧照：新增横向 16:9 剧照条（标题“剧照”+ 张数），点击进入全屏黑底查看器（翻页、页码、标题、圆点、关闭）。
+  - 风格：横向描边胶囊类型标签。
+  - 外部评分与相关影片：当前共享数据无对应字段，按用户确认**先留空隐藏**。
+  - 音视频字幕信息：横向圆角描边卡片，按 `MediaStreams` 展示视频（标题/内嵌标题/语言/编码/配置文件/等级/分辨率/宽高比/帧率/比特率/视频范围/位深/像素格式/参考帧）、音频（标题/内嵌标题/语言/编码/声道布局/声道数/采样率/配置文件/比特率/默认）与字幕（标题/语言/编码/默认/强制/外部）；缺失字段逐项隐藏，无任何流时不显示该区块。
+  - 底部文件信息卡：文件名 + 时长/大小/分辨率/编码一行。
+  - 右上角“更多”菜单：按用户确认本期仅“标记为已观看 / 标记为未观看 / 分享”，不显示下载；标记已观看/未观看走共享 `EmbyConnectionRepository.markPlayed` 并刷新本页进度与提示；分享通过新增原生 `reelnest/share` 通道（`AppDelegate.swift` 的 `UIActivityViewController`）打开系统分享面板，Dart 侧为 `PlatformShareTextService` / `shareTextServiceProvider`，测试可注入替身。
+- 共享数据扩展：
+  - `EmbyDetail` 新增 `streams`（`EmbyMediaStream`，仅展示字段，不保存 DeliveryUrl/URL/认证信息）、`mediaFileName`（从选中 `MediaSource.Name` 安全取文件名，拒绝 URL）与 `ratings`（`EmbyRating`，来源 + 数值 + 是否百分比）；旧缓存 JSON 缺少这些字段时按空兼容。Plex 映射同时根据 `rating`/`audienceRating` 与 `ratingImage`/`audienceRatingImage` 生成来源评分。
+  - 新增 `iosDetailActionsProvider` 封装已观看/收藏/想看共享写入，便于测试替身。
+- 单集详情后续微调（同批，2026-12-18）：
+  - 播放按钮改为进度胶囊：胶囊底色 + 左侧按播放进度比例填充高亮（`ios-detail-play-progress` 可测），有播放进度时下方显示 `上次播放到: mm:ss`；播放/继续/重新播放与点击待接入提示保持不变。
+  - 收藏/想看图标缩小为 20pt、更紧凑间距；演职人员头像改为 68×68 圆角正方形卡片，姓名/角色字号收紧；“演职人员/剧照/风格/音视频字幕信息”等标题由 20pt 降到 17.5pt，区块间距略收紧，更贴近 VidHub 比例。
+  - 简介下方新增各平台评分行：支持 IMDb、Trakt/紫色对勾、番茄/爆米花、TMDB、豆瓣等来源徽标与数值（百分比来源显示 `%`）；数据来自详情 `Ratings`/Plex 映射，并以本机 TMDB 元数据评分补位；没有评分或来源不支持时整行隐藏，不伪造数据。当前不接入第三方在线评分抓取，真实服务器/第三方评分覆盖需后续确认数据源。
+
+### 真实 Emby 联调记录（2026-12-18）
+
+- 环境：用户提供的真实 Emby 4.10.1.0（HTTPS 可达、证书有效），测试账号为非管理员普通用户；仅在临时测试配置中使用凭据，未写入仓库、文档、日志或名称；测试结束从模拟器移除临时来源并清理本地临时文件。
+- 范围：限定同步“动画电影”库（868 项），在模拟器中通过真实 `EmbyConnectionRepository` 连接、同步索引、使用搜索打开并核对真实单集详情（浅色/深色），检查真实背景图、演员头像、多音轨/多字幕流、文件信息、播放进度与缺省字段；只读访问，未点击收藏/想看/已观看写回。
+- 真实数据核对样本：
+  - `阿基拉`：2 张真实 backdrop、长简介（297 字）、4K HEVC HDR10 视频（3840×2076）、多条音频（含日语 TRUEHD 5.1）、演员头像部分有图/部分无图；页面正确显示背景图、3 行简介省略、演员占位、剧照与真实媒体流字段。
+  - `101忠狗`：对应参考截图的影片；Emby 中无 backdrop/poster、无 `Ratings`/`CriticRating`，有已保存进度 `08:08`、3 条音频（含原盘台配/粤配标题）、3 条字幕（含外部 SRT）、`MediaSource.Name` 不带扩展名（`101忠狗 (1961) - 1080p` + `Container=mkv`）；页面显示 `1961/1/25`、`继续播放` + 进度条 + `上次播放到: 08:08`、文件名补 `.mkv`，评分行与剧照区按数据缺失隐藏，演职人员头像按服务端实际图片加载。
+- 根据真实效果修正：
+  1. 真实库名“动画电影”会被共享展示分类为 `anime`，原先 `_isSeries` 将 `HomeVideoPolicy.seriesTypes`（含 anime）全部当剧集，导致动画电影误用旧剧集详情布局；改为按真实条目层级/类型（`item.isSeries`、`type == tvShow/episode`）判断详情页是否剧集。
+  2. `PremiereDate` 为 UTC 时间，日期显示改为转本地时区，`101忠狗` 正确显示 `1961/1/25`（此前会差一天）。
+  3. `MediaSource.Name` 缺少扩展名时，底部文件名按 `Container` 补全（如 `.mkv`）。
+  4. 语言标签补充 `zhs`/`zht`（简体中文/繁体中文）；浅色模式 Hero 渐变降低透明度，使真实背景图可见且片名保持可读。
+- 验证：真实联调临时集成测试在模拟器通过并输出真实截图（`real-akira-light.png`、`real-akira-cast-light.png`、`real-akira-stills-light.png`、`real-akira-info-light.png`、`real-101-light.png`、`real-akira-dark.png`，均位于 `apps/client/build/ios-home-preview-v3/`）；`flutter analyze --fatal-infos` 无问题；全量 `flutter test` 1627 通过、48 跳过、0 失败。
+- 真实数据限制：该 Emby 服务器未返回平台评分（`Ratings`/`CriticRating` 为空），评分行按约定隐藏；`101忠狗` 在服务端无任何图片，因此 Hero 为纯色占位，未使用外部抓取图；未验证写回类操作（收藏/想看/已观看）在双向同步下的真实服务端效果。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - iOS 单测 `test/ios_home_test.dart test/ios_shell_test.dart`：22 项通过（新增单集视频布局/元数据/收藏想看/剧照查看器/更多菜单仅三项/分享调用/音视频卡片/文件卡/缺失区块隐藏/深色炭灰配色/动画电影分类与扩展名回归）；动态主题批次后为 23 项；无字海报批次后为 25 项；Logo 叠加批次后为 26 项；首页轮播批次后为 27 项；平台评分批次后 iOS 单测共 31 项（ios_home + ios_shell 29 项 + ratings_test 2 项）。
+  - 共享 `test/emby_detail_test.dart`：补充媒体流解析、文件名脱敏与缓存回归，全部通过。
+  - 全量 `flutter test`：1627 通过、48 跳过、0 失败（桌面端无回退）。
+  - `flutter build ios --simulator --debug` 成功（Xcode build 23.4s，含原生分享通道）。
+  - 模拟器（iPhone 18 Pro / iOS 27.2）`integration_test/ios_home_preview_test.dart` 通过：单集浅色首屏、演职/剧照、剧照全屏查看器、音视频信息/文件卡、更多菜单与已观看提示、深色炭灰详情、搜索进入剧集详情等截图；截图位于 `apps/client/build/ios-home-preview-v3/`（`media-detail-light.png`、`media-detail-dark.png`、`media-detail-stills-light.png`、`media-detail-info-light.png`、`media-detail-more-light.png`、`still-viewer-light.png` 等）。
+- 未验证/留待后续：真实服务器返回的 `MediaStreams` / 多人海报图 / 真实背景图加载；相关影片与外部评分后续接入；剧集详情重做；原生系统分享面板未在模拟器实际展开截图（原生 `reelnest/share` 通道随模拟器构建编译通过，Dart 侧调用由单测覆盖）；iOS 播放页与手势；真机侧载与 VoiceOver。
+
+### 动态配色、全幅磨砂 Hero 与 Emby RemoteImages 补图（2026-12-19）
+
+- 用户确认方向：单集详情页改为跟随当前主图明暗/色调的动态主题（不再固定跟随应用浅/深色）；主图优先本地 Primary 海报 → 本地 Backdrop → Emby `RemoteImages` 补图并缓存；无主图/提取失败时回退原应用浅/深色主题；本轮只改单集电影详情。
+- 界面调整：
+  - Hero 使用约 2:3 主图铺满宽度，高度 `min(width × 1.46, height × 0.70)`，主图向下延伸到片名、元数据、播放进度胶囊与收藏/想看按钮之后；按反馈将磨砂模糊层收紧到主图最下方约 20%（`ShaderMask` 0.80→0.99 渐隐），片名/元数据区域只保留以背景色为主的渐进淡出遮罩保证可读，整张主图上半部保持清晰，再在下部过渡到纯动态背景色。
+  - 从 48px 缩略图提取平均色与环境明暗：暗图使用贴近海报主色的彩色动态背景（亮度取平均色 HSL 亮度 +0.06，clamp 0.27–0.44，避免把高饱和红海报压成近黑酒红）+ 白色中性文字 + 白色半透明胶囊与浅色磨砂圆按钮（深色图标）；亮图使用浅色 tinted 背景 + 深色中性文字 + 白色胶囊；状态栏图标根据顶部图片亮度切换，滚动后按当前背景明暗切换，顶部随滚动出现背景色渐变 scrim 并隐藏后方内容。
+  - 仅背景/磨砂层/卡片 tint 使用图片环境色；标题/正文保持中性白或近黑不染彩色；播放胶囊统一白色半透明 + 深色文字；收藏/想看使用与背景对比的描边图标；卡片、风格标签、文件卡使用半透明同色系表面。
+- 实现：
+  - 新增 `ios_detail_artwork_providers.dart`：`iosMovieArtworkProvider` 按本地海报/本地背景图/Emby RemoteImages 解析主图字节并计算 `IosAmbientPalette`（`background`、`average`、`isDark`、`topIsDark`）；仅当本地无海报/背景图时请求 Emby `RemoteImages`。
+  - `EmbyRemoteImage` 仅保留展示字段与 HTTPS URL；远程图片下载仅允许 `https`、无 userinfo、主机限制在 `image.tmdb.org` / `image.themoviedb.org` / `assets.fanart.tv` / `fanart.tv`，禁止重定向，校验 `image/*`，上限 8MB、超时 15/20 秒；内存 LRU + `managedCache/ios-remote-artwork/<sha256>.img` 磁盘缓存；失败返回 null 回退主题色。
+  - 共享接口新增 `RemoteMediaClient.remoteImages`、`EmbyClient.remoteImages`（`GET /Items/{id}/RemoteImages`）与 `EmbyConnectionRepository.remoteImages`，Plex 返回空列表。
+- 验证：
+  - 真实 Emby 联调（仍限定“动画电影”库，临时凭据/测试文件与模拟器连接已清理）：`101忠狗` 本地无图，自动经 Emby RemoteImages 获取 TMDB 主海报并缓存后显示全幅 Hero 与浅色动态背景，状态栏/按钮/文字对比正确；`阿基拉` 使用本地 Primary 海报（白蓝海报）得到浅蓝灰动态主题；滚动后状态栏图标与顶部 scrim 正确切换。
+  - `flutter analyze --fatal-infos` 无问题；iOS 单测 23 项通过（新增动态背景/主图/状态栏回归）；全量 `flutter test`：1628 通过、48 跳过、0 失败。
+  - 截图：`apps/client/build/ios-home-preview-v3/real-101-ambient-light.png`、`real-101-ambient-cast.png`、`real-akira-ambient-light.png`、`real-akira-ambient-cast.png`。
+- 未处理/后续：平台评分仍缺外部数据源，继续隐藏；`阿基拉` VidHub 截图的红色海报来自外部不同海报素材，Emby 本地 Primary 是白蓝海报，因此动态主色为浅蓝灰而非红色；剧集详情待后续重做；写回类操作未在真实服务端验证。
+
+### 详情页无字海报选择与封面兜底（2026-12-19）
+
+- 对齐 VidHub 的详情海报策略：详情 Hero 优先使用无语言文字海报；海报墙封面不变；仅在无字海报不可用或没有候选时回退到海报墙封面；TMDB 用户 Key 来源留到后续刮削/设置批次。
+- 实现：
+  - `ios_detail_artwork_providers.dart` 拆成 `iosMovieRemoteArtworkProvider`（Emby RemoteImages 无字海报）与 `iosMovieCoverArtworkProvider`（本地 Emby Primary 封面回退）；页面先显示封面，RemoteImages 解析成功后替换主图并重算动态配色。
+  - 新增通用候选模型 `IosDetailPosterCandidate` 与选择函数 `selectTextlessPoster`：`Type=Primary`、语言为空/null/xx、竖版（height > width）、按 URL 去重、过滤异常评分（>100 视为无效）、排序 `score → votes → 像素面积 → URL`；未来 TMDB source 可直接复用。
+  - 回退链：Emby `RemoteImages` textless（HTTPS 主机白名单、`_downloadRemoteImage` 磁盘/内存缓存、palette 提取）→ 海报墙封面（本地 Emby Primary）；不再用本地 Backdrop 作为详情主图；无封面时回退应用主题占位。
+  - 复用现有 `EmbyRemoteImage` / `EmbyClient.remoteImages` / `EmbyConnectionRepository.remoteImages` / 远程图片缓存与 `_extractPalette`，不涉及 TMDB API Key 或设置页改动。
+- 真实 Emby 验证（临时测试/凭据/模拟器来源已清理）：
+  - 101忠狗：Emby RemoteImages 选中无字海报 `assets.fanart.tv/fanart/101-dalmatians-58a71fa53cd7f.jpg`（Language=null，score 14），与 VidHub 详情页背景一致；动态配色为浅蓝灰。
+  - 阿基拉：Emby RemoteImages 选中 `image.tmdb.org/t/p/original/12fohRqoWKmgSXqIEpbjZcBp1tj.jpg`（Language=null，score 2.542，红底无字海报），动态配色变为深红；与 VidHub 红底效果一致，白色笔刷 Logo 叠加留待 Logo 步骤。
+  - 离线/接口失败/无 textless 候选时由 `iosMovieCoverArtworkProvider` 回退本地 Emby Primary（海报墙封面）；无本地封面则保持应用主题占位。
+- 验证：`flutter analyze --fatal-infos` 无问题；iOS 单测新增选择器过滤/排序与封面回退用例；模拟器合成预览测试通过；全量 `flutter test` 1630 通过、48 跳过、0 失败；截图 `apps/client/build/ios-home-preview-v3/real-101-textless.png`、`real-akira-textless.png`。
+- 未处理/后续：Logo 叠加；TMDB 用户 Key source（在 RemoteImages 不可用/无候选时作为第二层）；平台评分数据源；剧集详情。
+
+### 详情页本地 Logo 叠加（2026-12-19）
+
+- 对齐 VidHub：有合适 Logo 时替换 Hero 文字标题，无 Logo 时继续显示中文文字标题（101忠狗保持文字标题，阿基拉使用本地白色/红色笔刷 Logo）。
+- 实现：
+  - `EmbyDetail` 增加 `hasLogo`（解析 `ImageTags['Logo']`，旧缓存缺省 false 兼容）；`RemoteMediaClient`/`EmbyClient`/`EmbyConnectionRepository` 新增本地 Logo 获取（`GET /Items/{id}/Images/Logo`，Plex 返回 null）。
+  - 新增 `iosMovieLogoProvider`：仅当 `detail.hasLogo == true` 时读取 Emby 本地 Logo（内存 LRU 缓存，限制 4MB），失败/超时返回 null。
+  - 标题区域用 `KeyedSubtree('ios-detail-title')` + `Semantics(label: 片名)`，Logo 存在时显示透明 Logo（`ios-detail-logo`，最大 190×88，`BoxFit.contain`，加载失败回退文字标题）；无 Logo 时保持原文字标题样式。不改变无标题布局的其它区域。
+- 验证：
+  - 真实 Emby：阿基拉本地 `/Items/2183/Images/Logo` 返回白色/红色笔刷 Logo，Hero 正确叠加并与红底无字海报匹配；101忠狗本地 Logo 接口 404，继续显示“101忠狗”文字标题。
+  - `flutter analyze --fatal-infos` 无问题；iOS 单测新增 Logo 叠加/文字回退与 `hasLogo` 解析用例，iOS 单测共 26 项通过；模拟器合成预览测试通过；全量 `flutter test` 1631 通过、48 跳过、0 失败。
+  - 截图：`apps/client/build/ios-home-preview-v3/real-akira-logo-small.png`、`real-101-text-title.png`（Logo 按反馈缩小到 190×88 并下移，避免遮住阿基拉人物头部）。
+- 未处理/后续：TMDB 用户 Key 图片 source（RemoteImages 失败/无候选时的第二层）；平台评分数据源；剧集详情；本轮 Logo 仅用 Emby 本地 Logo，不读取 RemoteImages Logo，也改为后续 TMDB 刮削设置批次再扩展。
+
+### 首页轮播 Hero 复用动态主图与 Logo（2026-12-19）
+
+- 按用户要求，首页 Hero 轮播与详情页统一主图规则：
+  - `_IosHomeHeroSlide` 改为 `ConsumerWidget`，每张轮播使用 `iosMovieRemoteArtworkProvider`（Emby RemoteImages 无字海报）→ `iosMovieCoverArtworkProvider`（海报墙封面）的回退链，不再固定使用本地 Backdrop；Hero 高度与 2:3 海报比例匹配，主图完整铺满。
+  - 使用同一 `IosAmbientPalette` 计算前景色、标题/元数据/简介/圆点颜色与渐变叠加，底部淡入动态底色；无主图时回退原暗色渐变。
+  - 首页整页背景升级为 VidHub 风格：当前轮播无字海报经大半径高斯模糊后铺满全屏，叠加动态底色渐变（Hero 下方先保持主色、再淡入模糊背景），内容行/标题/卡片/提示直接叠在其上；整个首页子树通过动态 `IosPalette` 覆盖主题，切页时交叉淡入；顶部轮播切换加载新图期间保留上一张背景避免闪烁。
+  - 首页根据当前轮播页读取主图调色板，状态栏图标与顶部媒体库胶囊/搜索按钮按顶部图片明暗切换（白字/暗字与对应 scrim），切页时同步更新。
+  - 底部 Dock 通过 `iosHomeAmbientProvider` 跟随首页动态调色板：浅色背景使用浅色玻璃+深色图标/文字，深色背景使用深色玻璃+白色图标/文字，选中胶囊与收起后的首页圆形按钮同步适配；其它 Tab 保持原主题。
+  - 轮播标题复用本地 Logo 叠加（`iosMovieLogoProvider`，有 Emby 本地 Logo 时显示，否则显示文字标题）；Logo 尺寸统一缩小为 `160×72`（同时应用于详情页，较上一版 190×88 更小）。新增 Logo 对比度分析（`iosLogoContrasts`，基于 Logo 不透明像素亮度与环境背景对比），亮背景上的浅色 Logo 或低对比 Logo 自动回退文字标题；Logo 空结果增加会话级负缓存，避免反复请求 404。
+  - 内容/背景自测截图：`real-home-ambient-top.png`、`real-home-ambient-rails.png`、`real-home-ambient-slide2.png`（安昂传奇、奇幻变身大冒险、穿靴子的猫2 等真实轮播）。
+- 验证：
+  - 真实 Emby：首页 Hero 轮播显示无字海报 + 本地 Logo/文字标题（低对比 Logo 自动回退文字）+ 全页模糊动态背景 + 动态顶栏/Dock；阿基拉详情页 Logo 缩小后人物头部更完整。
+  - 截图：`apps/client/build/ios-home-preview-v3/real-home-ambient-top.png`、`real-home-ambient-rails.png`、`real-home-ambient-slide2.png`、`real-akira-logo-smaller.png`。
+  - `flutter analyze --fatal-infos` 无问题；iOS 单测新增首页 Hero 主图/Logo/动态主题用例，iOS 单测共 27 项通过；模拟器合成预览测试通过；全量 `flutter test` 1632 通过、48 跳过、0 失败（首页整页模糊背景/Dock 调整后重跑）。
+- 未处理/后续：TMDB 用户 Key 图片 source、平台评分、剧集详情、播放页。
+
+### 首页 Hero 与继续观看间距收紧（2026-12-19）
+
+- 按反馈对比 VidHub 首页，收紧 Hero 圆点到下一分区标题之间的空白：
+  - `IosHomeHeroSlide` 内容底部间距由 26pt 收紧到 8pt，圆点与文字块整体下移；
+  - `iosHomeHeroHeight` 的首个分区标题块同步改为 `top 4 + title + bottom 12`，Hero 高度自动增加以保持首屏 continue-watching 卡片底部与 Dock 的 10pt 间距不变；
+  - `IosHomeRailHeader` 增加 `topPadding` 参数：首个可见分区标题顶部 4pt，其余分区保持 20pt。
+- 验证：`flutter analyze --fatal-infos` 无问题；首屏布局单测通过；真实 Emby 截图 `apps/client/build/ios-home-preview-v3/real-home-spacing.png` 显示圆点与“继续观看”间距明显收紧且卡片仍完整位于 Dock 上方；全量 `flutter test` 1632 通过、48 跳过、0 失败。
+
+### 平台评分接入（MDBList + 用户自有 Key，2026-12-20）
+
+- 方案：采用 MDBList 作为单一聚合数据源，一次查询返回 IMDb / Trakt / Rotten Tomatoes 影评人（番茄）/ 观众（爆米花）；只展示四项，其余来源忽略；缺失项逐项隐藏，全部为空整行隐藏。Key 使用用户自有 MDBList API Key，存 iOS Keychain，不内置共享开发者 Key。
+- 实现（`lib/features/ratings/`）：
+  - `domain/media_rating.dart`：`MediaRating` / `MediaRatings` / `MediaRatingsQuery`（mediaType + tmdbId/imdbId）。
+  - `data/mdblist_client.dart`：`RatingsClient` 接口 + `MdblistClient`；`GET /{provider}/{movie|show}/{id}/?apikey=...`，按 TMDB ID 优先、IMDb ID 回退；解析 `ratings` 数组的 `imdb` / `trakt` / `tomatoes` / `popcorn`，规范化 10 分制与百分比；`GET /user` 校验 Key；8 秒级超时、512KB 上限、HTTPS 校验、拦截跳转、401/403/404/429/5xx 分类提示；Key 不进日志/错误消息。
+  - `data/ratings_settings_repository.dart`：Keychain 凭据存储（key `io.github.user829304.reelnest.mdblist.api-key`），保存/清除/格式校验。
+  - `data/ratings_cache_repository.dart` + `ratings_service.dart`：复用现有 SQLite `player_preferences` KV（无 schema 变更），缓存键 `ratings.mdblist.v1.<type>.<tmdb|imdb>:<id>`，TTL 24 小时；无 Key 不发请求并返回 null；刷新失败回退陈旧缓存；请求成功但无评分时缓存空结果避免重复请求。
+  - `application/ratings_providers.dart`：`ratingsSettingsRepositoryProvider`、`ratingsCredentialProvider`、`ratingsClientProvider`、`ratingsServiceProvider`、`mediaRatingsProvider`（无 ID/无 Key 返回 null，Key 变更时自动重查）。
+- UI：
+  - 共享 `IosRatingsRow`（`ios_rating_row.dart`）从详情页抽出，保留原有 IMDb/Trakt/番茄/爆米花/TMDB/豆瓣徽标样式与百分比显示；详情页优先使用外部评分，外部为空时继续使用 Emby `Ratings` / 本地 TMDB 评分回退。
+  - 首页 Hero 轮播在简介与圆点之间加入评分行；按当前主图动态前景色显示；只按 `IndexedMedia.remote.tmdbId` 查询，无 ID 隐藏。
+  - iOS `我的` 页新增“评分”分组（`IosRatingsSettingsSection`）：显示已配置/未配置状态、MDBList API Key 输入、保存并测试（先校验成功再保存）、测试连接、清除；保存/清除后刷新评分 Provider；附 MDBList 署名说明；不写入日志。
+- 验证：
+  - `test/ratings_test.dart`：本地 HttpServer 测试四平台解析/顺序/百分比/投票数、Key 校验无效 `RatingsFailure`；RatingsService 无 Key 不请求、24h TTL 缓存命中、过期失败回退陈旧缓存、重新抓取、清除 Key 后返回 null。
+  - `test/ios_home_test.dart`：验证首页 Hero 与详情页共用外部评分 Provider 显示四项评分；`test/ios_shell_test.dart`：设置页 Key 保存并测试、状态切换、清除。
+  - 模拟器合成数据截图已重新生成（首页 Hero 与详情页评分行）；无真实 MDBList Key，**尚未对真实 MDBList API 进行联网验证**，真实 Emby 样本（101忠狗 IMDb 7.3/Trakt 7.5/番茄 98%/爆米花 76%，阿基拉 8.0/8.1/91%/90%）需用户提供 Key 后补验。
+  - 全量 `flutter test`：1636 通过、48 跳过、0 失败（评分接入批次）。
+  - 评分徽标微调（对照用户提供的 VidHub 截图收紧）：`IosRatingsRow` 项间距 16→14、行间距 6；IMDb/TMDB/豆瓣徽标高 17→12、水平内边距 3、字号 9.5/8.5；Trakt 圆标 12、对勾 7.5；番茄/爆米花 emoji 15→12；徽标与数值间距 4，数值字号 13/w600；详情页与首页 Hero 共用同一行组件。`flutter analyze --fatal-infos` 无问题；相关单测 31 项通过；全量 `flutter test`：1636 通过、48 跳过、0 失败；模拟器合成数据截图 `build/ios-home-preview-v3/home-content-light-top-compact-ratings.png`、`media-detail-light-compact-ratings.png` 与同目录 `media-detail-dark.png` 已核对。
+- 未处理/后续：真实 MDBList Key 联调与归属署名页面复核；首页批量请求优化（当前按条目单次请求 + 24h 缓存，轮播按需加载）；剧集详情与播放页。
 
 ## 记录模板
 

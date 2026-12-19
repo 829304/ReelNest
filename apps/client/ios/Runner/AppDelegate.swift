@@ -6,6 +6,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var playbackSleepChannel: FlutterMethodChannel?
   private var subtitleFontsChannel: FlutterMethodChannel?
+  private var shareChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -65,5 +66,75 @@ import UIKit
       result(UIFont.familyNames)
     }
     subtitleFontsChannel = fonts
+
+    let share = FlutterMethodChannel(
+      name: "reelnest/share",
+      binaryMessenger: messenger
+    )
+    share.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "shareText" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard
+        let arguments = call.arguments as? [String: Any],
+        let text = arguments["text"] as? String,
+        !text.isEmpty
+      else {
+        result(
+          FlutterError(
+            code: "invalid_argument",
+            message: "Expected non-empty text",
+            details: nil
+          )
+        )
+        return
+      }
+      DispatchQueue.main.async {
+        guard let top = Self.topViewController() else {
+          result(
+            FlutterError(
+              code: "unavailable",
+              message: "Unable to present share sheet",
+              details: nil
+            )
+          )
+          return
+        }
+        let activity = UIActivityViewController(
+          activityItems: [text],
+          applicationActivities: nil
+        )
+        if let popover = activity.popoverPresentationController {
+          popover.sourceView = top.view
+          popover.sourceRect = CGRect(
+            x: top.view.bounds.midX,
+            y: top.view.bounds.midY,
+            width: 1,
+            height: 1
+          )
+          popover.permittedArrowDirections = []
+        }
+        top.present(activity, animated: true) {
+          result(nil)
+        }
+      }
+    }
+    shareChannel = share
+  }
+
+  /// Flutter uses the UIScene lifecycle, so the AppDelegate window is often
+  /// nil. Resolve the active scene window and its top-most view controller.
+  private static func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap {
+      $0 as? UIWindowScene
+    }
+    let windows = scenes.flatMap { $0.windows }
+    let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController {
+      top = presented
+    }
+    return top
   }
 }

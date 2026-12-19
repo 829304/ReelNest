@@ -448,6 +448,21 @@ class PlexClient implements RemoteMediaClient {
   );
 
   @override
+  Future<Uint8List?> logo(
+    EmbySession session,
+    String itemId, {
+    int? maxWidth,
+    ScanCancellation? cancellation,
+  }) async => null;
+
+  @override
+  Future<List<EmbyRemoteImage>> remoteImages(
+    EmbySession session,
+    String itemId, {
+    ScanCancellation? cancellation,
+  }) async => const [];
+
+  @override
   Future<List<EmbySubtitle>> subtitles(
     EmbySession session,
     String itemId,

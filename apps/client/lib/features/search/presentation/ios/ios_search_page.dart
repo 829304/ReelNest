@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../domain/media.dart';
 import '../../../../domain/media_source.dart';
@@ -10,6 +11,7 @@ import '../../../../ui/ios/ios_theme.dart';
 import '../../../home/application/home_search_providers.dart';
 import '../../../home/domain/home_search.dart';
 import '../../../home/domain/home_snapshot.dart';
+import '../../../home/presentation/ios/ios_home_navigation.dart';
 import '../../../sources/application/source_providers.dart';
 import '../../../sources/presentation/ios/ios_source_actions.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
@@ -273,6 +275,12 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
                   'ios-search-result-${group.value[index].item.identity.sourceId}-${group.value[index].item.identity.localId}',
                 ),
                 video: group.value[index],
+                onTap: () => context.push(
+                  iosMediaPreviewLocation(
+                    group.value[index].item.identity,
+                  ),
+                  extra: group.value[index],
+                ),
               ),
             ),
           ),
@@ -414,9 +422,14 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
 }
 
 class _IosSearchResultTile extends StatelessWidget {
-  const _IosSearchResultTile({required this.video, super.key});
+  const _IosSearchResultTile({
+    required this.video,
+    required this.onTap,
+    super.key,
+  });
 
   final HomeVideo video;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -430,11 +443,11 @@ class _IosSearchResultTile extends StatelessWidget {
       if (genres.isNotEmpty) genres.take(2).join(', '),
       if (rating != null && rating > 0) '★ ${rating.toStringAsFixed(1)}',
     ].join(' · ');
-    return Semantics(
-      label: '${item.title}，$meta，来自 ${video.source.name}',
-      child: IosCard(
-        padding: const EdgeInsets.all(10),
-        child: Row(
+    return IosCard(
+      onTap: onTap,
+      semanticLabel: '${item.title}，$meta，来自 ${video.source.name}',
+      padding: const EdgeInsets.all(10),
+      child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
@@ -488,8 +501,7 @@ class _IosSearchResultTile extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 

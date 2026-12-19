@@ -336,6 +336,48 @@ class EmbyClient implements RemoteMediaClient {
   );
 
   @override
+  Future<Uint8List?> logo(
+    EmbySession session,
+    String itemId, {
+    int? maxWidth,
+    ScanCancellation? cancellation,
+  }) => _requestBytes(
+    session.server,
+    ['Items', itemId, 'Images', 'Logo'],
+    token: session.token,
+    kind: session.kind,
+    cancellation: cancellation,
+    maxBytes: maxArtworkBytes,
+    query: {
+      'maxWidth': '${(maxWidth ?? 900).clamp(1, 2048)}',
+      'quality': '90',
+    },
+  );
+
+  @override
+  Future<List<EmbyRemoteImage>> remoteImages(
+    EmbySession session,
+    String itemId, {
+    ScanCancellation? cancellation,
+  }) async {
+    final value = await _request(
+      session.server,
+      ['Items', itemId, 'RemoteImages'],
+      token: session.token,
+      kind: session.kind,
+      cancellation: cancellation,
+    );
+    final raw = value['Images'];
+    if (raw is! List) return const [];
+    return List.unmodifiable(
+      raw
+          .whereType<Map>()
+          .map(EmbyRemoteImage.fromServer)
+          .where((image) => image.url.isNotEmpty && image.type.isNotEmpty),
+    );
+  }
+
+  @override
   Future<List<EmbySubtitle>> subtitles(
     EmbySession session,
     String itemId,
