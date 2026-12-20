@@ -34,7 +34,9 @@ class EmbyServerFixture {
       userFlagHandler,
       artworkHandler,
       playbackHandler,
-      streamHandler;
+      streamHandler,
+      seasonsHandler,
+      similarHandler;
   Future<void> Function(HttpRequest)? override;
   String get address => 'http://127.0.0.1:${server.port}$basePath';
   Future<void> start() async {
@@ -160,6 +162,26 @@ class EmbyServerFixture {
             if (includeTotal) 'TotalRecordCount': items.length,
           }),
         );
+      } else if (route.startsWith('/proxy/emby/Shows/') &&
+          route.endsWith('/Seasons')) {
+        if (token != validToken) {
+          request.response.statusCode = 401;
+        } else if (seasonsHandler != null) {
+          await seasonsHandler!(request);
+          return;
+        } else {
+          request.response.write(jsonEncode({'Items': []}));
+        }
+      } else if (RegExp(r'^/proxy/emby/(?:Users/[^/]+/)?Items/[^/]+/Similar$')
+          .hasMatch(route)) {
+        if (token != validToken) {
+          request.response.statusCode = 401;
+        } else if (similarHandler != null) {
+          await similarHandler!(request);
+          return;
+        } else {
+          request.response.write(jsonEncode({'Items': []}));
+        }
       } else if (route.startsWith('/proxy/emby/Users/$userId/Items/')) {
         if (token != validToken) {
           request.response.statusCode = 401;

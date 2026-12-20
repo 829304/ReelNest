@@ -276,9 +276,7 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
                 ),
                 video: group.value[index],
                 onTap: () => context.push(
-                  iosMediaPreviewLocation(
-                    group.value[index].item.identity,
-                  ),
+                  iosWorkDetailLocation(group.value[index]),
                   extra: group.value[index],
                 ),
               ),

@@ -6,6 +6,7 @@ import '../domain/remote_media_metadata.dart';
 import 'emby/emby_detail.dart';
 import 'remote_download.dart';
 import 'emby/emby_item.dart';
+import 'emby/emby_season.dart';
 import 'emby/emby_playback.dart';
 import 'emby/emby_quality.dart';
 import 'emby/emby_subtitle.dart';
@@ -71,6 +72,20 @@ abstract interface class RemoteMediaClient {
 
   /// Remote image candidates when the server has no local artwork.
   Future<List<EmbyRemoteImage>> remoteImages(
+    EmbySession session,
+    String itemId, {
+    ScanCancellation? cancellation,
+  });
+
+  /// Season metadata (including image identities) for one series.
+  Future<List<EmbySeason>> seasons(
+    EmbySession session,
+    String seriesId, {
+    ScanCancellation? cancellation,
+  });
+
+  /// Similar movies/series for one work; empty when unsupported.
+  Future<List<EmbySimilarItem>> similar(
     EmbySession session,
     String itemId, {
     ScanCancellation? cancellation,

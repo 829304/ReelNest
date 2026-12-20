@@ -22,7 +22,7 @@ class IosRecentPage extends ConsumerWidget {
 
   void _open(BuildContext context, HomeVideo video) {
     unawaited(
-      context.push(iosMediaPreviewLocation(video.item.identity), extra: video),
+      context.push(iosWorkDetailLocation(video), extra: video),
     );
   }
 

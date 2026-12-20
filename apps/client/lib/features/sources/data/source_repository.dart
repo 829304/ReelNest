@@ -996,6 +996,20 @@ class SourceRepository {
     return _media(row);
   }
 
+  /// Top-level movies for one source. Used by iOS work grouping for split
+  /// movies (CD1/CD2/Pt1/Pt2) without scanning episodes.
+  Future<List<IndexedMedia>> topLevelMovies(String sourceId) async {
+    final rows = await database
+        .customSelect(
+          '''SELECT media.*, (SELECT value FROM remote_media_metadata r
+             WHERE r.source_id = media.source_id AND r.local_id = media.local_id) AS remote_metadata
+             FROM media WHERE source_id = ? AND parent_id IS NULL AND type = 'movie' ''',
+          variables: [Variable(sourceId)],
+        )
+        .get();
+    return rows.map(_media).toList(growable: false);
+  }
+
   Future<List<IndexedSeason>> seasons(MediaIdentity series) async {
     final parent = await media(series);
     if (!parent.isSeries) return [];

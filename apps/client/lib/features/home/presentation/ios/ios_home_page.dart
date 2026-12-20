@@ -221,7 +221,7 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
 
   void _openDetail(HomeVideo video) {
     unawaited(
-      context.push(iosMediaPreviewLocation(video.item.identity), extra: video),
+      context.push(iosWorkDetailLocation(video), extra: video),
     );
   }
 

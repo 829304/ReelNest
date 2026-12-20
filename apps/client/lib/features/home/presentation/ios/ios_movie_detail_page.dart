@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart' show Brightness, Theme;
+import 'package:flutter/material.dart' show Brightness, Colors, Theme;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../api/emby/emby_detail.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../domain/playback_record.dart';
+import '../../../../domain/video_library.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../library/application/video_preferences_provider.dart';
@@ -21,15 +22,18 @@ import '../../../ratings/domain/media_rating.dart';
 import '../../../sources/application/emby_providers.dart';
 import '../../../sources/application/source_providers.dart';
 import '../../../sources/presentation/emby_detail_extras.dart';
+import '../../../sources/presentation/local_media_artwork.dart';
 import '../../application/ios_detail_artwork_providers.dart';
 import '../../application/ios_detail_providers.dart';
+import '../../application/ios_movie_work.dart';
 import '../../domain/home_snapshot.dart';
+import 'ios_home_widgets.dart';
 import 'ios_rating_row.dart';
 
-enum _MovieMenuAction { watched, unwatched, share }
+enum IosDetailMenuAction { watched, unwatched, share }
 
-class _MoviePalette {
-  const _MoviePalette({
+class IosDetailPalette {
+  const IosDetailPalette({
     required this.dark,
     required this.background,
     required this.heroBase,
@@ -67,11 +71,11 @@ class _MoviePalette {
   final Color menuBackground;
   final Color menuForeground;
 
-  factory _MoviePalette.of(BuildContext context) {
+  factory IosDetailPalette.of(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final p = IosPalette.of(context);
     if (isDark) {
-      return const _MoviePalette(
+      return const IosDetailPalette(
         dark: true,
         background: Color(0xFF333333),
         heroBase: Color(0xFF3A3A3A),
@@ -91,7 +95,7 @@ class _MoviePalette {
         menuForeground: Color(0xFF101010),
       );
     }
-    return _MoviePalette(
+    return IosDetailPalette(
       dark: false,
       background: p.background,
       heroBase: p.background,
@@ -112,10 +116,10 @@ class _MoviePalette {
     );
   }
 
-  factory _MoviePalette.fromAmbient(IosAmbientPalette ambient) {
+  factory IosDetailPalette.fromAmbient(IosAmbientPalette ambient) {
     final background = ambient.background;
     if (ambient.isDark) {
-      return _MoviePalette(
+      return IosDetailPalette(
         dark: true,
         background: background,
         heroBase: background,
@@ -135,7 +139,7 @@ class _MoviePalette {
         menuForeground: const Color(0xFF101010),
       );
     }
-    return _MoviePalette(
+    return IosDetailPalette(
       dark: false,
       background: background,
       heroBase: background,
@@ -160,7 +164,11 @@ class _MoviePalette {
 /// VidHub-inspired single movie detail layout. Series keep the existing layout
 /// until their separate redesign batch.
 class IosMovieDetailPage extends ConsumerStatefulWidget {
-  const IosMovieDetailPage({required this.video, required this.root, super.key});
+  const IosMovieDetailPage({
+    required this.video,
+    required this.root,
+    super.key,
+  });
 
   final HomeVideo video;
   final IndexedMedia root;
@@ -173,6 +181,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
   final ScrollController _scrollController = ScrollController();
   int _detailRefresh = 0;
   bool _expandedOverview = false;
+  String? _selectedPartKey;
   bool _busy = false;
   bool _scrolled = false;
   bool _pastHero = false;
@@ -197,16 +206,15 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     super.dispose();
   }
 
-  double _heroExtent(MediaQueryData media) => math.min(
-    media.size.width * 1.46,
-    media.size.height * .70,
-  );
+  double _heroExtent(MediaQueryData media) =>
+      math.min(media.size.width * 1.46, media.size.height * .70);
 
   void _onScroll() {
     if (!mounted || !_scrollController.hasClients) return;
     final media = MediaQuery.of(context);
     final hero = _heroExtent(media);
-    final past = _scrollController.position.pixels > hero - media.padding.top - 64;
+    final past =
+        _scrollController.position.pixels > hero - media.padding.top - 64;
     final scrolled = _scrollController.position.pixels > 4;
     if (past != _pastHero || scrolled != _scrolled) {
       setState(() {
@@ -221,7 +229,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     _toastTimer?.cancel();
     final previous = _toastEntry;
     if (previous != null && previous.mounted) previous.remove();
-    final colors = _MoviePalette.of(context);
+    final colors = IosDetailPalette.of(context);
     final entry = OverlayEntry(
       builder: (_) => Positioned(
         left: 24,
@@ -289,6 +297,58 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     return fallback;
   }
 
+  IosMoviePiece _pickMoviePiece(
+    List<IosMoviePiece> pieces,
+    Map<MediaIdentity, PlaybackRecord> records,
+    MediaIdentity entryIdentity,
+  ) {
+    if (_selectedPartKey != null) {
+      for (final piece in pieces) {
+        if (piece.key == _selectedPartKey) return piece;
+      }
+    }
+    if (pieces.length == 1) return pieces.first;
+    for (final piece in pieces) {
+      if (piece.item.identity == entryIdentity) return piece;
+    }
+    IosMoviePiece? best;
+    DateTime? bestAt;
+    var bestPosition = -1;
+    for (final piece in pieces) {
+      final record = records[piece.item.identity];
+      if (record == null ||
+          record.watched ||
+          record.position <= Duration.zero) {
+        continue;
+      }
+      final progress = record.duration > Duration.zero
+          ? record.position.inMilliseconds / record.duration.inMilliseconds
+          : 0.0;
+      if (progress >= .95) continue;
+      final at = record.lastPlayedAt;
+      var better = best == null;
+      if (!better) {
+        if (at != null && bestAt != null) {
+          better = at.isAfter(bestAt);
+        } else if (at != null && bestAt == null) {
+          better = true;
+        } else if (at == null && bestAt == null) {
+          better = record.position.inMilliseconds > bestPosition;
+        }
+      }
+      if (better) {
+        best = piece;
+        bestAt = at;
+        bestPosition = record.position.inMilliseconds;
+      }
+    }
+    if (best != null) return best;
+    for (final piece in pieces) {
+      if (records[piece.item.identity]?.watched != true) return piece;
+    }
+    return pieces.first;
+  }
+
   Future<void> _showPlaybackPending(String title) async {
     if (!mounted) return;
     await showCupertinoDialog<void>(
@@ -320,53 +380,64 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     }
   }
 
-  Future<void> _toggleFavorite(bool favorite) => _runAction(() async {
-    await ref.read(iosDetailActionsProvider).setFavorite(
-      widget.root.identity,
-      !favorite,
-    );
-    if (mounted) _showToast(favorite ? '已取消收藏' : '已收藏');
-  });
-
-  Future<void> _toggleWatchlist(bool watchlist) => _runAction(() async {
-    await ref.read(iosDetailActionsProvider).setWatchlist(
-      widget.root.identity,
-      !watchlist,
-    );
-    if (mounted) _showToast(watchlist ? '已移出想看' : '已加入想看');
-  });
-
-  Future<void> _markWatched(bool watched) => _runAction(() async {
-    final failed = await ref
-        .read(iosDetailActionsProvider)
-        .markWatched(widget.root.identity, watched);
-    if (!mounted) return;
-    _showToast(
-      failed == 0
-          ? (watched ? '已标记为已观看' : '已标记为未观看')
-          : '有 $failed 个条目未能写回远程服务器，本机状态已保存，请检查连接后重新操作。',
-      error: failed > 0,
-    );
-  });
-
-  Future<void> _share(String title, String? overview, double? rating) =>
+  Future<void> _toggleFavorite(List<IosMoviePiece> pieces, bool favorite) =>
       _runAction(() async {
-        final year = widget.root.year;
-        final text = [
-          '$title${year != null ? ' ($year)' : ''}'
-              '${rating != null && rating > 0 ? ' · ★${rating.toStringAsFixed(1)}' : ''}',
-          if (overview != null && overview.trim().isNotEmpty)
-            overview.trim(),
-        ].join('\n');
-        await ref
-            .read(shareTextServiceProvider)
-            .share(text: text, subject: title);
-        if (mounted) _showToast('已打开分享');
+        final actions = ref.read(iosDetailActionsProvider);
+        for (final piece in pieces) {
+          await actions.setFavorite(piece.item.identity, !favorite);
+        }
+        if (mounted) _showToast(favorite ? '已取消收藏' : '已收藏');
       });
 
-  Future<void> _openMoreMenu(bool watched, _MoviePalette colors) async {
+  Future<void> _toggleWatchlist(List<IosMoviePiece> pieces, bool watchlist) =>
+      _runAction(() async {
+        final actions = ref.read(iosDetailActionsProvider);
+        for (final piece in pieces) {
+          await actions.setWatchlist(piece.item.identity, !watchlist);
+        }
+        if (mounted) _showToast(watchlist ? '已移出想看' : '已加入想看');
+      });
+
+  Future<void> _markWatched(List<IosMoviePiece> pieces, bool watched) =>
+      _runAction(() async {
+        final actions = ref.read(iosDetailActionsProvider);
+        var failed = 0;
+        for (final piece in pieces) {
+          failed += await actions.markWatched(piece.item.identity, watched);
+        }
+        if (!mounted) return;
+        _showToast(
+          failed == 0
+              ? (watched ? '已标记为已观看' : '已标记为未观看')
+              : '有 $failed 个条目未能写回远程服务器，本机状态已保存，请检查连接后重新操作。',
+          error: failed > 0,
+        );
+      });
+
+  Future<void> _share(
+    String title,
+    String? overview,
+    double? rating,
+  ) => _runAction(() async {
+    final year = widget.root.year;
+    final text = [
+      '$title${year != null ? ' ($year)' : ''}'
+          '${rating != null && rating > 0 ? ' · ★${rating.toStringAsFixed(1)}' : ''}',
+      if (overview != null && overview.trim().isNotEmpty) overview.trim(),
+    ].join('\n');
+    await ref.read(shareTextServiceProvider).share(text: text, subject: title);
+    if (mounted) _showToast('已打开分享');
+  });
+
+  Future<void> _openMoreMenu(
+    String title,
+    String? overview,
+    double? rating,
+    List<IosMoviePiece> pieces,
+    IosDetailPalette colors,
+  ) async {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final action = await showGeneralDialog<_MovieMenuAction>(
+    final action = await showGeneralDialog<IosDetailMenuAction>(
       context: context,
       barrierDismissible: true,
       barrierLabel: '关闭更多菜单',
@@ -379,7 +450,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
           Positioned(
             top: MediaQuery.paddingOf(context).top + 58,
             right: 14,
-            child: _MovieMoreMenu(
+            child: IosDetailMoreMenu(
               colors: colors,
               onSelected: (value) => Navigator.of(dialogContext).pop(value),
             ),
@@ -403,23 +474,25 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     );
     if (!mounted || action == null) return;
     switch (action) {
-      case _MovieMenuAction.watched:
-        await _markWatched(true);
-      case _MovieMenuAction.unwatched:
-        await _markWatched(false);
-      case _MovieMenuAction.share:
-        await _share(
-          widget.root.title,
-          _overviewFor(widget.video, widget.root, null),
-          widget.video.providerRating,
-        );
+      case IosDetailMenuAction.watched:
+        await _markWatched(pieces, true);
+      case IosDetailMenuAction.unwatched:
+        await _markWatched(pieces, false);
+      case IosDetailMenuAction.share:
+        await _share(title, overview, rating);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final video = widget.video;
-    final root = widget.root;
+    final entryRoot = widget.root;
+    final work =
+        ref.watch(iosMovieGroupProvider(entryRoot.identity)).value ??
+        IosMovieWork.single(entryRoot);
+    final root = work.root;
+    final workTitle = work.title;
+    final pieces = work.pieces;
     final detailIdentity = root.identity;
     final detailAsync = video.source.kind.isRemoteVideoSource
         ? ref.watch(
@@ -435,6 +508,35 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
       snapshot?.fetchedAt.millisecondsSinceEpoch ?? 0,
       video.source.lastScan?.millisecondsSinceEpoch ?? 0,
     );
+    final pieceRecords = <MediaIdentity, PlaybackRecord>{};
+    for (final piece in pieces) {
+      final fallback = piece.item.identity == video.item.identity
+          ? video.entry.record
+          : PlaybackRecord(identity: piece.item.identity);
+      final async = ref.watch(playbackRecordProvider(piece.item.identity));
+      pieceRecords[piece.item.identity] = _effectiveRecord(
+        async.value,
+        fallback,
+      );
+    }
+    final selectedPiece = _pickMoviePiece(
+      pieces,
+      pieceRecords,
+      video.item.identity,
+    );
+    final currentItem = selectedPiece.item;
+    final currentDetailAsync =
+        video.source.kind.isRemoteVideoSource &&
+            currentItem.identity != detailIdentity
+        ? ref.watch(
+            embyDetailProvider((identity: currentItem.identity, refresh: 0)),
+          )
+        : detailAsync;
+    final currentSnapshot = currentDetailAsync?.value;
+    final currentDetail = currentItem.identity == detailIdentity
+        ? detail
+        : currentSnapshot?.detail;
+    final record = pieceRecords[currentItem.identity]!;
     final hasLocalPoster = detail?.hasPoster ?? root.posterPath != null;
     final detailLoading = detailAsync?.isLoading == true && snapshot == null;
     final remoteArtwork = detailLoading
@@ -468,46 +570,76 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
               .value
         : null;
     final colors = artwork != null
-        ? _MoviePalette.fromAmbient(artwork.palette)
-        : _MoviePalette.of(context);
+        ? IosDetailPalette.fromAmbient(artwork.palette)
+        : IosDetailPalette.of(context);
     final logoBytes =
         rawLogo != null && iosLogoContrasts(rawLogo, artwork?.palette)
         ? rawLogo.bytes
         : null;
-    final recordAsync = ref.watch(playbackRecordProvider(detailIdentity));
-    final record = _effectiveRecord(recordAsync.value, video.entry.record);
     final prefsAsync = ref.watch(videoPreferencesProvider(detailIdentity));
     final prefs = prefsAsync.value;
     final favorite = prefs?.favorite ?? root.remote?.favorite == true;
     final watchlist = prefs?.watchlist ?? video.entry.watchlist;
-    final progress = record.duration.inMilliseconds > 0
-        ? record.progress
-        : 0.0;
+    final progress = record.duration.inMilliseconds > 0 ? record.progress : 0.0;
     final playLabel = record.watched
         ? '重新播放'
         : progress > .02 && record.position > Duration.zero
         ? '继续播放'
         : '播放';
-    final overview = _overviewFor(video, root, detail);
+    final overview = iosOverviewFor(video, root, detail);
     final genres = detail != null && detail.genres.isNotEmpty
         ? detail.genres
         : root.remote?.genres.isNotEmpty == true
         ? root.remote!.genres
         : video.genres;
-    final rating = video.providerRating;
+    final rating = root.remote?.rating ?? video.providerRating;
     final media = MediaQuery.of(context);
     final screenWidth = media.size.width;
     final top = media.padding.top;
     final heroHeight = _heroExtent(media);
-    final metaLine = _secondMetaLine(detail, record);
-    final fileCard = _fileCardInfo(root, detail, metaLine);
+    final partTechnicalLine = _moviePartTechnicalLine(
+      currentItem,
+      currentDetail,
+      record,
+    );
+    final metaLine = pieces.length > 1
+        ? _moviePartsMetaLine(pieces, currentItem, currentDetail, record)
+        : iosSecondMetaLine(detail, record);
+    final fileCard = iosFileCardInfo(
+      currentItem,
+      currentDetail,
+      pieces.length > 1
+          ? [
+              if (selectedPiece.label.isNotEmpty) selectedPiece.label,
+              partTechnicalLine,
+            ].where((value) => value.isNotEmpty).join(' · ')
+          : metaLine,
+    );
+    final partCardWidth = math.min(166.0, (screenWidth - 40 - 12) / 2);
+    final partStills =
+        currentItem.identity != detailIdentity &&
+            currentDetail != null &&
+            currentDetail.backdropCount > 0
+        ? currentDetail
+        : null;
+    final workStills = detail != null && detail.backdropCount > 0
+        ? detail
+        : null;
+    final stillDetail = partStills ?? workStills;
+    final stillRevision = math.max(
+      stillDetail != null &&
+              stillDetail == currentDetail &&
+              currentItem.identity != detailIdentity
+          ? currentSnapshot?.fetchedAt.millisecondsSinceEpoch ?? 0
+          : 0,
+      revision,
+    );
     final tmdbRating = ref
         .watch(tmdbMovieMetadataProvider(detailIdentity))
         .value
         ?.candidate
         .rating;
-    final ratingTmdbId =
-        detail?.tmdbId ?? root.remote?.tmdbId?.toString();
+    final ratingTmdbId = detail?.tmdbId ?? root.remote?.tmdbId?.toString();
     final ratingImdbId = detail?.imdbId;
     MediaRatings? externalRatings;
     if ((ratingTmdbId?.isNotEmpty ?? false) ||
@@ -522,11 +654,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
           )
           .value;
     }
-    final ratings = _movieRatings(
-      detail,
-      tmdbRating,
-      externalRatings?.items,
-    );
+    final ratings = iosMovieRatings(detail, tmdbRating, externalRatings?.items);
     final showResume = !record.watched && record.position > Duration.zero;
     final progressFraction = record.watched
         ? 0.0
@@ -648,7 +776,11 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                 padding: EdgeInsets.zero,
                 color: const Color(0x00000000),
                 borderRadius: BorderRadius.circular(playHeight / 2),
-                onPressed: () => _showPlaybackPending(root.title),
+                onPressed: () => _showPlaybackPending(
+                  pieces.length > 1
+                      ? '$workTitle · ${selectedPiece.label}'
+                      : workTitle,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -676,11 +808,11 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                     if (showResume) ...[
                       const SizedBox(height: 2),
                       Text(
-                        '上次播放到: ${_clock(record.position)}',
+                        pieces.length > 1
+                            ? '上次播放到: ${selectedPiece.label} ${iosClock(record.position)}'
+                            : '上次播放到: ${iosClock(record.position)}',
                         style: TextStyle(
-                          color: colors.buttonForeground.withValues(
-                            alpha: .86,
-                          ),
+                          color: colors.buttonForeground.withValues(alpha: .86),
                           fontSize: 11.5,
                           height: 1.1,
                           fontWeight: FontWeight.w500,
@@ -699,22 +831,20 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     Widget actionButtons() => Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        _MovieIconAction(
+        IosDetailIconAction(
           key: const ValueKey('ios-detail-favorite'),
           icon: favorite ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
           color: favorite ? const Color(0xFFFF453A) : colors.label,
           semanticLabel: favorite ? '取消收藏' : '收藏',
-          onTap: _busy ? null : () => _toggleFavorite(favorite),
+          onTap: _busy ? null : () => _toggleFavorite(pieces, favorite),
         ),
         const SizedBox(width: 14),
-        _MovieIconAction(
+        IosDetailIconAction(
           key: const ValueKey('ios-detail-watchlist'),
-          icon: watchlist
-              ? CupertinoIcons.flag_fill
-              : CupertinoIcons.flag,
+          icon: watchlist ? CupertinoIcons.flag_fill : CupertinoIcons.flag,
           color: colors.label,
           semanticLabel: watchlist ? '移出想看' : '加入想看',
-          onTap: _busy ? null : () => _toggleWatchlist(watchlist),
+          onTap: _busy ? null : () => _toggleWatchlist(pieces, watchlist),
         ),
       ],
     );
@@ -758,16 +888,15 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                                   key: const ValueKey('ios-detail-title'),
                                   child: Semantics(
                                     header: true,
-                                    label: logoBytes != null
-                                        ? root.title
-                                        : null,
+                                    label: logoBytes != null ? workTitle : null,
                                     excludeSemantics: logoBytes != null,
                                     child: logoBytes != null
                                         ? Center(
                                             child: ConstrainedBox(
                                               constraints: const BoxConstraints(
                                                 maxWidth: iosTitleLogoMaxWidth,
-                                                maxHeight: iosTitleLogoMaxHeight,
+                                                maxHeight:
+                                                    iosTitleLogoMaxHeight,
                                               ),
                                               child: Image.memory(
                                                 logoBytes,
@@ -778,7 +907,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                                                 gaplessPlayback: true,
                                                 excludeFromSemantics: true,
                                                 errorBuilder: (_, _, _) => Text(
-                                                  root.title,
+                                                  workTitle,
                                                   textAlign: TextAlign.center,
                                                   maxLines: 2,
                                                   overflow:
@@ -810,7 +939,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                                             ),
                                           )
                                         : Text(
-                                            root.title,
+                                            workTitle,
                                             textAlign: TextAlign.center,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
@@ -838,10 +967,10 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              _MovieMetaLine(
+                              IosDetailMetaLine(
                                 colors: colors,
                                 rating: rating,
-                                dateLabel: _dateLabel(
+                                dateLabel: iosDateLabel(
                                   detail?.firstAirDate,
                                   root.year,
                                 ),
@@ -919,7 +1048,10 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                         ),
                       if (ratings.isNotEmpty) ...[
                         const SizedBox(height: 16),
-                        IosRatingsRow(ratings: ratings, labelColor: colors.label),
+                        IosRatingsRow(
+                          ratings: ratings,
+                          labelColor: colors.label,
+                        ),
                       ],
                       if (detailAsync?.hasError == true && snapshot == null)
                         Padding(
@@ -936,41 +1068,82 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                           padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
                           child: IosNotice(message: snapshot!.refreshError!),
                         ),
+                      if (pieces.length > 1) ...[
+                        const SizedBox(height: 24),
+                        IosDetailSectionHeader(
+                          title: '分卷',
+                          trailing: '共 ${pieces.length} 部',
+                          colors: colors,
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 134,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            itemCount: pieces.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(width: 10),
+                            itemBuilder: (context, index) {
+                              final piece = pieces[index];
+                              return _IosMoviePartCard(
+                                key: ValueKey('ios-detail-part-${piece.key}'),
+                                piece: piece,
+                                source: video.source,
+                                width: partCardWidth,
+                                selected: piece.key == selectedPiece.key,
+                                record: pieceRecords[piece.item.identity]!,
+                                artwork: artwork,
+                                colors: colors,
+                                revision: revision,
+                                onTap: () => setState(() {
+                                  _selectedPartKey = piece.key;
+                                  _expandedOverview = false;
+                                }),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                       if (detail != null && detail.people.isNotEmpty) ...[
                         const SizedBox(height: 24),
-                        _SectionTitle('演职人员', colors: colors),
+                        IosDetailSectionTitle('演职人员', colors: colors),
                         const SizedBox(height: 12),
-                        _MovieCastStrip(
+                        IosDetailCastStrip(
                           sourceId: video.source.id,
                           people: detail.people,
                           revision: revision,
                           colors: colors,
                         ),
                       ],
-                      if (detail != null && detail.backdropCount > 0) ...[
+                      if (stillDetail != null) ...[
                         const SizedBox(height: 24),
-                        _MovieSectionHeader(
+                        IosDetailSectionHeader(
                           title: '剧照',
-                          trailing: '${detail.backdropCount} 张',
+                          trailing: '${stillDetail.backdropCount} 张',
                           colors: colors,
                         ),
                         const SizedBox(height: 12),
-                        _MovieStillStrip(
+                        IosDetailStillStrip(
+                          key: ValueKey(
+                            'ios-detail-stills-${stillDetail.itemId}',
+                          ),
                           sourceId: video.source.id,
-                          itemId: detail.itemId,
-                          title: root.title,
-                          count: detail.backdropCount,
-                          revision: revision,
+                          itemId: stillDetail.itemId,
+                          title: workTitle,
+                          count: stillDetail.backdropCount,
+                          revision: stillRevision,
                           colors: colors,
                         ),
                       ],
                       if (genres.isNotEmpty) ...[
                         const SizedBox(height: 24),
-                        _SectionTitle('风格', colors: colors),
+                        IosDetailSectionTitle('风格', colors: colors),
                         const SizedBox(height: 12),
-                        _MovieGenreChips(genres: genres, colors: colors),
+                        IosDetailGenreChips(genres: genres, colors: colors),
                       ],
-                      ..._mediaInfoSection(detail, colors),
+                      ...iosMediaInfoSection(currentDetail, colors),
                       if (fileCard != null) ...[
                         const SizedBox(height: 26),
                         Padding(
@@ -980,7 +1153,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                             20,
                             media.padding.bottom + 30,
                           ),
-                          child: _MovieFileCard(
+                          child: IosDetailFileCard(
                             colors: colors,
                             fileName: fileCard.fileName,
                             metaLine: fileCard.metaLine,
@@ -993,13 +1166,13 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                 ),
               ],
             ),
-            _MovieTopBar(
+            IosDetailTopBar(
               colors: colors,
               top: top,
               showScrim: _scrolled,
-              onBack: () =>
-                  context.canPop() ? context.pop() : context.go('/'),
-              onMore: () => _openMoreMenu(record.watched, colors),
+              onBack: () => context.canPop() ? context.pop() : context.go('/'),
+              onMore: () =>
+                  _openMoreMenu(workTitle, overview, rating, pieces, colors),
             ),
           ],
         ),
@@ -1008,16 +1181,17 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
   }
 }
 
-class _MovieTopBar extends StatelessWidget {
-  const _MovieTopBar({
+class IosDetailTopBar extends StatelessWidget {
+  const IosDetailTopBar({
     required this.colors,
     required this.top,
     required this.showScrim,
     required this.onBack,
     required this.onMore,
+    super.key,
   });
 
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
   final double top;
   final bool showScrim;
   final VoidCallback onBack;
@@ -1035,17 +1209,19 @@ class _MovieTopBar extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (showScrim)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0, .62, 1],
-                    colors: [
-                      colors.background.withValues(alpha: .98),
-                      colors.background.withValues(alpha: .82),
-                      colors.background.withValues(alpha: 0),
-                    ],
+              IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, .62, 1],
+                      colors: [
+                        colors.background.withValues(alpha: .98),
+                        colors.background.withValues(alpha: .82),
+                        colors.background.withValues(alpha: 0),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1092,16 +1268,17 @@ class _MovieTopBar extends StatelessWidget {
   }
 }
 
-class _MovieMetaLine extends StatelessWidget {
-  const _MovieMetaLine({
+class IosDetailMetaLine extends StatelessWidget {
+  const IosDetailMetaLine({
     required this.colors,
     required this.rating,
     required this.dateLabel,
     required this.genres,
     required this.contentRating,
+    super.key,
   });
 
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
   final double? rating;
   final String? dateLabel;
   final List<String> genres;
@@ -1162,11 +1339,7 @@ class _MovieMetaLine extends StatelessWidget {
       items.add(
         Text(
           dateLabel!,
-          style: TextStyle(
-            color: colors.label,
-            fontSize: 13.5,
-            height: 1.2,
-          ),
+          style: TextStyle(color: colors.label, fontSize: 13.5, height: 1.2),
         ),
       );
     }
@@ -1181,11 +1354,7 @@ class _MovieMetaLine extends StatelessWidget {
             genreLabel,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: colors.label,
-              fontSize: 13.5,
-              height: 1.2,
-            ),
+            style: TextStyle(color: colors.label, fontSize: 13.5, height: 1.2),
           ),
         ),
       );
@@ -1224,8 +1393,8 @@ class _MovieMetaLine extends StatelessWidget {
   }
 }
 
-class _MovieIconAction extends StatelessWidget {
-  const _MovieIconAction({
+class IosDetailIconAction extends StatelessWidget {
+  const IosDetailIconAction({
     required this.icon,
     required this.color,
     required this.semanticLabel,
@@ -1253,11 +1422,11 @@ class _MovieIconAction extends StatelessWidget {
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.title, {required this.colors});
+class IosDetailSectionTitle extends StatelessWidget {
+  const IosDetailSectionTitle(this.title, {required this.colors, super.key});
 
   final String title;
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1277,15 +1446,16 @@ class _SectionTitle extends StatelessWidget {
   );
 }
 
-class _MovieSectionHeader extends StatelessWidget {
-  const _MovieSectionHeader({
+class IosDetailSectionHeader extends StatelessWidget {
+  const IosDetailSectionHeader({
     required this.title,
     required this.trailing,
     required this.colors,
+    super.key,
   });
 
   final String title, trailing;
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -1308,25 +1478,30 @@ class _MovieSectionHeader extends StatelessWidget {
         ),
         Text(
           trailing,
-          style: TextStyle(color: colors.secondary, fontSize: 12.5, height: 1.2),
+          style: TextStyle(
+            color: colors.secondary,
+            fontSize: 12.5,
+            height: 1.2,
+          ),
         ),
       ],
     ),
   );
 }
 
-class _MovieCastStrip extends StatelessWidget {
-  const _MovieCastStrip({
+class IosDetailCastStrip extends StatelessWidget {
+  const IosDetailCastStrip({
     required this.sourceId,
     required this.people,
     required this.revision,
     required this.colors,
+    super.key,
   });
 
   final String sourceId;
   final List<EmbyPerson> people;
   final int revision;
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
 
   @override
   Widget build(BuildContext context) {
@@ -1402,19 +1577,20 @@ class _MovieCastStrip extends StatelessWidget {
   }
 }
 
-class _MovieStillStrip extends StatelessWidget {
-  const _MovieStillStrip({
+class IosDetailStillStrip extends StatelessWidget {
+  const IosDetailStillStrip({
     required this.sourceId,
     required this.itemId,
     required this.title,
     required this.count,
     required this.revision,
     required this.colors,
+    super.key,
   });
 
   final String sourceId, itemId, title;
   final int count, revision;
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
 
   @override
   Widget build(BuildContext context) {
@@ -1436,7 +1612,7 @@ class _MovieStillStrip extends StatelessWidget {
               Navigator.of(context, rootNavigator: true).push(
                 CupertinoPageRoute<void>(
                   fullscreenDialog: true,
-                  builder: (_) => _MovieStillViewer(
+                  builder: (_) => IosDetailStillViewer(
                     sourceId: sourceId,
                     itemId: itemId,
                     title: title,
@@ -1469,11 +1645,15 @@ class _MovieStillStrip extends StatelessWidget {
   }
 }
 
-class _MovieGenreChips extends StatelessWidget {
-  const _MovieGenreChips({required this.genres, required this.colors});
+class IosDetailGenreChips extends StatelessWidget {
+  const IosDetailGenreChips({
+    required this.genres,
+    required this.colors,
+    super.key,
+  });
 
   final List<String> genres;
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
 
   @override
   Widget build(BuildContext context) {
@@ -1519,14 +1699,19 @@ class _MediaInfoCardData {
   final List<({String label, String value})> rows;
 }
 
-List<Widget> _mediaInfoSection(EmbyDetail? detail, _MoviePalette colors) {
-  final cards = detail == null ? const <_MediaInfoCardData>[] : _mediaInfoCards(detail);
+List<Widget> iosMediaInfoSection(EmbyDetail? detail, IosDetailPalette colors) {
+  final cards = detail == null
+      ? const <_MediaInfoCardData>[]
+      : _mediaInfoCards(detail);
   if (cards.isEmpty) return const [];
-  final maxRows = cards.fold<int>(0, (value, card) => math.max(value, card.rows.length));
+  final maxRows = cards.fold<int>(
+    0,
+    (value, card) => math.max(value, card.rows.length),
+  );
   final cardHeight = 70.0 + maxRows * 22.0;
   return [
     const SizedBox(height: 24),
-    _SectionTitle('音视频字幕信息', colors: colors),
+    IosDetailSectionTitle('音视频字幕信息', colors: colors),
     const SizedBox(height: 12),
     SizedBox(
       height: cardHeight,
@@ -1565,7 +1750,7 @@ List<_MediaInfoCardData> _mediaInfoCards(EmbyDetail detail) {
     final title = s.title;
     row('标题', display);
     if (title != null && title != display) row('内嵌标题', title);
-    row('语言', _languageLabel(s.language));
+    row('语言', iosLanguageLabel(s.language));
     row('编码', s.codec?.toUpperCase());
     row('配置文件', s.profile);
     row('等级', s.level?.toString());
@@ -1607,7 +1792,7 @@ List<_MediaInfoCardData> _mediaInfoCards(EmbyDetail detail) {
     final title = s.title;
     row('标题', display);
     if (title != null && title != display) row('内嵌标题', title);
-    row('语言', _languageLabel(s.language));
+    row('语言', iosLanguageLabel(s.language));
     row('编码', s.codec?.toUpperCase());
     row('声道布局', s.channelLayout);
     row('声道数', s.channels == null ? null : '${s.channels} ch');
@@ -1642,7 +1827,7 @@ List<_MediaInfoCardData> _mediaInfoCards(EmbyDetail detail) {
     final title = s.title;
     row('标题', display);
     if (title != null && title != display) row('内嵌标题', title);
-    row('语言', _languageLabel(s.language));
+    row('语言', iosLanguageLabel(s.language));
     row('编码', s.codec?.toUpperCase());
     row('默认', s.isDefault ? '是' : null);
     row('强制', s.isForced ? '是' : null);
@@ -1661,14 +1846,10 @@ List<_MediaInfoCardData> _mediaInfoCards(EmbyDetail detail) {
 }
 
 class _MediaInfoCard extends StatelessWidget {
-  const _MediaInfoCard({
-    required this.data,
-    required this.colors,
-    super.key,
-  });
+  const _MediaInfoCard({required this.data, required this.colors, super.key});
 
   final _MediaInfoCardData data;
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
 
   @override
   Widget build(BuildContext context) {
@@ -1734,14 +1915,15 @@ class _MediaInfoCard extends StatelessWidget {
   }
 }
 
-class _MovieFileCard extends StatelessWidget {
-  const _MovieFileCard({
+class IosDetailFileCard extends StatelessWidget {
+  const IosDetailFileCard({
     required this.colors,
     required this.fileName,
     required this.metaLine,
+    super.key,
   });
 
-  final _MoviePalette colors;
+  final IosDetailPalette colors;
   final String fileName;
   final String metaLine;
 
@@ -1788,29 +1970,33 @@ class _MovieFileCard extends StatelessWidget {
   }
 }
 
-class _MovieMoreMenu extends StatelessWidget {
-  const _MovieMoreMenu({required this.colors, required this.onSelected});
+class IosDetailMoreMenu extends StatelessWidget {
+  const IosDetailMoreMenu({
+    required this.colors,
+    required this.onSelected,
+    super.key,
+  });
 
-  final _MoviePalette colors;
-  final ValueChanged<_MovieMenuAction> onSelected;
+  final IosDetailPalette colors;
+  final ValueChanged<IosDetailMenuAction> onSelected;
 
   @override
   Widget build(BuildContext context) {
     final items = [
       (
-        _MovieMenuAction.watched,
+        IosDetailMenuAction.watched,
         CupertinoIcons.flag,
         '标记为已观看',
         'ios-detail-more-watched',
       ),
       (
-        _MovieMenuAction.unwatched,
+        IosDetailMenuAction.unwatched,
         CupertinoIcons.flag_slash,
         '标记为未观看',
         'ios-detail-more-unwatched',
       ),
       (
-        _MovieMenuAction.share,
+        IosDetailMenuAction.share,
         CupertinoIcons.share,
         '分享',
         'ios-detail-more-share',
@@ -1886,24 +2072,25 @@ class _MovieMoreMenu extends StatelessWidget {
   }
 }
 
-class _MovieStillViewer extends StatefulWidget {
-  const _MovieStillViewer({
+class IosDetailStillViewer extends StatefulWidget {
+  const IosDetailStillViewer({
     required this.sourceId,
     required this.itemId,
     required this.title,
     required this.count,
     required this.initialIndex,
     required this.revision,
+    super.key,
   });
 
   final String sourceId, itemId, title;
   final int count, initialIndex, revision;
 
   @override
-  State<_MovieStillViewer> createState() => _MovieStillViewerState();
+  State<IosDetailStillViewer> createState() => IosDetailStillViewerState();
 }
 
-class _MovieStillViewerState extends State<_MovieStillViewer> {
+class IosDetailStillViewerState extends State<IosDetailStillViewer> {
   late final PageController _controller = PageController(
     initialPage: widget.initialIndex,
   );
@@ -2020,7 +2207,7 @@ class _MovieStillViewerState extends State<_MovieStillViewer> {
   }
 }
 
-String _clock(Duration value) {
+String iosClock(Duration value) {
   final total = value.inSeconds.clamp(0, 359999);
   final hours = total ~/ 3600;
   final minutes = (total % 3600) ~/ 60;
@@ -2030,7 +2217,7 @@ String _clock(Duration value) {
   return hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss';
 }
 
-List<MediaRating> _movieRatings(
+List<MediaRating> iosMovieRatings(
   EmbyDetail? detail,
   double? tmdbRating,
   List<MediaRating>? external,
@@ -2057,11 +2244,7 @@ List<MediaRating> _movieRatings(
   return values.where((rating) => rating.value > 0).toList(growable: false);
 }
 
-String _overviewFor(
-  HomeVideo video,
-  IndexedMedia root,
-  EmbyDetail? detail,
-) {
+String iosOverviewFor(HomeVideo video, IndexedMedia root, EmbyDetail? detail) {
   final original = video.item;
   return (original.overview?.trim().isNotEmpty == true
           ? original.overview!.trim()
@@ -2071,7 +2254,7 @@ String _overviewFor(
       '';
 }
 
-String? _dateLabel(String? firstAirDate, int? year) {
+String? iosDateLabel(String? firstAirDate, int? year) {
   final raw = firstAirDate?.trim();
   if (raw != null && raw.isNotEmpty) {
     final parsed = DateTime.tryParse(raw);
@@ -2087,7 +2270,7 @@ String? _dateLabel(String? firstAirDate, int? year) {
   return year?.toString();
 }
 
-String _formatDuration(Duration value) {
+String iosFormatDuration(Duration value) {
   final minutes = value.inMinutes;
   if (minutes <= 0) return '';
   final hours = minutes ~/ 60;
@@ -2096,7 +2279,7 @@ String _formatDuration(Duration value) {
   return rest == 0 ? '$hours小时' : '$hours小时 $rest分钟';
 }
 
-String _formatSize(int? bytes) {
+String iosFormatSize(int? bytes) {
   if (bytes == null || bytes <= 0) return '';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   var value = bytes.toDouble();
@@ -2105,11 +2288,15 @@ String _formatSize(int? bytes) {
     value /= 1024;
     unit++;
   }
-  final decimals = unit >= 3 ? 2 : unit >= 2 ? 1 : 0;
+  final decimals = unit >= 3
+      ? 2
+      : unit >= 2
+      ? 1
+      : 0;
   return '${value.toStringAsFixed(decimals)} ${units[unit]}';
 }
 
-String? _resolution(EmbyTechnicalInfo? technical) {
+String? iosResolution(EmbyTechnicalInfo? technical) {
   final width = technical?.width;
   final height = technical?.height;
   if (width == null || height == null || width <= 0 || height <= 0) {
@@ -2120,24 +2307,25 @@ String? _resolution(EmbyTechnicalInfo? technical) {
   return long >= 3800 ? '4K' : '${short}p';
 }
 
-String _secondMetaLine(EmbyDetail? detail, PlaybackRecord record) {
+String iosSecondMetaLine(EmbyDetail? detail, PlaybackRecord record) {
   final technical = detail?.technical;
   final totalMs = technical?.durationMs;
   final duration = totalMs != null && totalMs > 0
       ? Duration(milliseconds: totalMs)
       : record.duration;
   final parts = <String>[
-    if (duration.inMinutes > 0) _formatDuration(duration),
-    if (_formatSize(technical?.size).isNotEmpty) _formatSize(technical?.size),
+    if (duration.inMinutes > 0) iosFormatDuration(duration),
+    if (iosFormatSize(technical?.size).isNotEmpty)
+      iosFormatSize(technical?.size),
     [
-      _resolution(technical) ?? '',
+      iosResolution(technical) ?? '',
       (technical?.videoCodec ?? '').toUpperCase(),
     ].where((value) => value.isNotEmpty).join(' '),
   ].where((value) => value.isNotEmpty).toList();
   return parts.join(' · ');
 }
 
-({String fileName, String metaLine})? _fileCardInfo(
+({String fileName, String metaLine})? iosFileCardInfo(
   IndexedMedia root,
   EmbyDetail? detail,
   String secondLine,
@@ -2146,12 +2334,11 @@ String _secondMetaLine(EmbyDetail? detail, PlaybackRecord record) {
   final technical = detail?.technical;
   final year = root.year;
   final base = year != null ? '${root.title} ($year)' : root.title;
-  final resolution = _resolution(technical);
+  final resolution = iosResolution(technical);
   final container = technical?.container?.toLowerCase();
-  final fallbackName = [
-    base,
-    ?resolution,
-  ].join(' - ') + (container != null && container.isNotEmpty ? '.$container' : '');
+  final fallbackName =
+      [base, ?resolution].join(' - ') +
+      (container != null && container.isNotEmpty ? '.$container' : '');
   var fileName = fileNameRaw != null && fileNameRaw.trim().isNotEmpty
       ? fileNameRaw.trim()
       : fallbackName;
@@ -2161,14 +2348,13 @@ String _secondMetaLine(EmbyDetail? detail, PlaybackRecord record) {
       !RegExp(r'\.[a-z0-9]{2,5}$', caseSensitive: false).hasMatch(fileName)) {
     fileName = '$fileName.$container';
   }
-  final meta = [
-    if (secondLine.isNotEmpty) secondLine.replaceAll(' · ', ' '),
-  ].join();
+  final meta = [if (secondLine.isNotEmpty) secondLine.replaceAll(' · ', ' ')]
+      .join();
   if (fileName.isEmpty && meta.isEmpty) return null;
   return (fileName: fileName, metaLine: meta);
 }
 
-String? _languageLabel(String? value) {
+String? iosLanguageLabel(String? value) {
   final raw = value?.trim();
   if (raw == null || raw.isEmpty) return null;
   final key = raw.toLowerCase();
@@ -2184,4 +2370,263 @@ String? _languageLabel(String? value) {
     'spa' || 'es' || 'spanish' => '西班牙语',
     _ => raw,
   };
+}
+
+String _moviePartTechnicalLine(
+  IndexedMedia item,
+  EmbyDetail? detail,
+  PlaybackRecord record,
+) {
+  final technical = detail?.technical;
+  final durationMs =
+      technical?.durationMs ??
+      item.remote?.durationMs ??
+      record.duration.inMilliseconds;
+  final duration = Duration(milliseconds: durationMs > 0 ? durationMs : 0);
+  final size = (technical?.size ?? 0) > 0
+      ? technical?.size
+      : (item.bytes > 0 ? item.bytes : null);
+  final resolution =
+      iosResolution(technical) ??
+      (item.remote?.resolution?.trim().isNotEmpty == true
+          ? item.remote!.resolution!.trim()
+          : null);
+  final codec = technical?.videoCodec?.trim().isNotEmpty == true
+      ? technical!.videoCodec!.trim()
+      : item.remote?.videoCodec?.trim();
+  return [
+    if (duration.inMinutes > 0) iosFormatDuration(duration),
+    if (size != null && iosFormatSize(size).isNotEmpty) iosFormatSize(size),
+    [
+      resolution ?? '',
+      (codec ?? '').toUpperCase(),
+    ].where((value) => value.isNotEmpty).join(' '),
+  ].where((value) => value.isNotEmpty).join(' · ');
+}
+
+String _moviePartsMetaLine(
+  List<IosMoviePiece> pieces,
+  IndexedMedia current,
+  EmbyDetail? currentDetail,
+  PlaybackRecord record,
+) {
+  var totalDurationMs = 0;
+  var totalSize = 0;
+  for (final piece in pieces) {
+    final duration = piece.item.remote?.durationMs ?? 0;
+    totalDurationMs += duration > 0 ? duration : 0;
+    if (piece.item.bytes > 0) totalSize += piece.item.bytes;
+  }
+  final currentTechnical = currentDetail?.technical;
+  if (totalDurationMs <= 0 && currentTechnical?.durationMs != null) {
+    totalDurationMs = currentTechnical!.durationMs!;
+  }
+  if (totalSize <= 0 && (currentTechnical?.size ?? 0) > 0) {
+    totalSize = currentTechnical!.size!;
+  }
+  final resolution =
+      iosResolution(currentTechnical) ??
+      (current.remote?.resolution?.trim().isNotEmpty == true
+          ? current.remote!.resolution!.trim()
+          : null);
+  final codec = currentTechnical?.videoCodec?.trim().isNotEmpty == true
+      ? currentTechnical!.videoCodec!.trim()
+      : current.remote?.videoCodec?.trim();
+  return [
+    '共 ${pieces.length} 部',
+    if (totalDurationMs > 0)
+      iosFormatDuration(Duration(milliseconds: totalDurationMs)),
+    if (totalSize > 0) iosFormatSize(totalSize),
+    [
+      resolution ?? '',
+      (codec ?? '').toUpperCase(),
+    ].where((value) => value.isNotEmpty).join(' '),
+  ].where((value) => value.isNotEmpty).join(' · ');
+}
+
+class _IosMoviePartCard extends StatelessWidget {
+  const _IosMoviePartCard({
+    required this.piece,
+    required this.source,
+    required this.width,
+    required this.selected,
+    required this.record,
+    required this.artwork,
+    required this.colors,
+    required this.revision,
+    required this.onTap,
+    super.key,
+  });
+
+  final IosMoviePiece piece;
+  final MediaSource source;
+  final double width;
+  final bool selected;
+  final PlaybackRecord record;
+  final IosMovieArtwork? artwork;
+  final IosDetailPalette colors;
+  final int revision;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = record.watched
+        ? 1.0
+        : record.duration.inMilliseconds > 0
+        ? record.progress.clamp(0.0, 1.0).toDouble()
+        : 0.0;
+    final label = piece.label.isEmpty ? '第${piece.ordinal}部' : piece.label;
+    final placeholder = artwork != null && artwork!.bytes.isNotEmpty
+        ? Image.memory(
+            artwork!.bytes,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => IosHomeArtworkPlaceholder(
+              video: HomeVideo(
+                source: source,
+                entry: VideoLibraryEntry(
+                  item: piece.item,
+                  record: record,
+                  createdAt: DateTime(2000),
+                ),
+              ),
+              landscape: true,
+            ),
+          )
+        : IosHomeArtworkPlaceholder(
+            video: HomeVideo(
+              source: source,
+              entry: VideoLibraryEntry(
+                item: piece.item,
+                record: record,
+                createdAt: DateTime(2000),
+              ),
+            ),
+            landscape: true,
+          );
+    final thumbnailHeight = width * 9 / 16;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label:
+          '$label${record.watched
+              ? '，已看完'
+              : progress > 0
+              ? '，看到 ${(progress * 100).round()}%'
+              : ''}',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: width,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedContainer(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 150),
+                height: thumbnailHeight,
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: selected ? const Color(0xFFFFFFFF) : colors.border,
+                  borderRadius: BorderRadius.circular(13),
+                  boxShadow: selected
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x40000000),
+                            blurRadius: 12,
+                            offset: Offset(0, 4),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(11),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      LocalMediaArtwork(
+                        source: source,
+                        item: piece.item,
+                        backdrop: true,
+                        fit: BoxFit.cover,
+                        minimumDecodeWidth: 256,
+                        revision: revision,
+                        placeholder: placeholder,
+                      ),
+                      if (record.watched)
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: Container(
+                            width: 20,
+                            height: 20,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFFFFFF),
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Color(0x38000000),
+                                  blurRadius: 4,
+                                  offset: Offset(0, 1),
+                                ),
+                              ],
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              CupertinoIcons.checkmark,
+                              size: 11,
+                              color: Color(0xFF171717),
+                            ),
+                          ),
+                        ),
+                      if (progress > 0)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: SizedBox(
+                            height: 3,
+                            child: ColoredBox(
+                              color: Colors.black.withValues(alpha: .35),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: progress,
+                                  child: const ColoredBox(
+                                    color: Color(0xFFFFFFFF),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? colors.label : colors.secondary,
+                  fontSize: 11.5,
+                  height: 1.22,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

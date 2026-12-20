@@ -11,6 +11,7 @@ import 'emby_item.dart';
 import 'emby_playback.dart';
 import 'emby_subtitle.dart';
 import 'emby_detail.dart';
+import 'emby_season.dart';
 import 'emby_quality.dart';
 import '../remote_download.dart';
 import '../../domain/remote_media_metadata.dart';
@@ -327,7 +328,7 @@ class EmbyClient implements RemoteMediaClient {
       kind: session.kind,
       query: {
         if (session.kind == MediaSourceKind.jellyfin) 'UserId': session.userId,
-        'Fields': 'People,ProviderIds,Overview,Genres,BackdropImageTags,Studios,ProductionLocations,OfficialRating,Status,MediaSources,MediaStreams',
+        'Fields': 'People,ProviderIds,Overview,Genres,BackdropImageTags,Studios,ProductionLocations,OfficialRating,Status,MediaSources,MediaStreams,PremiereDate,EndDate,Networks,ProductionYear',
       },
       cancellation: cancellation,
     ),
@@ -375,6 +376,73 @@ class EmbyClient implements RemoteMediaClient {
           .map(EmbyRemoteImage.fromServer)
           .where((image) => image.url.isNotEmpty && image.type.isNotEmpty),
     );
+  }
+
+  @override
+  Future<List<EmbySeason>> seasons(
+    EmbySession session,
+    String seriesId, {
+    ScanCancellation? cancellation,
+  }) async {
+    final value = await _request(
+      session.server,
+      ['Shows', seriesId, 'Seasons'],
+      token: session.token,
+      kind: session.kind,
+      cancellation: cancellation,
+      query: {
+        'UserId': session.userId,
+        'Fields':
+            'Overview,PremiereDate,EndDate,ImageTags,BackdropImageTags,ProviderIds',
+      },
+    );
+    final raw = value['Items'];
+    if (raw is! List) return const [];
+    final result = <EmbySeason>[];
+    for (final item in raw.whereType<Map>()) {
+      try {
+        result.add(EmbySeason.fromServer(item));
+      } on FormatException {
+        // Ignore malformed optional metadata rather than hiding every season.
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
+  @override
+  Future<List<EmbySimilarItem>> similar(
+    EmbySession session,
+    String itemId, {
+    ScanCancellation? cancellation,
+  }) async {
+    final value = await _request(
+      session.server,
+      ['Items', itemId, 'Similar'],
+      token: session.token,
+      kind: session.kind,
+      cancellation: cancellation,
+      query: {
+        'UserId': session.userId,
+        'Limit': '12',
+        'Fields':
+            'ProductionYear,CommunityRating,ImageTags,BackdropImageTags,ProviderIds',
+      },
+    );
+    final raw = value['Items'];
+    if (raw is! List) return const [];
+    final result = <EmbySimilarItem>[];
+    for (final item in raw.whereType<Map>()) {
+      try {
+        final mapped = EmbySimilarItem.fromServer(item);
+        if (mapped.name.isNotEmpty &&
+            (mapped.type == 'movie' || mapped.type == 'tvShow')) {
+          result.add(mapped);
+        }
+      } on FormatException {
+        // Skip malformed similar entries.
+      }
+    }
+    return List.unmodifiable(result);
   }
 
   @override
@@ -542,6 +610,8 @@ class EmbyClient implements RemoteMediaClient {
                 'Person': personKey.substring(5),
               'Fields': audioOnly
                   ? 'ProductionYear,RunTimeTicks,IndexNumber,ParentIndexNumber,UserData,ImageTags,MediaSources,Genres'
+                  : episodesOnly
+                  ? 'OriginalTitle,Overview,ProductionYear,RunTimeTicks,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,CommunityRating,UserData,ImageTags,BackdropImageTags,MediaSources,ProviderIds,Genres,PremiereDate'
                   : videosOnly
                   ? 'OriginalTitle,Overview,ProductionYear,RunTimeTicks,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,CommunityRating,UserData,ImageTags,BackdropImageTags,ProviderIds,Genres'
                   : 'OriginalTitle,Overview,ProductionYear,RunTimeTicks,ParentId,SeriesId,SeriesName,IndexNumber,ParentIndexNumber,CommunityRating,UserData,ImageTags,BackdropImageTags,MediaSources,ProviderIds,Genres',

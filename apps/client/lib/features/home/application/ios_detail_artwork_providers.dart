@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../api/emby/emby_detail.dart';
 import '../../../domain/media_source.dart';
+import '../../../domain/remote_media_metadata.dart';
 import '../../../storage/runtime_storage_paths.dart';
 import '../../sources/application/emby_providers.dart';
 import '../../sources/application/source_providers.dart';
@@ -54,9 +55,8 @@ class IosHomeAmbient extends Notifier<IosAmbientPalette?> {
   }
 }
 
-final iosHomeAmbientProvider = NotifierProvider<IosHomeAmbient, IosAmbientPalette?>(
-  IosHomeAmbient.new,
-);
+final iosHomeAmbientProvider =
+    NotifierProvider<IosHomeAmbient, IosAmbientPalette?>(IosHomeAmbient.new);
 
 const double iosTitleLogoMaxWidth = 160;
 const double iosTitleLogoMaxHeight = 72;
@@ -175,33 +175,110 @@ IosDetailPosterCandidate _fromEmbyRemoteImage(EmbyRemoteImage image) =>
 
 typedef IosMovieRemoteArtworkKey = ({MediaIdentity identity, int revision});
 
+IndexedMedia _artworkItem(String sourceId, String itemId) => IndexedMedia(
+  identity: (sourceId: sourceId, localId: itemId),
+  title: '',
+  type: 'movie',
+  bytes: 0,
+  modified: DateTime.fromMillisecondsSinceEpoch(0),
+  remote: RemoteMediaMetadata(externalId: itemId),
+);
+
+Future<IosMovieArtwork?> _resolveRemoteArtwork(
+  Future<List<EmbyRemoteImage>> Function(IndexedMedia item) load,
+  String sourceId,
+  String itemId,
+) async {
+  try {
+    final images = await load(_artworkItem(sourceId, itemId));
+    final selected = selectTextlessPoster(
+      images
+          .where((image) => _safeRemoteArtworkUrl(image.url))
+          .map(_fromEmbyRemoteImage),
+    );
+    if (selected == null) return null;
+    final bytes = await _downloadRemoteImage(selected.url);
+    if (bytes == null || bytes.isEmpty) return null;
+    final palette = await _extractPalette(bytes);
+    if (palette == null) return null;
+    return IosMovieArtwork(
+      bytes: bytes,
+      palette: palette,
+      remote: true,
+      source: selected.source,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Resolves a textless hero poster from the user's Emby server RemoteImages
 /// endpoint. Returns null on any failure/absence so the page keeps the poster
 /// wall cover fallback.
 final iosMovieRemoteArtworkProvider = FutureProvider.autoDispose
     .family<IosMovieArtwork?, IosMovieRemoteArtworkKey>((ref, key) async {
       try {
-        final item = await ref.watch(sourceRepositoryProvider).media(
-          key.identity,
+        final item = await ref
+            .watch(sourceRepositoryProvider)
+            .media(key.identity);
+        final externalId = item.remote?.externalId ?? item.identity.localId;
+        return await _resolveRemoteArtwork(
+          (candidate) =>
+              ref.watch(embyConnectionProvider).remoteImages(candidate),
+          key.identity.sourceId,
+          externalId,
         );
-        final images = await ref
-            .watch(embyConnectionProvider)
-            .remoteImages(item);
-        final selected = selectTextlessPoster(
-          images
-              .where((image) => _safeRemoteArtworkUrl(image.url))
-              .map(_fromEmbyRemoteImage),
+      } catch (_) {
+        return null;
+      }
+    }, retry: (_, _) => null);
+
+typedef IosSeasonArtworkKey = ({
+  String sourceId,
+  String seasonId,
+  int revision,
+});
+
+/// Season-specific textless poster from the same RemoteImages selector.
+/// Failure/absence returns null so the detail page falls back to the series.
+final iosSeasonRemoteArtworkProvider = FutureProvider.autoDispose
+    .family<IosMovieArtwork?, IosSeasonArtworkKey>((ref, key) async {
+      return _resolveRemoteArtwork(
+        (candidate) =>
+            ref.watch(embyConnectionProvider).remoteImages(candidate),
+        key.sourceId,
+        key.seasonId,
+      );
+    }, retry: (_, _) => null);
+
+typedef IosSeasonCoverArtworkKey = ({
+  String sourceId,
+  String seasonId,
+  int revision,
+  bool hasPoster,
+});
+
+final iosSeasonCoverArtworkProvider = FutureProvider.autoDispose
+    .family<IosMovieArtwork?, IosSeasonCoverArtworkKey>((ref, key) async {
+      if (!key.hasPoster) return null;
+      try {
+        final bytes = await ref.watch(
+          embyDetailImageProvider((
+            sourceId: key.sourceId,
+            itemId: key.seasonId,
+            backdrop: false,
+            index: 0,
+            width: 720,
+            revision: key.revision,
+          )).future,
         );
-        if (selected == null) return null;
-        final bytes = await _downloadRemoteImage(selected.url);
-        if (bytes == null || bytes.isEmpty) return null;
+        if (bytes.isEmpty) return null;
         final palette = await _extractPalette(bytes);
         if (palette == null) return null;
         return IosMovieArtwork(
           bytes: bytes,
           palette: palette,
-          remote: true,
-          source: selected.source,
+          source: IosDetailPosterSource.cover,
         );
       } catch (_) {
         return null;
@@ -276,40 +353,67 @@ final _logoMisses = <String>{};
 
 /// Emby-local transparent Logo artwork (for example the Akira brush logo).
 /// Only used when the detail's ImageTags has Logo; failures fall back to text.
+Future<IosMovieLogo?> _resolveLogo(
+  Future<Uint8List?> Function(IndexedMedia item) load,
+  String sourceId,
+  String itemId,
+  int revision,
+) async {
+  final cacheKey = '$sourceId|$itemId|$revision';
+  final cached = _logoMemory[cacheKey];
+  if (cached != null) return cached;
+  if (_logoMisses.contains(cacheKey)) return null;
+  try {
+    final bytes = await load(_artworkItem(sourceId, itemId));
+    if (bytes == null || bytes.isEmpty || bytes.length > 4 * 1024 * 1024) {
+      if (_logoMisses.length >= 16) _logoMisses.remove(_logoMisses.first);
+      _logoMisses.add(cacheKey);
+      return null;
+    }
+    final average = (await _extractPalette(bytes))?.average;
+    final ch = average == null ? 1.0 : _relativeLuminance(average);
+    final logo = IosMovieLogo(bytes: bytes, luminance: ch);
+    if (_logoMemory.length >= 8 && !_logoMemory.containsKey(cacheKey)) {
+      _logoMemory.remove(_logoMemory.keys.first);
+    }
+    _logoMemory[cacheKey] = logo;
+    return logo;
+  } catch (_) {
+    if (_logoMisses.length >= 16) _logoMisses.remove(_logoMisses.first);
+    _logoMisses.add(cacheKey);
+    return null;
+  }
+}
+
 final iosMovieLogoProvider = FutureProvider.autoDispose
     .family<IosMovieLogo?, IosMovieLogoKey>((ref, key) async {
-      final cacheKey =
-          '${key.identity.sourceId}|${key.identity.localId}|${key.revision}';
-      final cached = _logoMemory[cacheKey];
-      if (cached != null) return cached;
-      if (_logoMisses.contains(cacheKey)) return null;
       try {
-        final item = await ref.watch(sourceRepositoryProvider).media(
-          key.identity,
+        final item = await ref
+            .watch(sourceRepositoryProvider)
+            .media(key.identity);
+        return await _resolveLogo(
+          (candidate) =>
+              ref.watch(embyConnectionProvider).logo(candidate, maxWidth: 900),
+          key.identity.sourceId,
+          item.remote?.externalId ?? item.identity.localId,
+          key.revision,
         );
-        final bytes = await ref
-            .watch(embyConnectionProvider)
-            .logo(item, maxWidth: 900);
-        if (bytes == null ||
-            bytes.isEmpty ||
-            bytes.length > 4 * 1024 * 1024) {
-          if (_logoMisses.length >= 16) _logoMisses.remove(_logoMisses.first);
-          _logoMisses.add(cacheKey);
-          return null;
-        }
-        final average = (await _extractPalette(bytes))?.average;
-        final ch = average == null ? 1.0 : _relativeLuminance(average);
-        final logo = IosMovieLogo(bytes: bytes, luminance: ch);
-        if (_logoMemory.length >= 8 && !_logoMemory.containsKey(cacheKey)) {
-          _logoMemory.remove(_logoMemory.keys.first);
-        }
-        _logoMemory[cacheKey] = logo;
-        return logo;
       } catch (_) {
-        if (_logoMisses.length >= 16) _logoMisses.remove(_logoMisses.first);
-        _logoMisses.add(cacheKey);
         return null;
       }
+    }, retry: (_, _) => null);
+
+typedef IosSeasonLogoKey = ({String sourceId, String seasonId, int revision});
+
+final iosSeasonLogoProvider = FutureProvider.autoDispose
+    .family<IosMovieLogo?, IosSeasonLogoKey>((ref, key) async {
+      return _resolveLogo(
+        (candidate) =>
+            ref.watch(embyConnectionProvider).logo(candidate, maxWidth: 900),
+        key.sourceId,
+        key.seasonId,
+        key.revision,
+      );
     }, retry: (_, _) => null);
 
 const _allowedRemoteArtworkHosts = {

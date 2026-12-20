@@ -43,6 +43,11 @@ Map<String, dynamic> fixtureDetail(String id) => {
     {'Name': 'Studio'},
   ],
   'Genres': ['剧情', '科幻'],
+  'Networks': [
+    {'Name': 'bTV'},
+  ],
+  'PremiereDate': '2014-01-25T00:00:00Z',
+  'EndDate': '2020-01-28T00:00:00Z',
   'ProviderIds': {'Tmdb': '123', 'Imdb': 'tt456'},
   'BackdropImageTags': ['first', 'second'],
   'ImageTags': {'Primary': 'poster', 'Logo': 'logo'},
@@ -197,13 +202,20 @@ void main() {
     expect(snapshot.detail.technical.audioCodec, 'aac');
     expect(snapshot.detail.technical.bitrate, 12345678);
     expect(snapshot.detail.mediaFileName, '神探蒲松龄 (2019) - 1080p.mkv');
-    expect(snapshot.detail.streams.map((s) => s.type), ['video', 'audio', 'subtitle']);
+    expect(snapshot.detail.streams.map((s) => s.type), [
+      'video',
+      'audio',
+      'subtitle',
+    ]);
     expect(snapshot.detail.streams.first.displayTitle, '4K HEVC');
     expect(snapshot.detail.streams.first.language, 'chi');
     expect(snapshot.detail.streams.first.frameRate, 23.976);
     expect(snapshot.detail.streams[1].channels, 6);
     expect(snapshot.detail.streams[1].isDefault, isTrue);
-    expect(snapshot.detail.ratings.map((r) => r.source), ['imdb', 'rottentomatoescritics']);
+    expect(snapshot.detail.ratings.map((r) => r.source), [
+      'imdb',
+      'rottentomatoescritics',
+    ]);
     expect(snapshot.detail.ratings.first.value, 7.3);
     expect(snapshot.detail.ratings.last.percent, isTrue);
     expect(snapshot.detail.backdropCount, 2);
@@ -212,6 +224,12 @@ void main() {
     final request = server.requests.last;
     expect(request.uri.path, '/proxy/emby/Users/user-1/Items/film');
     expect(request.uri.queryParameters['Fields'], contains('People'));
+    expect(request.uri.queryParameters['Fields'], contains('PremiereDate'));
+    expect(request.uri.queryParameters['Fields'], contains('EndDate'));
+    expect(request.uri.queryParameters['Fields'], contains('Networks'));
+    expect(snapshot.detail.networks, ['bTV']);
+    expect(snapshot.detail.firstAirDate, '2014-01-25T00:00:00Z');
+    expect(snapshot.detail.endDate, '2020-01-28T00:00:00Z');
     final raw =
         (await sources.database
                 .customSelect('SELECT value FROM remote_media_details')
@@ -698,5 +716,73 @@ void main() {
     );
     fullReady.complete(png);
     await tester.pumpWidget(const SizedBox());
+  });
+  test('seasons and similar requests return token-free metadata', () async {
+    server.seasonsHandler = (r) async {
+      r.response.write(
+        jsonEncode({
+          'Items': [
+            {
+              'Id': 'season-1',
+              'Name': '第1季',
+              'IndexNumber': 1,
+              'Overview': '第一季简介',
+              'PremiereDate': '2023-01-01T00:00:00Z',
+              'ImageTags': {'Primary': 'poster', 'Logo': 'logo'},
+              'BackdropImageTags': ['backdrop'],
+              'Path': 'http://secret/season',
+            },
+            {'Id': 'broken', 'Name': 'Missing index'},
+          ],
+        }),
+      );
+      await r.response.close();
+    };
+    server.similarHandler = (r) async {
+      r.response.write(
+        jsonEncode({
+          'Items': [
+            {
+              'Id': 'similar-movie',
+              'Name': '相似电影',
+              'Type': 'Movie',
+              'ProductionYear': 2024,
+              'CommunityRating': 8.1,
+              'ImageTags': {'Primary': 'poster'},
+              'Path': 'http://secret/similar',
+            },
+            {
+              'Id': 'similar-series',
+              'Name': '相似剧集',
+              'Type': 'Series',
+              'BackdropImageTags': ['backdrop'],
+            },
+            {'Id': 'similar-audio', 'Name': '忽略音频', 'Type': 'Audio'},
+          ],
+        }),
+      );
+      await r.response.close();
+    };
+    final item = await sources.media(id('film'));
+    final seasons = await connections.seasons(item);
+    expect(seasons, hasLength(2));
+    expect(seasons.first.id, 'season-1');
+    expect(seasons.first.indexNumber, 1);
+    expect(seasons.first.overview, '第一季简介');
+    expect(seasons.first.hasPoster, isTrue);
+    expect(seasons.first.hasLogo, isTrue);
+    expect(seasons.first.hasBackdrop, isTrue);
+    final seasonRequest = server.requests.last;
+    expect(seasonRequest.uri.path, '/proxy/emby/Shows/film/Seasons');
+    expect(seasonRequest.uri.queryParameters['UserId'], 'user-1');
+    expect(seasonRequest.uri.queryParameters['Fields'], contains('Overview'));
+
+    final similar = await connections.similar(item);
+    expect(similar.map((s) => s.id), ['similar-movie', 'similar-series']);
+    expect(similar.first.type, 'movie');
+    expect(similar.first.year, 2024);
+    expect(similar.first.rating, 8.1);
+    expect(similar.last.type, 'tvShow');
+    expect(server.requests.last.uri.path, '/proxy/emby/Items/film/Similar');
   });
 }

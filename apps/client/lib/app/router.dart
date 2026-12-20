@@ -61,7 +61,14 @@ GoRoute _iosMediaPreviewRoute() => GoRoute(
         if (identity == null || extra is! HomeVideo) {
           return const IosMediaPreviewInvalidPage();
         }
-        return IosMediaDetailPage(key: state.pageKey, video: extra);
+        final episode = state.uri.queryParameters['episode'];
+        final season = int.tryParse(state.uri.queryParameters['season'] ?? '');
+        return IosMediaDetailPage(
+          key: state.pageKey,
+          video: extra,
+          initialEpisodeId: episode == null || episode.isEmpty ? null : episode,
+          initialSeasonNumber: season,
+        );
       },
     );
 

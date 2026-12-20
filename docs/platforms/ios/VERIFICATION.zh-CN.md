@@ -17,7 +17,8 @@
 | iOS 模拟器启动到应用首屏 | 通过（2026-12-18，P2） | — | iPhone 18 Pro（iOS 27.2），`simctl install/launch` 成功，进程存活，日志无 MissingPluginException/Dart 异常；首屏为 iOS 4 Tab Shell（首页/媒体库/搜索/设置），无音乐/仪表盘/本地/URL/FTP 入口；启动跳过 window_manager/desktop_multi_window/便携存储 |
 | 桌面端全量回归（防回退） | 通过（2026-12-18，详情页批次） | — | `flutter test` 全量 1623 通过、48 跳过、0 失败（含桌面路由/首页/设置/Emby 等既有测试）；`flutter analyze --fatal-infos` 无问题 |
 | 移动 Shell / 4 Tab 导航 / 设置 | 通过（模拟器 2026-12-18） | 未验证 | `test/ios_shell_test.dart` 8 项通过；`integration_test/ios_shell_smoke_test.dart` 在 iPhone 18 Pro 模拟器通过（真实 `bootstrap` 启动：4 Tab 切换、添加服务器弹层、共享 Emby 表单打开/取消、外观深浅色切换并恢复跟随系统）；截图核对首页/媒体库/搜索/设置及深浅色无文字下划线、图标缺字或溢出。iOS 原生接入表单、真实来源管理待 P3 |
-| iOS 首页（磨砂玻璃 / 暖金主题、无品牌大 Hero、首屏完整继续观看、悬浮可收起 Dock、最近页） | 通过（模拟器 2026-12-18） | 未验证 | 按用户 VidHub 参考反馈迭代：左上角平台品牌标识（Emby/Jellyfin/Plex）磨砂当前媒体库胶囊 + 二级菜单（添加媒体库、刷新首页、当前媒体库设置、分割线及其他媒体库切换）+ 圆形搜索钮顶栏；按视口动态计算高度的无按钮 Hero（首屏完整露出继续观看横幅且与 Dock 留 10pt 空隙，轮播最多 7 张、至少 6 张参考可用，居中标题/金星期评分/左对齐简介/居中圆点、抽象电影感占位画）；继续观看卡（居中圆形播放、底部时间与金色进度线）；悬浮 Dock 靠近底边，左侧胶囊为首页/媒体库/最近/我的、右侧独立圆形搜索钮；向下滚动收起为左侧圆形首页按钮，回到顶部或点该按钮展开，展开时点首页回顶露出海报；新增最近页（本次会话浏览记录 + 共享最近播放）；底部内容留白与设置页标题同步适配；模拟器以空态真实启动及合成数据分别截图核对浅/深色顶部、收起/展开 Dock、最近页、内容行与详情页。占位预览页已替换为完整详情页；单集详情已按 VidHub 截图重做为居中片名/元数据/胶囊播放/收藏与想看/简介/演员/剧照横幅/风格/音视频字幕卡/文件卡/更多菜单，深色模式炭灰视觉，剧集详情暂保持原布局待单独确认；iOS 播放页仍为后续批次，真实 Emby 数据与海报待连接真实服务器验证 |
+| iOS 首页（磨砂玻璃 / 暖金主题、无品牌大 Hero、首屏完整继续观看、悬浮可收起 Dock、最近页） | 通过（模拟器 2026-12-18） | 未验证 | 按用户 VidHub 参考反馈迭代：左上角平台品牌标识（Emby/Jellyfin/Plex）磨砂当前媒体库胶囊 + 二级菜单（添加媒体库、刷新首页、当前媒体库设置、分割线及其他媒体库切换）+ 圆形搜索钮顶栏；按视口动态计算高度的无按钮 Hero（首屏完整露出继续观看横幅且与 Dock 留 10pt 空隙，轮播最多 7 张、至少 6 张参考可用，居中标题/金星期评分/左对齐简介/居中圆点、抽象电影感占位画）；继续观看卡（居中圆形播放、底部时间与金色进度线）；悬浮 Dock 靠近底边，左侧胶囊为首页/媒体库/最近/我的、右侧独立圆形搜索钮；向下滚动收起为左侧圆形首页按钮，回到顶部或点该按钮展开，展开时点首页回顶露出海报；新增最近页（本次会话浏览记录 + 共享最近播放）；底部内容留白与设置页标题同步适配；模拟器以空态真实启动及合成数据分别截图核对浅/深色顶部、收起/展开 Dock、最近页、内容行与详情页。占位预览页已替换为完整详情页；单集详情已按 VidHub 截图重做为居中片名/元数据/胶囊播放/收藏与想看/简介/演员/剧照横幅/风格/音视频字幕卡/文件卡/更多菜单，深色模式炭灰视觉；剧集详情已重做为统一作品详情（无单集入口，作品/季/集树形切换、季玻璃菜单、10 集分段剧集条、查看全部网格、演职人员/风格/相关影片/当前集音视频与文件卡），模拟器合成数据截图验证；iOS 播放页仍为后续批次，真实 Emby 剧集季/相关接口与真机待后续验证 |
+| iOS 剧集作品详情（统一入口 / 季菜单 / 剧集切换 / 查看全部） | 通过（模拟器 2026-12-20） | 未验证 | 所有入口（首页/最近/继续观看/搜索/剧集卡片）规范化为 `/media/{sourceId}/{seriesId}?season=&episode=` 并进入同一作品详情；单集不再有独立详情页，父作品缺失显示“所属作品不可用”；季选择菜单、每 10 集分段横向剧集条、已看勾选/进度线/选中白描边、查看全部两列网格、演职人员、风格、相关影片、当前集音视频/字幕卡与文件卡；模拟器合成数据截图 `media-detail-series-light.png`、`media-detail-series-episodes-light.png`、`media-detail-series-season-menu-light.png`、`media-detail-series-season2-light.png`、`media-detail-series-all-light.png`、`media-detail-series-related-light.png` 已核对 |
 | Emby 连接、选库、同步、浏览、搜索 | 部分通过（模拟器真实 Emby 2026-12-18） | 未验证 | 用模拟器真实连接用户提供的 Emby 4.10.1.0，限定“动画电影”库（868 项）完成同步、搜索与真实单集详情浅/深色验证；其余库选库/移除/重新认证/真实播放与真机验证待后续 |
 | Emby 播放、画质、音轨/字幕、续播、进度写回 | 未验证 | 未验证 | P3 播放后端已实现（`IosPlaybackBackend`，无 UI，复用共享 `PlaybackSession`/`MediaKitVideoEngine`）；本阶段按要求未测试；需真实服务器（用户后续提供账号）验证 |
 | Jellyfin 闭环 | 未验证 | 未验证 | 待 P4 |
@@ -250,6 +251,61 @@
   - 全量 `flutter test`：1636 通过、48 跳过、0 失败（评分接入批次）。
   - 评分徽标微调（对照用户提供的 VidHub 截图收紧）：`IosRatingsRow` 项间距 16→14、行间距 6；IMDb/TMDB/豆瓣徽标高 17→12、水平内边距 3、字号 9.5/8.5；Trakt 圆标 12、对勾 7.5；番茄/爆米花 emoji 15→12；徽标与数值间距 4，数值字号 13/w600；详情页与首页 Hero 共用同一行组件。`flutter analyze --fatal-infos` 无问题；相关单测 31 项通过；全量 `flutter test`：1636 通过、48 跳过、0 失败；模拟器合成数据截图 `build/ios-home-preview-v3/home-content-light-top-compact-ratings.png`、`media-detail-light-compact-ratings.png` 与同目录 `media-detail-dark.png` 已核对。
 - 未处理/后续：真实 MDBList Key 联调与归属署名页面复核；首页批量请求优化（当前按条目单次请求 + 24h 缓存，轮播按需加载）；剧集详情与播放页。
+
+### 剧集作品详情与统一入口（2026-12-20）
+
+- 用户确认：剧集没有单集详情入口；作品 → 季 → 集是一棵树，所有入口都收敛到同一个作品详情页，在作品详情内点剧集只切换当前集信息，不增加路由栈。
+- 入口收敛：
+  - 新增 `iosWorkDetailLocation(HomeVideo)`：单集卡片/继续观看条目规范化到父作品路径并附带 `episode`、`season` 查询参数；保留 `iosMediaPreviewLocation` 兼容测试/旧地址；首页、最近、搜索统一使用新 helper。
+  - `iosDetailRootProvider` 返回 `IosDetailResolution`：单集必须解析父作品；父作品缺失或不可用时显示“所属作品不可用/重试”页，绝不回退成单集详情。
+  - `IosMediaDetailPage` 改为电影/剧集作品分发器，接收路由 `initialSeasonNumber`/`initialEpisodeId`；仍记录最近浏览；电影继续渲染现有 `IosMovieDetailPage`。
+- 数据层：
+  - 新增 `lib/api/emby/emby_season.dart`：`EmbySeason`（服务端季 ID/季号/简介/日期/图片标记）与 `EmbySimilarItem`（相关影片最小展示字段）；均不保存路径或 URL。
+  - `RemoteMediaClient`、`EmbyClient`、`EmbyConnectionRepository` 新增 `seasons`（`GET /Shows/{id}/Seasons`，Jellyfin 兼容查询）和 `similar`（`GET /Items/{id}/Similar`）；Plex 返回空列表；全部失败时静默回退/隐藏。
+  - `EmbyClient.detail` 请求补充 `PremiereDate,EndDate,Networks,ProductionYear`；剧集分页请求补充 `Overview,SeriesId,SeriesName,BackdropImageTags,MediaSources,ProviderIds,PremiereDate`，旧缓存缺字段时按空兼容。
+  - 新增 `iosSeriesSeasonsProvider`（本地季统计 + 服务端季元数据合并，失败回退本地季）、`iosRelatedProvider`、`iosSeasonRemoteArtworkProvider`/`iosSeasonCoverArtworkProvider`/`iosSeasonLogoProvider`（季主图/Logo 沿无字海报选择器，缺省回退系列主图/Logo）。
+  - 当前选集详情复用 `embyDetailProvider(episode)`，驱动简介、时长/大小/分辨率/编码、音视频/字幕流与文件名；外部评分使用 `mediaType: 'show'`，并用 TMDB 剧集评分补位。
+- 共享组件与 UI：
+  - `IosMovieDetailPage` 的配色/顶部栏/元数据行/播放图标按钮/Label/演员条/风格/音视频卡/文件卡/更多菜单及日期/时长/评分 helper 公开放供电影与剧集共用；电影页顶部栏 scrim 改为 `IgnorePointer`，避免透明区域拦截内容点击。
+  - 新增 `IosSeriesDetailPage`：全幅动态 Hero（当前季主图→系列主图→封面回退、模糊渐隐、Logo 对比度回退）、标题/评分日期类型/`共 N 季 · 时长 · 大小 · 分辨率编码`、继续播放胶囊（无进度/继续/重播 + 上次播放到）、收藏/想看、当前集简介加粗前缀 `「作品 · 第X季 · 第Y集」`（无当前集简介回退季/系列简介）、平台评分行、`第X季 ˅` 锚定玻璃菜单（勾选当前季）、`查看全部` 两列网格页（点选回写当前集并返回）、每 10 集分段胶囊与横向剧集条（16:9 缩略图、已看勾选、底部进度线、选中白描边、`1. 标题`）、演职人员、风格、相关影片海报条、当前集音视频字幕卡与文件卡。
+  - 切换季重置当前集；在作品页内点击剧集/分段/查看全部只更新选中集状态，不 push 新详情页；更多菜单继续为已观看/未观看/分享（作用于当前集）；剧集页保留共享剧照条与全屏查看器，电影页保持原样。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_home_test.dart` 23 项通过（新增/重写：剧集作品详情季/集切换与当前集音视频文件卡、从单集卡片进入父作品并选中对应集、父作品缺失不出现单集页、12 集分段与查看全部网格）；`test/ios_shell_test.dart`、`test/ratings_test.dart` 与 iOS 相关单测 34 项通过。
+  - `test/emby_detail_test.dart` + `test/emby_browse_test.dart` 36 项通过（新增季/相关影片请求解析、详情日期/电视网字段、剧集分页字段断言）。
+  - 全量 `flutter test`：1640 通过、48 跳过、0 失败。
+  - `integration_test/ios_home_preview_test.dart` 在 iPhone 18 Pro（iOS 27.2）模拟器通过，并截取截图 `apps/client/build/ios-home-preview-v3/media-detail-series-light.png`、`media-detail-series-episodes-light.png`、`media-detail-series-season-menu-light.png`、`media-detail-series-season2-light.png`、`media-detail-series-all-light.png`、`media-detail-series-related-light.png`；查看核对 Hero/元数据/播放胶囊/简介/评分/季菜单/选中剧集/演员/风格/相关影片/音视频卡布局。
+  - 自动化截图使用合成数据（季图未命中服务端时回退系列图；相关影片为模拟条目），验证了组件与交互，不代表真实 Emby 的季接口/相关接口已联调。
+- 剧照补回与真实 Emby 联调（2026-12-20）：
+  - 修复：剧集作品页最初沿 VidHub 截图省略了独立“剧照”区，按用户追问补回；复用共享 `IosDetailStillStrip`/`IosDetailStillViewer`，位于 `演职人员` 后、`风格` 前，支持真实 backdrop 横幅与全屏查看（计数/圆点/关闭）。
+  - 当集剧照：剧集页剧照优先读取当前选中集 `episodeDetail.backdropCount`/`episodeDetail.itemId`；当前集没有独立 backdrop 时回退系列/作品剧照。切换剧集时剧照条按 `itemId` 重建（重置横向滚动位置）、张数/查看器同步切换；`test/ios_home_test.dart` 新增用例验证“第1集回退作品 2 张 → 第2集切为当集 1 张并打开 1/1 查看器 → 切回第1集恢复作品 2 张”。
+  - 真实剧集无本地剧集缩略图时（`Emby` 剧集 `ImageTags` 为空），剧集卡片与“查看全部”网格回退到当前季/系列主图；避免显示空白占位。
+  - 跨季默认续播：新增 `iosSeriesResumeProvider`，从本地播放状态跨季优先选最近/进度最大的在播剧集；真实账号验证默认落在第2季第16集（`上次播放到: 21:19`，服务器未返回 `LastPlayedDate` 时按最大在播进度选取；Emby Resume 接口顺序未接入，因此与 VidHub 截图的第4季第18集/17:07 不同）。
+  - 真实 Emby 4.10.1.0 模拟器实机验证（iPhone 18 Pro / iOS 27.2）：限选“国产剧”库（539 剧集/19173 集），打开《爱情公寓》（ID 32114，TMDB 68809/IMDb tt1862521，5 季 124 集）；实测剧集详情排序、季列表（5 季含真实季 ID/季主图/季简介）、当前季主图切换、在线/本地剧照 1 张、演员真实头像、相关影片 Similar 接口返回 12 项并显示真实海报/评分、当前集音视频卡与真实文件 `爱情公寓 - S01E02 - 第 2 集.mp4` / `47分钟 1.57 GB 4K HEVC`、`查看全部` 第1季 20 集网格、季菜单切换与选择第1季第2集更新简介/文件/主图。
+  - 真实 Emby 截图（已保存至 `apps/client/build/ios-home-preview-v3/`）：`real-series-light.png`、`real-series-episodes-light.png`、`real-series-season-menu-light.png`、`real-series-season1-light.png`、`real-series-episode2-light.png`、`real-series-all-light.png`、`real-series-stills-light.png`、`real-series-still-viewer-light.png`、`real-series-related-light.png`、`real-series-file-light.png`。
+  - 真实联调用临时 `integration_test/_real_emby_preview_test.dart` 与 `/tmp/reelnest_emby_defines.json` 已在完成后删除，仓库内无凭据残留；`flutter analyze --fatal-infos` 无问题；`test/ios_home_test.dart` 24 项通过（含当集剧照/作品回退用例）；合成模拟器 `integration_test/ios_home_preview_test.dart` 通过（含剧集剧照/查看器/相关影片截图步骤）；全量 `flutter test`：1641 通过、48 跳过、0 失败。
+  - 未处理/后续：Emby `/Items/Resume` 顺序对齐 VidHub 续播默认集；真实 Jellyfin/Plex 季/相关接口；真实 MDBList `show` 评分；剧集页深色模拟器截图/真机；播放器页面接入后替换“即将接入”提示。
+
+
+### 多分卷电影详情（2026-12-20）
+
+- 方案确认：电影作品仍然只有一个详情页；`CD1/CD2`、`Pt1/Pt2`、`上/下` 等分卷作为作品内顺序选择的“分卷”，不是独立作品；单文件电影保持原布局。
+- 数据层：
+  - 新增 `lib/features/home/application/ios_movie_work.dart`：`IosMoviePiece`、`IosMovieWork`、`parseIosMoviePartTitle`、`buildIosMovieWork`、`iosMovieGroupProvider`；支持 `CD/Disc/Disk`、`Part/Pt`（数字及 one–ten）、`上/中/下`、`第N部/卷/篇/部分` 后缀；解析基础片名/卷号/显示标签，普通标题不解析。
+  - 归组规则：仅同来源同类型 Movie、归一化基础片名一致、年份不冲突、TMDB ID 不冲突时合并；分卷序号重复视为歧义不合并；`SourceRepository.topLevelMovies` 只读取当前来源顶层电影，不扫描剧集；失败/缺索引回退单电影。
+  - 当前 `EmbyDetail` 只保留单个选中 MediaSource，本轮多分卷实现覆盖索引中独立的 CD1/CD2/Pt1/Pt2 电影条目；同一 Emby 条目内 MediaSources 的版本/分卷选择与真实服务端归组样本实机验证列为后续。
+- 详情 UI 与交互（`IosMovieDetailPage`）：
+  - 电影详情先把入口条目解析为 `IosMovieWork`（根作品 + 有序分卷）；标题使用去掉分卷后缀的基础片名（如“大电影 - CD1/CD2”显示为“大电影”）。
+  - 多分卷时在简介/评分后、演职人员前显示“分卷 · 共 N 部”横向卡片条：16:9 缩略图优先分卷本地图片、否则回退作品主图；当前分卷白描边、已看完右上角勾选、底部进度线、标题显示 `CD1/CD2/Pt1/...`；点击分卷只更新当前分卷状态，不新增路由页。
+  - 默认分卷：入口条目本身是分卷时优先该分卷；否则按最近播放/最大在播进度选分卷，其次第一部未看完分卷，再不行从第一部开始（全部看完用于重播）。
+  - 顶部元数据多分卷显示 `共 N 部 · 总时长 · 总大小 · 分辨率 编码`（总时长/大小汇总各分卷索引元数据，缺失时回退当前分卷详情）；播放胶囊用当前分卷进度，副标题显示 `上次播放到: CD2 12:00`；播放/重新播放按当前分卷状态。
+  - 当前分卷详情用于音视频/字幕卡、文件卡（如 `大电影 - CD2.mkv` 与分卷技术行）；剧照优先选中分卷 backdrop，否则回退作品剧照；演职人员/风格/简介/评分/相关影片保持作品级。
+  - 收藏、想看、更多菜单“标记为已观看/未观看”对全部分卷生效（按作品整体）；单集电影仍只调用一次根条目；分享使用作品标题。
+- 验证：
+  - 新增 `test/ios_movie_work_test.dart` 3 项通过：CD/Part/Pt/上中下/第N部解析、同作品分卷排序归组、普通电影与重复分卷不合并。
+  - `test/ios_home_test.dart` 25 项通过（新增多分卷电影用例：入口为通用作品时默认选中最远进度 CD2、显示 `共 2 部 · 5小时 10分钟 · 18.00 GB`、`上次播放到: CD2 12:00`、CD2 音视频/文件与作品剧照回退；点 CD1 切到 `重新播放` 与 CD1 文件/媒体流；收藏/已观看作用于两卷；返回仍在同一详情路由）。
+  - `flutter analyze --fatal-infos` 无问题；全量 `flutter test`：1645 通过、48 跳过、0 失败。
+- 未处理/后续：Emby 单条目内多 MediaSources 分卷/版本；首页/搜索/最近卡片级去重（当前多个分卷条目仍可能并列出现，但点进后收敛到同一作品详情）；真实 Emby 多分卷样本实机验证；播放器按分卷队列自动续播下一部；剧集/多分卷深色模拟器截图与真机。
 
 ## 记录模板
 

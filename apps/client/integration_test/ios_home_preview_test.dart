@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:reelnest/api/emby/emby_detail.dart';
+import 'package:reelnest/api/emby/emby_season.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/playback_record.dart';
@@ -16,6 +17,7 @@ import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/application/ios_detail_artwork_providers.dart';
 import 'package:reelnest/features/home/application/ios_detail_providers.dart';
 import 'package:reelnest/features/home/application/ios_home_providers.dart';
+import 'package:reelnest/features/home/presentation/ios/ios_movie_detail_page.dart';
 import 'package:reelnest/features/home/domain/home_search.dart';
 import 'package:reelnest/features/home/domain/home_recommendation.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
@@ -299,14 +301,7 @@ void main() {
       genres: longSeason.genres,
     );
     final board = HomeRecommendation(
-      hero: [
-        interstellar,
-        dune,
-        longSeason,
-        oppenheimer,
-        farewell,
-        darkKnight,
-      ],
+      hero: [interstellar, dune, longSeason, oppenheimer, farewell, darkKnight],
       series: [threeBody, blosssoms, blackMirror],
       highRated: [farewell, interstellar, darkKnight, oppenheimer, dune],
       recentSeries: [longSeason, blosssoms, threeBody, blackMirror],
@@ -324,12 +319,14 @@ void main() {
       await _gradientPng(const [Color(0xFF45304E), Color(0xFFC18A4A)]),
       await _gradientPng(const [Color(0xFF1B3B3A), Color(0xFF7D5B3B)]),
     ];
-    final heroLightBytes = await _gradientPng(
-      const [Color(0xFFD9CBB8), Color(0xFF8FB3C7)],
-    );
-    final heroDarkBytes = await _gradientPng(
-      const [Color(0xFFB51D24), Color(0xFF5C0E13)],
-    );
+    final heroLightBytes = await _gradientPng(const [
+      Color(0xFFD9CBB8),
+      Color(0xFF8FB3C7),
+    ]);
+    final heroDarkBytes = await _gradientPng(const [
+      Color(0xFFB51D24),
+      Color(0xFF5C0E13),
+    ]);
     const lightAmbient = IosAmbientPalette(
       background: Color(0xFFEFE8DC),
       average: Color(0xFFC7B8A3),
@@ -366,20 +363,13 @@ void main() {
         container: 'mkv',
         durationMs: durationMs,
       ),
-      mediaFileName: '${identity.localId == 'movie-farewell' ? '霸王别姬 (1993)' : identity.localId} - 1080p.mkv',
+      mediaFileName:
+          '${identity.localId == 'movie-farewell' ? '霸王别姬 (1993)' : identity.localId} - 1080p.mkv',
       ratings: const [
         EmbyRating(source: 'imdb', value: 7.3),
         EmbyRating(source: 'trakt', value: 7.5),
-        EmbyRating(
-          source: 'rottentomatoesCritics',
-          value: 98,
-          percent: true,
-        ),
-        EmbyRating(
-          source: 'rottentomatoesAudience',
-          value: 76,
-          percent: true,
-        ),
+        EmbyRating(source: 'rottentomatoesCritics', value: 98, percent: true),
+        EmbyRating(source: 'rottentomatoesAudience', value: 76, percent: true),
       ],
       streams: const [
         EmbyMediaStream(
@@ -475,9 +465,7 @@ void main() {
           ),
           iosHomeActiveRecommendationProvider.overrideWith((ref) async {
             final active = ref.watch(iosActiveSourceProvider);
-            return active?.id == source.id
-                ? board
-                : const HomeRecommendation();
+            return active?.id == source.id ? board : const HomeRecommendation();
           }),
           iosHomeCollectionProvider.overrideWith((ref, collection) {
             final active = ref.watch(iosActiveSourceProvider);
@@ -494,6 +482,24 @@ void main() {
                 identity,
                 overview: '一桩跨越二十年的悬案，串起东北小城三个时代的命运。',
                 genres: const ['悬疑', '剧情'],
+              ),
+              'episode-long-season-1' => detailFor(
+                identity,
+                overview: '桦林小城的一桩旧案，把几个人的命运牵在一起。',
+                genres: const ['悬疑', '剧情'],
+                durationMs: 2820000,
+              ),
+              'episode-long-season-2' => detailFor(
+                identity,
+                overview: '旧案线索逐渐浮现，也带来了新的疑问。',
+                genres: const ['悬疑', '剧情'],
+                durationMs: 2700000,
+              ),
+              'episode-long-season-3' => detailFor(
+                identity,
+                overview: '时间来到另一个季节，新的篇章开启。',
+                genres: const ['悬疑', '剧情'],
+                durationMs: 2760000,
               ),
               'movie-farewell' => detailFor(
                 identity,
@@ -541,14 +547,50 @@ void main() {
               ],
             ),
           ),
-          sourceSeasonsProvider.overrideWith(
-            (ref, identity) async =>
-                identity.localId == longSeason.item.identity.localId
+          iosSeriesSeasonsProvider.overrideWith(
+            (ref, key) async =>
+                key.series.localId == longSeason.item.identity.localId
                 ? const [
-                    IndexedSeason(number: 1, episodeCount: 2),
-                    IndexedSeason(number: 2, episodeCount: 1),
+                    IosSeasonEntry(
+                      indexed: IndexedSeason(number: 1, episodeCount: 2),
+                      remote: EmbySeason(
+                        id: 'season-long-1',
+                        name: '第1季',
+                        indexNumber: 1,
+                        hasPoster: false,
+                      ),
+                    ),
+                    IosSeasonEntry(
+                      indexed: IndexedSeason(number: 2, episodeCount: 1),
+                      remote: EmbySeason(
+                        id: 'season-long-2',
+                        name: '第2季',
+                        indexNumber: 2,
+                        hasPoster: false,
+                      ),
+                    ),
                   ]
                 : const [],
+          ),
+          iosRelatedProvider.overrideWith(
+            (ref, key) async => const [
+              EmbySimilarItem(
+                id: 'similar-1',
+                name: '逃离疯人院',
+                type: 'movie',
+                year: 2024,
+                rating: 8.0,
+                hasPoster: true,
+              ),
+              EmbySimilarItem(
+                id: 'similar-2',
+                name: '我在未来等你',
+                type: 'movie',
+                year: 2019,
+                rating: 7.5,
+                hasPoster: true,
+              ),
+            ],
           ),
           iosSeasonEpisodesProvider.overrideWith((ref, key) async {
             if (key.series.localId != longSeason.item.identity.localId) {
@@ -669,8 +711,7 @@ void main() {
     );
     await waitFor(
       'media detail',
-      () =>
-          find.byKey(const ValueKey('ios-detail-back')).evaluate().isNotEmpty,
+      () => find.byKey(const ValueKey('ios-detail-back')).evaluate().isNotEmpty,
     );
     await settle(700);
     expect(find.text('继续播放'), findsOneWidget);
@@ -746,37 +787,101 @@ void main() {
     final seriesResult = find.byKey(
       const ValueKey('ios-search-result-emby-demo-series-long-season'),
     );
-    await waitFor('search series result', () => seriesResult.evaluate().isNotEmpty);
+    await waitFor(
+      'search series result',
+      () => seriesResult.evaluate().isNotEmpty,
+    );
     await tester.tap(seriesResult);
     await waitFor(
       'series detail',
-      () =>
-          find.byKey(const ValueKey('ios-detail-back')).evaluate().isNotEmpty,
+      () => find.byKey(const ValueKey('ios-detail-back')).evaluate().isNotEmpty,
     );
-    await settle(700);
+    await waitFor(
+      'series episodes',
+      () => find
+          .byKey(const ValueKey('ios-detail-episode-1-episode-long-season-2'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(500);
     expect(find.text('继续播放'), findsOneWidget);
+    expect(find.text('上次播放到: 22:00'), findsOneWidget);
     expect(
-      find.byKey(const ValueKey('ios-detail-season-2')),
+      find.byKey(const ValueKey('ios-series-season-picker')),
       findsOneWidget,
     );
     await shot('media-detail-series-light');
     await tester.scrollUntilVisible(
-      find.byKey(
-        const ValueKey('ios-detail-episode-1-episode-long-season-2'),
-      ),
+      find.byKey(const ValueKey('ios-detail-episode-1-episode-long-season-2')),
       240,
       scrollable: detailScroll.first,
     );
     await settle(500);
     await shot('media-detail-series-episodes-light');
-    await tapKey('ios-detail-season-2');
-    await settle(450);
+    await tester.drag(detailScroll.first, const Offset(0, 180));
+    await settle(350);
+    await tapKey('ios-series-season-picker');
+    await waitFor(
+      'season menu',
+      () => find
+          .byKey(const ValueKey('ios-series-season-menu'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(400);
+    await shot('media-detail-series-season-menu-light');
+    await tapKey('ios-detail-season-option-2');
+    await settle(500);
     expect(
-      find.byKey(
-        const ValueKey('ios-detail-episode-2-episode-long-season-3'),
-      ),
+      find.byKey(const ValueKey('ios-detail-episode-2-episode-long-season-3')),
       findsOneWidget,
     );
+    expect(find.textContaining('「漫长的季节 · 第2季 · 第1集」'), findsOneWidget);
+    await shot('media-detail-series-season2-light');
+    await tapKey('ios-series-see-all');
+    await waitFor(
+      'season all page',
+      () => find
+          .byKey(const ValueKey('ios-season-all-page'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(500);
+    await shot('media-detail-series-all-light');
+    await tapKey('ios-season-all-episode-episode-long-season-3');
+    await settle(500);
+    expect(find.byKey(const ValueKey('ios-season-all-page')), findsNothing);
+    await settle(600);
+    final stillsSection = find.text('剧照');
+    await waitFor('series stills', () => stillsSection.evaluate().isNotEmpty);
+    await tester.ensureVisible(stillsSection);
+    await settle(500);
+    await shot('media-detail-series-stills-light');
+    final stillCard = find
+        .descendant(
+          of: find.byType(IosDetailStillStrip),
+          matching: find.byType(GestureDetector),
+        )
+        .first;
+    await tester.ensureVisible(stillCard);
+    await tester.pumpAndSettle();
+    await tester.tap(stillCard);
+    await waitFor(
+      'series still viewer',
+      () => find
+          .byKey(const ValueKey('ios-detail-still-viewer'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(400);
+    await shot('media-detail-series-still-viewer-light');
+    await tapKey('ios-still-viewer-close');
+    await settle(350);
+    final relatedTitle = find.text('相关影片');
+    await waitFor('series related', () => relatedTitle.evaluate().isNotEmpty);
+    await tester.ensureVisible(relatedTitle);
+    await settle(500);
+    await shot('media-detail-series-related-light');
     await tapKey('ios-detail-back');
     await settle(350);
 
@@ -793,10 +898,7 @@ void main() {
     // Back to the top, then dark theme.
     await tapKey('ios-tab-home');
     await settle(900);
-    expect(
-      tester.state<ScrollableState>(scroll.first).position.pixels,
-      0,
-    );
+    expect(tester.state<ScrollableState>(scroll.first).position.pixels, 0);
     await tapKey('ios-tab-settings');
     await tapKey('ios-appearance-dark');
     await waitFor(
@@ -853,8 +955,7 @@ void main() {
     await tester.tap(darkCard);
     await waitFor(
       'dark media detail',
-      () =>
-          find.byKey(const ValueKey('ios-detail-back')).evaluate().isNotEmpty,
+      () => find.byKey(const ValueKey('ios-detail-back')).evaluate().isNotEmpty,
     );
     await settle(700);
     await shot('media-detail-dark');

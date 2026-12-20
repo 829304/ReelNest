@@ -14,6 +14,7 @@ import '../remote_media_models.dart';
 import '../remote_download.dart';
 import '../emby/emby_detail.dart';
 import '../emby/emby_item.dart';
+import '../emby/emby_season.dart';
 import '../emby/emby_playback.dart';
 import '../emby/emby_quality.dart';
 import '../emby/emby_subtitle.dart';
@@ -457,6 +458,20 @@ class PlexClient implements RemoteMediaClient {
 
   @override
   Future<List<EmbyRemoteImage>> remoteImages(
+    EmbySession session,
+    String itemId, {
+    ScanCancellation? cancellation,
+  }) async => const [];
+
+  @override
+  Future<List<EmbySeason>> seasons(
+    EmbySession session,
+    String seriesId, {
+    ScanCancellation? cancellation,
+  }) async => const [];
+
+  @override
+  Future<List<EmbySimilarItem>> similar(
     EmbySession session,
     String itemId, {
     ScanCancellation? cancellation,

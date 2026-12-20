@@ -553,6 +553,19 @@ void main() {
           .episodeCount,
       5,
     );
+    final episodeRequest = server.requests.lastWhere(
+      (r) =>
+          r.uri.path.endsWith('/Items') &&
+          r.uri.queryParameters['IncludeItemTypes'] == 'Episode',
+    );
+    expect(
+      episodeRequest.uri.queryParameters['Fields'],
+      allOf(
+        contains('Overview'),
+        contains('SeriesId'),
+        contains('PremiereDate'),
+      ),
+    );
     expect((await sources.source(source.id)).lastScan, isNull);
   });
 

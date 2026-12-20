@@ -8,6 +8,7 @@ import 'package:drift/drift.dart';
 import '../../../api/remote_media_client.dart';
 import '../../../api/remote_media_models.dart';
 import '../../../api/emby/emby_detail.dart';
+import '../../../api/emby/emby_season.dart';
 import '../../../api/remote_download.dart';
 import '../../../api/emby/emby_item.dart';
 import '../../../api/emby/emby_playback.dart';
@@ -549,6 +550,44 @@ class EmbyConnectionRepository {
     return _foreground(
       item.identity.sourceId,
       (api, session) => api.remoteImages(
+        session,
+        remote.externalId,
+        cancellation: cancellation,
+      ),
+      cancellation: cancellation,
+    );
+  }
+
+  Future<List<EmbySeason>> seasons(
+    IndexedMedia item, {
+    ScanCancellation? cancellation,
+  }) async {
+    cancellation?.check();
+    await _requireSource(item.identity.sourceId);
+    final remote = item.remote;
+    if (remote == null) return const [];
+    return _foreground(
+      item.identity.sourceId,
+      (api, session) => api.seasons(
+        session,
+        remote.externalId,
+        cancellation: cancellation,
+      ),
+      cancellation: cancellation,
+    );
+  }
+
+  Future<List<EmbySimilarItem>> similar(
+    IndexedMedia item, {
+    ScanCancellation? cancellation,
+  }) async {
+    cancellation?.check();
+    await _requireSource(item.identity.sourceId);
+    final remote = item.remote;
+    if (remote == null) return const [];
+    return _foreground(
+      item.identity.sourceId,
+      (api, session) => api.similar(
         session,
         remote.externalId,
         cancellation: cancellation,

@@ -17,6 +17,7 @@ import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/application/ios_detail_artwork_providers.dart';
 import 'package:reelnest/features/home/application/ios_detail_providers.dart';
 import 'package:reelnest/features/home/application/ios_home_providers.dart';
+import 'package:reelnest/features/home/application/ios_movie_work.dart';
 import 'package:reelnest/features/home/domain/home_recommendation.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/home/presentation/ios/ios_home_navigation.dart';
@@ -526,153 +527,933 @@ void main() {
     expect(find.text('沙丘：第二部'), findsWidgets);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
-  testWidgets('iOS detail shows series seasons episodes progress and stills', (
-    tester,
-  ) async {
-    final source = _source();
-    final series = _video(
-      source,
-      'series-1',
-      '漫长的季节',
-      type: 'tvShow',
-      rating: 9.4,
-      genres: const ['悬疑'],
-      overview: '一桩跨越二十年的悬案。',
-      year: 2023,
-    );
-    final episode1 = _video(
-      source,
-      'episode-1',
-      '第一集',
-      type: 'episode',
-      seasonNumber: 1,
-      episodeNumber: 1,
-      overview: '故事开始。',
-    );
-    final episode2 = _video(
-      source,
-      'episode-2',
-      '第二集',
-      type: 'episode',
-      seasonNumber: 1,
-      episodeNumber: 2,
-      overview: '线索浮现。',
-    );
-    final episode3 = _video(
-      source,
-      'episode-3',
-      '第三集',
-      type: 'episode',
-      seasonNumber: 2,
-      episodeNumber: 1,
-      overview: '新的篇章。',
-    );
-    final ep2Identity = episode2.item.identity;
-    final ep2Record = PlaybackRecord(
-      identity: ep2Identity,
-      position: const Duration(minutes: 25),
-      duration: const Duration(minutes: 50),
-      lastPlayedAt: DateTime(2026, 1, 3),
-    );
-    final video = HomeVideo(
-      source: source,
-      entry: series.entry.withEpisodePlayback([ep2Record]),
-    );
-    await _pumpHome(
-      tester,
-      sources: [source],
-      board: HomeRecommendation(hero: [video]),
-      backdropCount: 3,
-      cast: const [
-        EmbyPerson(
-          key: 'p1',
-          name: '范伟',
-          role: '王响',
-          category: 'cast',
-        ),
-        EmbyPerson(
-          key: 'p2',
-          name: '秦昊',
-          role: '龚彪',
-          category: 'cast',
-        ),
-      ],
-      extraOverrides: [
-        sourceSeasonsProvider.overrideWith(
-          (ref, identity) async => const [
-            IndexedSeason(number: 1, episodeCount: 2),
-            IndexedSeason(number: 2, episodeCount: 1),
+  testWidgets(
+    'iOS series work detail switches seasons episodes and media info',
+    (tester) async {
+      final source = _source();
+      final series = _video(
+        source,
+        'series-1',
+        '漫长的季节',
+        type: 'tvShow',
+        rating: 9.4,
+        genres: const ['悬疑', '剧情'],
+        overview: '一桩跨越二十年的悬案。',
+        year: 2023,
+      );
+      final episode1 = _video(
+        source,
+        'episode-1',
+        '第一集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        overview: '故事开始。',
+      );
+      final episode2 = _video(
+        source,
+        'episode-2',
+        '第二集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 2,
+        overview: '线索浮现。',
+      );
+      final episode3 = _video(
+        source,
+        'episode-3',
+        '第三集',
+        type: 'episode',
+        seasonNumber: 2,
+        episodeNumber: 1,
+        overview: '新的篇章。',
+      );
+      final ep2Identity = episode2.item.identity;
+      final ep2Record = PlaybackRecord(
+        identity: ep2Identity,
+        position: const Duration(minutes: 25),
+        duration: const Duration(minutes: 50),
+        lastPlayedAt: DateTime(2026, 1, 3),
+      );
+      final video = HomeVideo(
+        source: source,
+        entry: series.entry.withEpisodePlayback([ep2Record]),
+      );
+      const cast = [
+        EmbyPerson(key: 'p1', name: '范伟', role: '王响', category: 'cast'),
+        EmbyPerson(key: 'p2', name: '秦昊', role: '龚彪', category: 'cast'),
+      ];
+      EmbyDetail detailFor(MediaIdentity identity) {
+        if (identity.localId == series.item.identity.localId) {
+          return EmbyDetail(
+            itemId: identity.localId,
+            people: cast,
+            backdropCount: 2,
+            hasPoster: true,
+            technical: const EmbyTechnicalInfo(),
+            genres: const ['悬疑', '剧情'],
+            overview: '一桩跨越二十年的悬案。',
+            firstAirDate: '2023-01-01T00:00:00Z',
+            endDate: '2023-06-30T00:00:00Z',
+          );
+        }
+        final meta = identity.localId == 'episode-3'
+            ? (file: '漫长的季节 - S02E01 - 第三集.mkv', title: '第三集')
+            : (file: '漫长的季节 - S01E02 - 第二集.mkv', title: '第二集');
+        return EmbyDetail(
+          itemId: identity.localId,
+          people: const [],
+          backdropCount: 0,
+          hasPoster: true,
+          technical: const EmbyTechnicalInfo(
+            durationMs: 2880000,
+            size: 2147483648,
+            width: 3840,
+            height: 2160,
+            videoCodec: 'hevc',
+            container: 'mkv',
+          ),
+          mediaFileName: meta.file,
+          streams: [
+            EmbyMediaStream(
+              type: 'video',
+              displayTitle: '4K HEVC',
+              title: meta.title,
+              codec: 'hevc',
+              width: 3840,
+              height: 2160,
+            ),
+            EmbyMediaStream(
+              type: 'audio',
+              displayTitle: 'AAC stereo',
+              codec: 'aac',
+              channels: 2,
+              sampleRate: 44100,
+              isDefault: true,
+            ),
           ],
-        ),
-        iosSeasonEpisodesProvider.overrideWith(
-          (ref, key) async => key.season == 1
-              ? [episode1.item, episode2.item]
-              : [episode3.item],
-        ),
-        playbackRecordProvider.overrideWith(
-          (ref, id) async => id == ep2Identity
-              ? ep2Record
-              : PlaybackRecord(identity: id),
-        ),
-      ],
-    );
-    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
-    expect(find.text('漫长的季节'), findsWidgets);
-    expect(find.text('继续播放'), findsOneWidget);
-    expect(find.textContaining('已观看 25:00 / 50:00'), findsOneWidget);
-    expect(find.textContaining('S01E02'), findsWidgets);
-    final detailScroll = find.descendant(
-      of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
-      matching: find.byType(Scrollable),
-    );
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('ios-detail-season-2')),
-      260,
-      scrollable: detailScroll.first,
-    );
-    await tester.tap(find.byKey(const ValueKey('ios-detail-season-2')));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('ios-detail-episode-2-episode-3')),
-      findsOneWidget,
-    );
-    expect(find.byKey(const ValueKey('ios-detail-episode-1-episode-2')), findsNothing);
+        );
+      }
 
-    await tester.tap(find.byKey(const ValueKey('ios-detail-episode-2-episode-3')));
-    await tester.pumpAndSettle();
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [video]),
+        detailBuilder: detailFor,
+        extraOverrides: [
+          sourceSeasonsProvider.overrideWith(
+            (ref, identity) async => const [
+              IndexedSeason(number: 1, episodeCount: 2),
+              IndexedSeason(number: 2, episodeCount: 1),
+            ],
+          ),
+          iosSeasonEpisodesProvider.overrideWith(
+            (ref, key) async => key.season == 1
+                ? [episode1.item, episode2.item]
+                : [episode3.item],
+          ),
+          playbackRecordProvider.overrideWith(
+            (ref, id) async =>
+                id == ep2Identity ? ep2Record : PlaybackRecord(identity: id),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
+      expect(find.text('漫长的季节'), findsWidgets);
+      expect(find.text('继续播放'), findsOneWidget);
+      expect(find.text('上次播放到: 25:00'), findsOneWidget);
+      expect(find.text('2023/1/1 - 2023/6/30'), findsOneWidget);
+      expect(find.text('悬疑,剧情'), findsOneWidget);
+      expect(find.textContaining('共 2 季'), findsOneWidget);
+      expect(find.textContaining('「漫长的季节 · 第1季 · 第2集」'), findsOneWidget);
+      expect(find.textContaining('线索浮现。'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-episode-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-episode-2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-episode-3')),
+        findsNothing,
+      );
 
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('ios-detail-still-1')),
-      260,
-      scrollable: detailScroll.first,
-    );
-    expect(find.text('剧照'), findsOneWidget);
-    expect(find.text('3 张'), findsOneWidget);
-    expect(find.byKey(const ValueKey('ios-detail-still-0')), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('范伟'),
-      260,
-      scrollable: detailScroll.first,
-    );
-    expect(find.text('演员'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('ios-detail-still-1')),
-      -260,
-      scrollable: detailScroll.first,
-    );
+      final detailScroll = find.descendant(
+        of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('范伟'),
+        260,
+        scrollable: detailScroll.first,
+      );
+      expect(find.text('演职人员'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('ios-detail-still-0')),
+        260,
+        scrollable: detailScroll.first,
+      );
+      expect(find.text('剧照'), findsOneWidget);
+      expect(find.text('2 张'), findsOneWidget);
+      final still = find.byKey(const ValueKey('ios-detail-still-0'));
+      await tester.ensureVisible(still);
+      await tester.pumpAndSettle();
+      await tester.tap(still);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-still-viewer')),
+        findsOneWidget,
+      );
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-still-viewer-close')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('风格'),
+        260,
+        scrollable: detailScroll.first,
+      );
+      expect(find.text('风格'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('ios-detail-file-card')),
+        260,
+        scrollable: detailScroll.first,
+      );
+      expect(find.text('漫长的季节 - S01E02 - 第二集.mkv'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-detail-media-card-0')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('标题: 4K HEVC'), findsOneWidget);
 
-    // Still viewer opens on the tapped still and closes back to detail.
-    await tester.tap(find.byKey(const ValueKey('ios-detail-still-1')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('ios-detail-still-viewer')), findsOneWidget);
-    expect(find.text('2 / 3'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('ios-still-viewer-close')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('ios-detail-still-viewer')), findsNothing);
-    expect(find.byKey(const ValueKey('ios-detail-play')), findsOneWidget);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+      // The season picker is an in-page menu and switching resets the episode.
+      await tester.drag(detailScroll.first, const Offset(0, 1400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-series-season-picker')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-series-season-menu')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-season-option-2')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-season-option-2')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-2-episode-3')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-episode-2')),
+        findsNothing,
+      );
+      expect(find.textContaining('「漫长的季节 · 第2季 · 第1集」'), findsOneWidget);
+      expect(find.text('播放'), findsOneWidget);
+      expect(find.text('继续播放'), findsNothing);
+
+      // Selecting an episode updates only this work page, without pushing.
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-episode-2-episode-3')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('新的篇章。'), findsOneWidget);
+      expect(find.text('漫长的季节 - S02E01 - 第三集.mkv'), findsOneWidget);
+
+      // 查看全部 opens the season grid; picking a row returns to the work page.
+      await tester.tap(find.byKey(const ValueKey('ios-series-season-picker')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-season-option-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-series-see-all')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-season-all-page')), findsOneWidget);
+      expect(find.text('漫长的季节 第1季'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-season-all-episode-episode-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-season-all-episode-episode-2')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-season-all-episode-episode-1')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-season-all-page')), findsNothing);
+      expect(find.textContaining('「漫长的季节 · 第1季 · 第1集」'), findsOneWidget);
+      expect(find.text('播放'), findsOneWidget);
+      expect(find.text('继续播放'), findsNothing);
+
+      // Back still returns directly to the home tab: no episode-detail entry.
+      await tester.tap(find.byKey(const ValueKey('ios-detail-back')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-home-hero')), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS episode cards open the parent work detail selected at that episode',
+    (tester) async {
+      final source = _source();
+      final series = _video(
+        source,
+        'series-1',
+        '漫长的季节',
+        type: 'tvShow',
+        rating: 9.4,
+        genres: const ['悬疑'],
+        overview: '一桩跨越二十年的悬案。',
+        year: 2023,
+      );
+      final episode1 = _video(
+        source,
+        'episode-1',
+        '第一集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        overview: '故事开始。',
+      );
+      final episode2 = _video(
+        source,
+        'episode-2',
+        '第二集',
+        type: 'episode',
+        seasonNumber: 2,
+        episodeNumber: 3,
+        overview: '线索浮现。',
+        progress: .5,
+        lastPlayedAt: DateTime(2026, 1, 3),
+      );
+      final episode2Video = HomeVideo(
+        source: source,
+        entry: VideoLibraryEntry(
+          item: IndexedMedia(
+            identity: episode2.item.identity,
+            title: episode2.item.title,
+            type: 'episode',
+            bytes: 1024,
+            modified: DateTime(2026, 1, 1),
+            seasonNumber: 2,
+            episodeNumber: 3,
+            parentId: 'series-1',
+            overview: '线索浮现。',
+            remote: episode2.item.remote,
+          ),
+          record: episode2.entry.record,
+          createdAt: DateTime(2026, 1, 1),
+        ),
+      );
+      final location = iosWorkDetailLocation(episode2Video);
+      final uri = Uri.parse(location);
+      expect(uri.pathSegments[0], 'media');
+      expect(uri.queryParameters['season'], '2');
+      expect(uri.queryParameters['episode'], 'episode-2');
+      expect(
+        iosMediaPreviewIdentity(
+          sourceId: uri.pathSegments[1],
+          mediaKey: uri.pathSegments[2],
+        ),
+        series.item.identity,
+      );
+
+      await _pumpHome(
+        tester,
+        sources: [source],
+        collections: {
+          HomeCollection.continueWatching: [episode2Video],
+        },
+        extraOverrides: [
+          iosDetailRootProvider.overrideWith(
+            (ref, video) async => IosDetailResolution(root: series.item),
+          ),
+          sourceSeasonsProvider.overrideWith(
+            (ref, identity) async => const [
+              IndexedSeason(number: 1, episodeCount: 1),
+              IndexedSeason(number: 2, episodeCount: 1),
+            ],
+          ),
+          iosSeasonEpisodesProvider.overrideWith(
+            (ref, key) async =>
+                key.season == 1 ? [episode1.item] : [episode2.item],
+          ),
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => id == episode2.item.identity
+                ? episode2.entry.record
+                : PlaybackRecord(identity: id),
+          ),
+        ],
+      );
+      await tester.tap(
+        find.byKey(
+          const ValueKey('ios-home-card-continueWatching-emby-1-episode-2'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
+      expect(find.text('漫长的季节'), findsWidgets);
+      expect(find.text('继续播放'), findsOneWidget);
+      expect(find.text('上次播放到: 50:00'), findsOneWidget);
+      expect(find.textContaining('「漫长的季节 · 第2季 · 第3集」'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-2-episode-2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-episode-1')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-detail-back')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-back')), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS episode without its parent work never renders a single-episode page',
+    (tester) async {
+      final source = _source();
+      final episode = _video(
+        source,
+        'episode-orphan',
+        '孤立剧集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        progress: .4,
+        lastPlayedAt: DateTime(2026, 1, 3),
+      );
+      await _pumpHome(
+        tester,
+        sources: [source],
+        collections: {
+          HomeCollection.continueWatching: [episode],
+        },
+        extraOverrides: [
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => id == episode.item.identity
+                ? episode.entry.record
+                : PlaybackRecord(identity: id),
+          ),
+        ],
+      );
+      await tester.tap(
+        find.byKey(
+          const ValueKey(
+            'ios-home-card-continueWatching-emby-1-episode-orphan',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('所属作品不可用'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-detail-unavailable-retry')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('ios-detail-play')), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS series rail chunks episodes and shows the complete season grid',
+    (tester) async {
+      final source = _source();
+      final series = _video(
+        source,
+        'series-long',
+        '长剧',
+        type: 'tvShow',
+        rating: 8.8,
+        genres: const ['剧情'],
+        year: 2024,
+      );
+      final episodes = [
+        for (var i = 1; i <= 12; i++)
+          _video(
+            source,
+            'ep-$i',
+            '第$i集标题',
+            type: 'episode',
+            seasonNumber: 1,
+            episodeNumber: i,
+            overview: '第$i集简介。',
+          ),
+      ];
+      final lastRecord = PlaybackRecord(
+        identity: episodes.last.item.identity,
+        position: const Duration(minutes: 10),
+        duration: const Duration(minutes: 45),
+        lastPlayedAt: DateTime(2026, 1, 5),
+      );
+      final seriesVideo = HomeVideo(
+        source: source,
+        entry: series.entry.withEpisodePlayback([lastRecord]),
+      );
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [seriesVideo]),
+        extraOverrides: [
+          sourceSeasonsProvider.overrideWith(
+            (ref, identity) async => const [
+              IndexedSeason(number: 1, episodeCount: 12),
+            ],
+          ),
+          iosSeasonEpisodesProvider.overrideWith(
+            (ref, key) async => episodes.map((e) => e.item).toList(),
+          ),
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => id == episodes.last.item.identity
+                ? lastRecord
+                : PlaybackRecord(identity: id),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-play')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-series-range-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-series-range-1')), findsOneWidget);
+      expect(find.text('1-10'), findsOneWidget);
+      expect(find.text('11-12'), findsOneWidget);
+      // The most recent episode selects the second chunk.
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-12')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-1')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-series-range-0')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-12')),
+        findsNothing,
+      );
+      expect(find.textContaining('「长剧 · 第1季 · 第1集」'), findsOneWidget);
+      expect(find.text('播放'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('ios-series-see-all')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-season-all-page')), findsOneWidget);
+      expect(find.text('长剧 第1季'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-season-all-episode-ep-5')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-season-all-episode-ep-5')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-season-all-page')), findsNothing);
+      expect(find.textContaining('「长剧 · 第1季 · 第5集」'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS series stills follow the selected episode and fall back to series stills',
+    (tester) async {
+      final source = _source();
+      final series = _video(
+        source,
+        'series-stills',
+        '剧照测试剧',
+        type: 'tvShow',
+        rating: 8.2,
+        genres: const ['剧情'],
+        year: 2024,
+      );
+      final ep1 = _video(
+        source,
+        'ep-still-1',
+        '第一集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        overview: '第一集简介。',
+      );
+      final ep2 = _video(
+        source,
+        'ep-still-2',
+        '第二集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 2,
+        overview: '第二集简介。',
+      );
+      EmbyDetail detailFor(MediaIdentity identity) {
+        if (identity.localId == 'series-stills') {
+          return const EmbyDetail(
+            itemId: 'series-stills',
+            people: [],
+            backdropCount: 2,
+            hasPoster: true,
+            technical: EmbyTechnicalInfo(),
+            genres: ['剧情'],
+          );
+        }
+        if (identity.localId == 'ep-still-2') {
+          return const EmbyDetail(
+            itemId: 'ep-still-2',
+            people: [],
+            backdropCount: 1,
+            hasPoster: false,
+            technical: EmbyTechnicalInfo(),
+          );
+        }
+        return const EmbyDetail(
+          itemId: 'ep-still-1',
+          people: [],
+          backdropCount: 0,
+          hasPoster: false,
+          technical: EmbyTechnicalInfo(),
+        );
+      }
+
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [series]),
+        detailBuilder: detailFor,
+        extraOverrides: [
+          sourceSeasonsProvider.overrideWith(
+            (ref, identity) async => const [
+              IndexedSeason(number: 1, episodeCount: 2),
+            ],
+          ),
+          iosSeasonEpisodesProvider.overrideWith(
+            (ref, key) async => [ep1.item, ep2.item],
+          ),
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(identity: id),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('剧照测试剧'), findsWidgets);
+
+      // The first episode has no own backdrops: use the series stills.
+      expect(find.text('2 张'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-detail-stills-series-stills')),
+        findsOneWidget,
+      );
+      final detailScroll = find.descendant(
+        of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('ios-detail-still-0')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-detail-still-0')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-still-viewer')),
+        findsOneWidget,
+      );
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-still-viewer-close')));
+      await tester.pumpAndSettle();
+
+      // Switching to the second episode replaces the strip with its own still.
+      await tester.drag(detailScroll.first, const Offset(0, 1600));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-still-2')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-still-2')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('「剧照测试剧 · 第1季 · 第2集」'), findsOneWidget);
+      expect(find.text('1 张'), findsOneWidget);
+      expect(find.text('2 张'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('ios-detail-stills-ep-still-2')),
+        findsOneWidget,
+      );
+      final still = find.byKey(const ValueKey('ios-detail-still-0'));
+      await tester.ensureVisible(still);
+      await tester.pumpAndSettle();
+      await tester.tap(still);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-still-viewer')),
+        findsOneWidget,
+      );
+      expect(find.text('1 / 1'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-still-viewer-close')));
+      await tester.pumpAndSettle();
+
+      // Switching back to an episode without stills restores series fallback.
+      await tester.drag(detailScroll.first, const Offset(0, 1600));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-episode-1-ep-still-1')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2 张'), findsOneWidget);
+      expect(find.text('1 张'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('ios-detail-stills-series-stills')),
+        findsOneWidget,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS split movie uses one work page with parts, resume and current-part info',
+    (tester) async {
+      final source = _source();
+      IndexedMedia movieItem(
+        String id,
+        String title, {
+        required int durationMs,
+        required int bytes,
+      }) => IndexedMedia(
+        identity: (sourceId: source.id, localId: id),
+        title: title,
+        type: 'movie',
+        bytes: bytes,
+        modified: DateTime(2026, 1, 1),
+        year: 2020,
+        overview: '大电影简介。',
+        remote: RemoteMediaMetadata(
+          externalId: id,
+          tmdbId: 777,
+          libraryId: 'library-movies',
+          libraryName: '电影',
+          collectionType: 'movies',
+          rating: 8.5,
+          durationMs: durationMs,
+          genres: const ['动作', '冒险'],
+          videoCodec: 'hevc',
+          resolution: '3840x2160',
+        ),
+      );
+      final workItem = movieItem('movie-work', '大电影', durationMs: 0, bytes: 0);
+      final part1 = movieItem(
+        'part-1',
+        '大电影 - CD1',
+        durationMs: 9600000,
+        bytes: 10737418240,
+      );
+      final part2 = movieItem(
+        'part-2',
+        '大电影 - CD2',
+        durationMs: 9000000,
+        bytes: 8589934592,
+      );
+      final work = IosMovieWork(
+        root: workItem,
+        title: '大电影',
+        pieces: [
+          IosMoviePiece(item: part1, ordinal: 1, label: 'CD1'),
+          IosMoviePiece(item: part2, ordinal: 2, label: 'CD2'),
+        ],
+      );
+      final part1Record = PlaybackRecord(
+        identity: part1.identity,
+        position: const Duration(minutes: 160),
+        duration: const Duration(minutes: 160),
+        watched: true,
+        lastPlayedAt: DateTime(2026, 1, 2),
+      );
+      final part2Record = PlaybackRecord(
+        identity: part2.identity,
+        position: const Duration(minutes: 12),
+        duration: const Duration(minutes: 150),
+        lastPlayedAt: DateTime(2026, 1, 5),
+      );
+      EmbyDetail detailFor(MediaIdentity identity) {
+        switch (identity.localId) {
+          case 'movie-work':
+            return const EmbyDetail(
+              itemId: 'movie-work',
+              people: [
+                EmbyPerson(
+                  key: 'cast-1',
+                  name: '主演甲',
+                  role: '角色甲',
+                  category: 'cast',
+                ),
+              ],
+              backdropCount: 2,
+              hasPoster: false,
+              technical: EmbyTechnicalInfo(),
+              overview: '大电影简介。',
+              genres: ['动作', '冒险'],
+              firstAirDate: '2020-01-01T00:00:00Z',
+            );
+          case 'part-1':
+            return const EmbyDetail(
+              itemId: 'part-1',
+              people: [],
+              backdropCount: 0,
+              hasPoster: false,
+              technical: EmbyTechnicalInfo(
+                durationMs: 9600000,
+                size: 10737418240,
+                width: 3840,
+                height: 2160,
+                videoCodec: 'hevc',
+                container: 'mkv',
+              ),
+              mediaFileName: '大电影 - CD1.mkv',
+              streams: [
+                EmbyMediaStream(
+                  type: 'video',
+                  displayTitle: '4K HEVC CD1',
+                  codec: 'hevc',
+                  width: 3840,
+                  height: 2160,
+                ),
+              ],
+            );
+          default:
+            return const EmbyDetail(
+              itemId: 'part-2',
+              people: [],
+              backdropCount: 0,
+              hasPoster: false,
+              technical: EmbyTechnicalInfo(
+                durationMs: 9000000,
+                size: 8589934592,
+                width: 3840,
+                height: 2160,
+                videoCodec: 'hevc',
+                container: 'mkv',
+              ),
+              mediaFileName: '大电影 - CD2.mkv',
+              streams: [
+                EmbyMediaStream(
+                  type: 'video',
+                  displayTitle: '4K HEVC CD2',
+                  codec: 'hevc',
+                  width: 3840,
+                  height: 2160,
+                ),
+              ],
+            );
+        }
+      }
+
+      final fakeActions = _FakeDetailActions();
+      final fakeShare = _FakeShareService();
+      final workVideo = HomeVideo(
+        source: source,
+        entry: VideoLibraryEntry(
+          item: workItem,
+          record: PlaybackRecord(identity: workItem.identity),
+          createdAt: DateTime(2026, 1, 1),
+        ),
+      );
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [workVideo]),
+        detailBuilder: detailFor,
+        extraOverrides: [
+          iosMovieGroupProvider.overrideWith((ref, identity) async => work),
+          playbackRecordProvider.overrideWith((ref, id) async {
+            if (id == part1.identity) return part1Record;
+            if (id == part2.identity) return part2Record;
+            return PlaybackRecord(identity: id);
+          }),
+          videoPreferencesProvider.overrideWith(
+            (ref, id) async =>
+                (watchlist: false, favorite: false, rating: null),
+          ),
+          iosDetailActionsProvider.overrideWithValue(fakeActions.asActions),
+          shareTextServiceProvider.overrideWithValue(fakeShare),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('大电影'), findsWidgets);
+      expect(find.text('分卷'), findsOneWidget);
+      expect(find.text('共 2 部'), findsOneWidget);
+      expect(find.textContaining('5小时 10分钟'), findsOneWidget);
+      expect(find.textContaining('18.00 GB'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-detail-part-part-1')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-part-part-2')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('大电影 · 第1季'), findsNothing);
+
+      // Entry is the generic work item: CD2 is in progress, so it is selected.
+      expect(find.text('继续播放'), findsOneWidget);
+      expect(find.text('上次播放到: CD2 12:00'), findsOneWidget);
+      expect(find.text('大电影 - CD2.mkv'), findsOneWidget);
+      expect(find.textContaining('标题: 4K HEVC CD2'), findsOneWidget);
+      expect(find.text('2 张'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('ios-detail-favorite')));
+      await tester.pumpAndSettle();
+      expect(fakeActions.favoriteIds, [part1.identity, part2.identity]);
+      expect(find.text('已收藏'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+
+      final part1Card = find.byKey(const ValueKey('ios-detail-part-part-1'));
+      await tester.ensureVisible(part1Card);
+      await tester.pumpAndSettle();
+      await tester.tap(part1Card);
+      await tester.pumpAndSettle();
+      expect(find.text('重新播放'), findsOneWidget);
+      expect(find.textContaining('上次播放到: CD2'), findsNothing);
+      expect(find.text('大电影 - CD1.mkv'), findsOneWidget);
+      expect(find.textContaining('标题: 4K HEVC CD1'), findsOneWidget);
+      expect(find.text('大电影 - CD2.mkv'), findsNothing);
+
+      // Marking the work watched applies to every part of the split movie.
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more-watched')));
+      await tester.pumpAndSettle();
+      expect(fakeActions.watchedIds, [part1.identity, part2.identity]);
+      expect(fakeActions.watchedCalls, [true, true]);
+      expect(find.text('已标记为已观看'), findsWidgets);
+      await tester.pump(const Duration(seconds: 3));
+
+      // Part switching happened on the same page; back returns to home.
+      await tester.tap(find.byKey(const ValueKey('ios-detail-back')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-back')), findsNothing);
+      expect(find.byKey(const ValueKey('ios-home-hero')), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('recent tab shows browsing history and recently played', (
     tester,
@@ -784,179 +1565,184 @@ void main() {
     expect(find.byKey(const ValueKey('ios-home-hero')), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  testWidgets(
+    'iOS movie detail ignores anime display classification and appends extension',
+    (tester) async {
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-anime',
+        '动画电影示例',
+        rating: 8.2,
+        genres: const ['动画', '科幻'],
+        year: 1988,
+        libraryName: '动画电影',
+        collectionType: 'movies',
+      );
+      expect(movie.item.displayType, 'anime');
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        detailBuilder: (identity) => const EmbyDetail(
+          itemId: 'movie-anime',
+          people: [],
+          backdropCount: 0,
+          hasPoster: false,
+          technical: EmbyTechnicalInfo(
+            durationMs: 6000000,
+            size: 1073741824,
+            width: 1920,
+            height: 1080,
+            videoCodec: 'h264',
+            container: 'mkv',
+          ),
+          mediaFileName: '动画电影示例 (1988) - 1080p',
+        ),
+        extraOverrides: [
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(identity: id),
+          ),
+          videoPreferencesProvider.overrideWith(
+            (ref, id) async =>
+                (watchlist: false, favorite: false, rating: null),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-title')), findsOneWidget);
+      expect(find.text('演职人员'), findsNothing);
+      expect(find.text('剧集'), findsNothing);
+      expect(find.text('动画电影示例 (1988) - 1080p.mkv'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
-
-  testWidgets('iOS movie detail ignores anime display classification and appends extension', (
-    tester,
-  ) async {
-    final source = _source();
-    final movie = _video(
-      source,
-      'movie-anime',
-      '动画电影示例',
-      rating: 8.2,
-      genres: const ['动画', '科幻'],
-      year: 1988,
-      libraryName: '动画电影',
-      collectionType: 'movies',
-    );
-    expect(movie.item.displayType, 'anime');
-    await _pumpHome(
-      tester,
-      sources: [source],
-      board: HomeRecommendation(hero: [movie]),
-      detailBuilder: (identity) => const EmbyDetail(
-        itemId: 'movie-anime',
-        people: [],
-        backdropCount: 0,
-        hasPoster: false,
-        technical: EmbyTechnicalInfo(
-          durationMs: 6000000,
-          size: 1073741824,
+  test(
+    'iOS textless detail poster selection filters language and ranks stably',
+    () {
+      const candidates = [
+        IosDetailPosterCandidate(
+          url: 'https://image.tmdb.org/p/en-high.jpg',
+          type: 'Primary',
+          language: 'en',
+          width: 1000,
+          height: 1500,
+          score: 9,
+        ),
+        IosDetailPosterCandidate(
+          url: 'https://image.tmdb.org/p/sentinel.jpg',
+          type: 'Primary',
+          width: 1000,
+          height: 1500,
+          score: 100000,
+        ),
+        IosDetailPosterCandidate(
+          url: 'https://image.tmdb.org/p/textless-landscape.jpg',
+          type: 'Primary',
+          width: 1500,
+          height: 1000,
+          score: 50,
+        ),
+        IosDetailPosterCandidate(
+          url: 'https://image.tmdb.org/p/textless-low.jpg',
+          type: 'Primary',
+          language: 'xx',
+          width: 1000,
+          height: 1500,
+          score: 7,
+        ),
+        IosDetailPosterCandidate(
+          url: 'https://image.tmdb.org/p/textless-best.jpg',
+          type: 'Primary',
+          width: 1000,
+          height: 1426,
+          score: 14,
+        ),
+        IosDetailPosterCandidate(
+          url: 'https://image.tmdb.org/p/backdrop.jpg',
+          type: 'Backdrop',
           width: 1920,
           height: 1080,
-          videoCodec: 'h264',
-          container: 'mkv',
+          score: 30,
         ),
-        mediaFileName: '动画电影示例 (1988) - 1080p',
-      ),
-      extraOverrides: [
-        playbackRecordProvider.overrideWith(
-          (ref, id) async => PlaybackRecord(identity: id),
+      ];
+      final selected = selectTextlessPoster(candidates);
+      expect(selected?.url, 'https://image.tmdb.org/p/textless-best.jpg');
+      expect(selectTextlessPoster(const []), isNull);
+      expect(
+        selectTextlessPoster(candidates.where((c) => c.language == 'en')),
+        isNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'iOS movie detail falls back to poster wall cover when no textless poster',
+    (tester) async {
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-cover-fallback',
+        '封面回退电影',
+        rating: 7.5,
+        genres: const ['剧情'],
+        year: 2021,
+      );
+      final coverBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      final coverPalette = const IosAmbientPalette(
+        background: Color(0xFFEFE8DC),
+        average: Color(0xFFD8CBB5),
+        isDark: false,
+        topIsDark: false,
+      );
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        coverArtwork: IosMovieArtwork(
+          bytes: coverBytes,
+          palette: coverPalette,
+          source: IosDetailPosterSource.cover,
         ),
-        videoPreferencesProvider.overrideWith(
-          (ref, id) async => (watchlist: false, favorite: false, rating: null),
+        detailBuilder: (identity) => const EmbyDetail(
+          itemId: 'movie-cover-fallback',
+          people: [],
+          backdropCount: 0,
+          hasPoster: true,
+          technical: EmbyTechnicalInfo(durationMs: 6000000),
         ),
-      ],
-    );
-    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('ios-detail-title')), findsOneWidget);
-    expect(find.text('演职人员'), findsNothing);
-    expect(find.text('剧集'), findsNothing);
-    expect(find.text('动画电影示例 (1988) - 1080p.mkv'), findsOneWidget);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
-
-
-
-  test('iOS textless detail poster selection filters language and ranks stably', () {
-    const candidates = [
-      IosDetailPosterCandidate(
-        url: 'https://image.tmdb.org/p/en-high.jpg',
-        type: 'Primary',
-        language: 'en',
-        width: 1000,
-        height: 1500,
-        score: 9,
-      ),
-      IosDetailPosterCandidate(
-        url: 'https://image.tmdb.org/p/sentinel.jpg',
-        type: 'Primary',
-        width: 1000,
-        height: 1500,
-        score: 100000,
-      ),
-      IosDetailPosterCandidate(
-        url: 'https://image.tmdb.org/p/textless-landscape.jpg',
-        type: 'Primary',
-        width: 1500,
-        height: 1000,
-        score: 50,
-      ),
-      IosDetailPosterCandidate(
-        url: 'https://image.tmdb.org/p/textless-low.jpg',
-        type: 'Primary',
-        language: 'xx',
-        width: 1000,
-        height: 1500,
-        score: 7,
-      ),
-      IosDetailPosterCandidate(
-        url: 'https://image.tmdb.org/p/textless-best.jpg',
-        type: 'Primary',
-        width: 1000,
-        height: 1426,
-        score: 14,
-      ),
-      IosDetailPosterCandidate(
-        url: 'https://image.tmdb.org/p/backdrop.jpg',
-        type: 'Backdrop',
-        width: 1920,
-        height: 1080,
-        score: 30,
-      ),
-    ];
-    final selected = selectTextlessPoster(candidates);
-    expect(selected?.url, 'https://image.tmdb.org/p/textless-best.jpg');
-    expect(selectTextlessPoster(const []), isNull);
-    expect(
-      selectTextlessPoster(candidates.where((c) => c.language == 'en')),
-      isNull,
-    );
-  });
-
-  testWidgets('iOS movie detail falls back to poster wall cover when no textless poster', (
-    tester,
-  ) async {
-    final source = _source();
-    final movie = _video(
-      source,
-      'movie-cover-fallback',
-      '封面回退电影',
-      rating: 7.5,
-      genres: const ['剧情'],
-      year: 2021,
-    );
-    final coverBytes = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-    );
-    final coverPalette = const IosAmbientPalette(
-      background: Color(0xFFEFE8DC),
-      average: Color(0xFFD8CBB5),
-      isDark: false,
-      topIsDark: false,
-    );
-    await _pumpHome(
-      tester,
-      sources: [source],
-      board: HomeRecommendation(hero: [movie]),
-      coverArtwork: IosMovieArtwork(
-        bytes: coverBytes,
-        palette: coverPalette,
-        source: IosDetailPosterSource.cover,
-      ),
-      detailBuilder: (identity) => const EmbyDetail(
-        itemId: 'movie-cover-fallback',
-        people: [],
-        backdropCount: 0,
-        hasPoster: true,
-        technical: EmbyTechnicalInfo(durationMs: 6000000),
-      ),
-      extraOverrides: [
-        playbackRecordProvider.overrideWith(
-          (ref, id) async => PlaybackRecord(identity: id),
-        ),
-        videoPreferencesProvider.overrideWith(
-          (ref, id) async => (watchlist: false, favorite: false, rating: null),
-        ),
-      ],
-    );
-    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
-    await tester.pumpAndSettle();
-    final scaffold = tester.widget<CupertinoPageScaffold>(
-      find
-          .ancestor(
-            of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
-            matching: find.byType(CupertinoPageScaffold),
-          )
-          .first,
-    );
-    expect(scaffold.backgroundColor, coverPalette.background);
-    expect(find.byKey(const ValueKey('ios-detail-hero-image')), findsOneWidget);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
-
-
-
+        extraOverrides: [
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(identity: id),
+          ),
+          videoPreferencesProvider.overrideWith(
+            (ref, id) async =>
+                (watchlist: false, favorite: false, rating: null),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      final scaffold = tester.widget<CupertinoPageScaffold>(
+        find
+            .ancestor(
+              of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+              matching: find.byType(CupertinoPageScaffold),
+            )
+            .first,
+      );
+      expect(scaffold.backgroundColor, coverPalette.background);
+      expect(
+        find.byKey(const ValueKey('ios-detail-hero-image')),
+        findsOneWidget,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('iOS home hero and detail show external platform ratings', (
     tester,
@@ -1013,66 +1799,68 @@ void main() {
     expect(find.text('91%'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
-  testWidgets('iOS home hero uses textless artwork, ambient palette and local Logo', (
-    tester,
-  ) async {
-    final source = _source();
-    final movie = _video(
-      source,
-      'movie-home-logo',
-      '首页轮播电影',
-      rating: 8.6,
-      genres: const ['动画', '冒险'],
-      overview: '一段动态主图轮播简介。',
-      year: 2024,
-    );
-    final bytes = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-    );
-    final ambient = const IosAmbientPalette(
-      background: Color(0xFF7A1118),
-      average: Color(0xFFB71C24),
-      isDark: true,
-      topIsDark: true,
-    );
-    await _pumpHome(
-      tester,
-      sources: [source],
-      board: HomeRecommendation(hero: [movie]),
-      movieArtwork: IosMovieArtwork(
-        bytes: bytes,
-        palette: ambient,
-        source: IosDetailPosterSource.embyTextless,
-      ),
-      logoBytes: bytes,
-    );
-    expect(
-      find.byKey(const ValueKey('ios-home-hero-image-0')),
-      findsOneWidget,
-    );
-    expect(find.byKey(const ValueKey('ios-hero-title-0')), findsOneWidget);
-    expect(find.byKey(const ValueKey('ios-hero-logo-0')), findsOneWidget);
-    expect(find.text('首页轮播电影'), findsNothing);
-    expect(
-      tester
-          .widgetList<Text>(find.byType(Text))
-          .any((t) => (t.textSpan?.toPlainText() ?? '').contains('8.6')),
-      isTrue,
-    );
-    final scaffold = tester.widget<CupertinoPageScaffold>(
-      find
-          .ancestor(
-            of: find.byKey(const PageStorageKey<String>('ios-home-scroll')),
-            matching: find.byType(CupertinoPageScaffold),
-          )
-          .first,
-    );
-    expect(scaffold.backgroundColor, ambient.background);
-    expect(
-      find.byKey(const ValueKey('ios-home-ambient-background')),
-      findsOneWidget,
-    );
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  testWidgets(
+    'iOS home hero uses textless artwork, ambient palette and local Logo',
+    (tester) async {
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-home-logo',
+        '首页轮播电影',
+        rating: 8.6,
+        genres: const ['动画', '冒险'],
+        overview: '一段动态主图轮播简介。',
+        year: 2024,
+      );
+      final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      final ambient = const IosAmbientPalette(
+        background: Color(0xFF7A1118),
+        average: Color(0xFFB71C24),
+        isDark: true,
+        topIsDark: true,
+      );
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        movieArtwork: IosMovieArtwork(
+          bytes: bytes,
+          palette: ambient,
+          source: IosDetailPosterSource.embyTextless,
+        ),
+        logoBytes: bytes,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-home-hero-image-0')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('ios-hero-title-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-hero-logo-0')), findsOneWidget);
+      expect(find.text('首页轮播电影'), findsNothing);
+      expect(
+        tester
+            .widgetList<Text>(find.byType(Text))
+            .any((t) => (t.textSpan?.toPlainText() ?? '').contains('8.6')),
+        isTrue,
+      );
+      final scaffold = tester.widget<CupertinoPageScaffold>(
+        find
+            .ancestor(
+              of: find.byKey(const PageStorageKey<String>('ios-home-scroll')),
+              matching: find.byType(CupertinoPageScaffold),
+            )
+            .first,
+      );
+      expect(scaffold.backgroundColor, ambient.background);
+      expect(
+        find.byKey(const ValueKey('ios-home-ambient-background')),
+        findsOneWidget,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('iOS movie detail overlays local Logo and falls back to text', (
     tester,
@@ -1118,299 +1906,305 @@ void main() {
     expect(find.text('阿基拉'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
-  testWidgets('iOS movie detail ambient palette drives background, hero image and status bar', (
-    tester,
-  ) async {
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-    final source = _source();
-    final movie = _video(
-      source,
-      'movie-ambient',
-      '动态配色电影',
-      rating: 8.0,
-      genres: const ['剧情'],
-      year: 2022,
-    );
-    final artworkBytes = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-    );
-    final ambient = IosAmbientPalette(
-      background: const Color(0xFFB81C24),
-      average: const Color(0xFFC91E27),
-      isDark: true,
-      topIsDark: true,
-    );
-    await _pumpHome(
-      tester,
-      sources: [source],
-      board: HomeRecommendation(hero: [movie]),
-      movieArtwork: IosMovieArtwork(
-        bytes: artworkBytes,
-        palette: ambient,
-      ),
-      detailBuilder: (identity) => const EmbyDetail(
-        itemId: 'movie-ambient',
-        people: [],
-        backdropCount: 0,
-        hasPoster: false,
-        technical: EmbyTechnicalInfo(durationMs: 6000000),
-      ),
-      extraOverrides: [
-        playbackRecordProvider.overrideWith(
-          (ref, id) async => PlaybackRecord(identity: id),
+  testWidgets(
+    'iOS movie detail ambient palette drives background, hero image and status bar',
+    (tester) async {
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-ambient',
+        '动态配色电影',
+        rating: 8.0,
+        genres: const ['剧情'],
+        year: 2022,
+      );
+      final artworkBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      final ambient = IosAmbientPalette(
+        background: const Color(0xFFB81C24),
+        average: const Color(0xFFC91E27),
+        isDark: true,
+        topIsDark: true,
+      );
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        movieArtwork: IosMovieArtwork(bytes: artworkBytes, palette: ambient),
+        detailBuilder: (identity) => const EmbyDetail(
+          itemId: 'movie-ambient',
+          people: [],
+          backdropCount: 0,
+          hasPoster: false,
+          technical: EmbyTechnicalInfo(durationMs: 6000000),
         ),
-        videoPreferencesProvider.overrideWith(
-          (ref, id) async => (watchlist: false, favorite: false, rating: null),
-        ),
-      ],
-    );
-    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
-    await tester.pumpAndSettle();
-    final scaffold = tester.widget<CupertinoPageScaffold>(
-      find
-          .ancestor(
-            of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
-            matching: find.byType(CupertinoPageScaffold),
-          )
-          .first,
-    );
-    expect(scaffold.backgroundColor, ambient.background);
-    expect(
-      find.byKey(const ValueKey('ios-detail-hero-image')),
-      findsOneWidget,
-    );
-    final playTrack = tester.widget<ColoredBox>(
-      find.byKey(const ValueKey('ios-detail-play-track')),
-    );
-    expect(playTrack.color, const Color(0xB8FFFFFF));
-    final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
-      find
-          .ancestor(
-            of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
-            matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
-          )
-          .first,
-    );
-    expect(region.value.statusBarIconBrightness, Brightness.light);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
-
-  testWidgets('iOS single movie detail uses VidHub layout, actions and info cards', (
-    tester,
-  ) async {
-    final source = _source();
-    final movie = _video(
-      source,
-      'movie-knight',
-      '神探蒲松龄',
-      rating: 8.7,
-      genres: const ['动作', '冒险', '家庭'],
-      overview: '隐居深山老林的蒲松龄不仅是一名文采飞扬的文学家，更是一个身怀绝技的捉妖高手。在某次珠宝盗窃案中，蒲松龄和金华县菜鸟捕快严飞结识。',
-      year: 2019,
-    );
-    final identity = movie.item.identity;
-    final record = PlaybackRecord(
-      identity: identity,
-      position: const Duration(minutes: 20),
-      duration: const Duration(minutes: 108),
-      lastPlayedAt: DateTime(2026, 1, 4),
-    );
-    final fakeActions = _FakeDetailActions();
-    final fakeShare = _FakeShareService();
-    await _pumpHome(
-      tester,
-      sources: [source],
-      board: HomeRecommendation(hero: [movie]),
-      detailBuilder: (identity) =>
-          EmbyDetail(
-
-                itemId: 'movie-knight',
-                people: [
-                  EmbyPerson(
-                    key: 'director',
-                    name: '严嘉',
-                    role: '导演',
-                    category: 'crew',
-                  ),
-                  EmbyPerson(
-                    key: 'actor',
-                    name: '成龙',
-                    role: '蒲松龄',
-                    category: 'cast',
-                  ),
-                ],
-                backdropCount: 3,
-                hasPoster: true,
-                technical: EmbyTechnicalInfo(
-                  durationMs: 6480000,
-                  size: 10737418240,
-                  width: 1920,
-                  height: 1080,
-                  videoCodec: 'h264',
-                  audioCodec: 'dts',
-                  container: 'mkv',
-                  bitrate: 13151000,
-                ),
-                overview: '隐居深山老林的蒲松龄，身怀绝技的捉妖高手。',
-                contentRating: 'PG',
-                genres: ['动作', '冒险', '家庭'],
-                firstAirDate: '2019-02-05T00:00:00Z',
-                streams: [
-                  EmbyMediaStream(
-                    type: 'video',
-                    displayTitle: '1080p H264',
-                    title: '南瓜压制@CMCT',
-                    language: 'Chinese',
-                    codec: 'h264',
-                    profile: 'High',
-                    level: 41,
-                    width: 1920,
-                    height: 1080,
-                    aspectRatio: '16:9',
-                    frameRate: 24,
-                    bitrate: 13151000,
-                    videoRange: 'SDR',
-                    bitDepth: 8,
-                    pixelFormat: 'yuv420p',
-                    refFrames: 1,
-                  ),
-                  EmbyMediaStream(
-                    type: 'audio',
-                    displayTitle: 'Chinese DTS 5.1',
-                    title: '国语',
-                    language: 'Chinese',
-                    codec: 'dts',
-                    channelLayout: '5.1',
-                    channels: 6,
-                    sampleRate: 48000,
-                    profile: 'DTS',
-                    bitrate: 1536000,
-                    isDefault: true,
-                  ),
-                  EmbyMediaStream(
-                    type: 'subtitle',
-                    displayTitle: 'Chinese ASS',
-                    language: 'Chinese',
-                    codec: 'ass',
-                    isDefault: true,
-                  ),
-                ],
-                mediaFileName: '神探蒲松龄 (2019) - 1080p.mkv',
-                ratings: [
-                  EmbyRating(source: 'imdb', value: 7.3),
-                  EmbyRating(source: 'trakt', value: 7.5),
-                  EmbyRating(
-                    source: 'rottentomatoesCritics',
-                    value: 98,
-                    percent: true,
-                  ),
-                  EmbyRating(
-                    source: 'rottentomatoesAudience',
-                    value: 76,
-                    percent: true,
-                  ),
-                ],
+        extraOverrides: [
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(identity: id),
           ),
-      extraOverrides: [
-        playbackRecordProvider.overrideWith((ref, id) async => record),
-        videoPreferencesProvider.overrideWith(
-          (ref, id) async => (watchlist: false, favorite: false, rating: null),
+          videoPreferencesProvider.overrideWith(
+            (ref, id) async =>
+                (watchlist: false, favorite: false, rating: null),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      final scaffold = tester.widget<CupertinoPageScaffold>(
+        find
+            .ancestor(
+              of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+              matching: find.byType(CupertinoPageScaffold),
+            )
+            .first,
+      );
+      expect(scaffold.backgroundColor, ambient.background);
+      expect(
+        find.byKey(const ValueKey('ios-detail-hero-image')),
+        findsOneWidget,
+      );
+      final playTrack = tester.widget<ColoredBox>(
+        find.byKey(const ValueKey('ios-detail-play-track')),
+      );
+      expect(playTrack.color, const Color(0xB8FFFFFF));
+      final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        find
+            .ancestor(
+              of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            )
+            .first,
+      );
+      expect(region.value.statusBarIconBrightness, Brightness.light);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS single movie detail uses VidHub layout, actions and info cards',
+    (tester) async {
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-knight',
+        '神探蒲松龄',
+        rating: 8.7,
+        genres: const ['动作', '冒险', '家庭'],
+        overview:
+            '隐居深山老林的蒲松龄不仅是一名文采飞扬的文学家，更是一个身怀绝技的捉妖高手。在某次珠宝盗窃案中，蒲松龄和金华县菜鸟捕快严飞结识。',
+        year: 2019,
+      );
+      final identity = movie.item.identity;
+      final record = PlaybackRecord(
+        identity: identity,
+        position: const Duration(minutes: 20),
+        duration: const Duration(minutes: 108),
+        lastPlayedAt: DateTime(2026, 1, 4),
+      );
+      final fakeActions = _FakeDetailActions();
+      final fakeShare = _FakeShareService();
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        detailBuilder: (identity) => EmbyDetail(
+          itemId: 'movie-knight',
+          people: [
+            EmbyPerson(
+              key: 'director',
+              name: '严嘉',
+              role: '导演',
+              category: 'crew',
+            ),
+            EmbyPerson(key: 'actor', name: '成龙', role: '蒲松龄', category: 'cast'),
+          ],
+          backdropCount: 3,
+          hasPoster: true,
+          technical: EmbyTechnicalInfo(
+            durationMs: 6480000,
+            size: 10737418240,
+            width: 1920,
+            height: 1080,
+            videoCodec: 'h264',
+            audioCodec: 'dts',
+            container: 'mkv',
+            bitrate: 13151000,
+          ),
+          overview: '隐居深山老林的蒲松龄，身怀绝技的捉妖高手。',
+          contentRating: 'PG',
+          genres: ['动作', '冒险', '家庭'],
+          firstAirDate: '2019-02-05T00:00:00Z',
+          streams: [
+            EmbyMediaStream(
+              type: 'video',
+              displayTitle: '1080p H264',
+              title: '南瓜压制@CMCT',
+              language: 'Chinese',
+              codec: 'h264',
+              profile: 'High',
+              level: 41,
+              width: 1920,
+              height: 1080,
+              aspectRatio: '16:9',
+              frameRate: 24,
+              bitrate: 13151000,
+              videoRange: 'SDR',
+              bitDepth: 8,
+              pixelFormat: 'yuv420p',
+              refFrames: 1,
+            ),
+            EmbyMediaStream(
+              type: 'audio',
+              displayTitle: 'Chinese DTS 5.1',
+              title: '国语',
+              language: 'Chinese',
+              codec: 'dts',
+              channelLayout: '5.1',
+              channels: 6,
+              sampleRate: 48000,
+              profile: 'DTS',
+              bitrate: 1536000,
+              isDefault: true,
+            ),
+            EmbyMediaStream(
+              type: 'subtitle',
+              displayTitle: 'Chinese ASS',
+              language: 'Chinese',
+              codec: 'ass',
+              isDefault: true,
+            ),
+          ],
+          mediaFileName: '神探蒲松龄 (2019) - 1080p.mkv',
+          ratings: [
+            EmbyRating(source: 'imdb', value: 7.3),
+            EmbyRating(source: 'trakt', value: 7.5),
+            EmbyRating(
+              source: 'rottentomatoesCritics',
+              value: 98,
+              percent: true,
+            ),
+            EmbyRating(
+              source: 'rottentomatoesAudience',
+              value: 76,
+              percent: true,
+            ),
+          ],
         ),
-        iosDetailActionsProvider.overrideWithValue(fakeActions.asActions),
-        shareTextServiceProvider.overrideWithValue(fakeShare),
-      ],
-    );
-    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
-    expect(find.byKey(const ValueKey('ios-detail-more')), findsOneWidget);
-    expect(find.byKey(const ValueKey('ios-detail-title')), findsOneWidget);
-    expect(find.text('继续播放'), findsOneWidget);
-    expect(find.text('8.7'), findsOneWidget);
-    expect(find.text('2019/2/5'), findsOneWidget);
-    expect(find.text('动作,冒险,家庭'), findsOneWidget);
-    expect(find.text('PG'), findsOneWidget);
-    expect(find.textContaining('1小时 48分钟'), findsWidgets);
-    expect(find.textContaining('10.00 GB'), findsWidgets);
-    expect(find.textContaining('1080p H264'), findsWidgets);
-    expect(find.text('简介'), findsNothing);
-    expect(find.byKey(const ValueKey('ios-detail-overview')), findsOneWidget);
-    expect(find.text('上次播放到: 20:00'), findsOneWidget);
-    final progressFill = tester.widget<FractionallySizedBox>(
-      find.byKey(const ValueKey('ios-detail-play-progress')),
-    );
-    expect(progressFill.widthFactor, closeTo(20 / 108, .001));
-    expect(find.text('IMDb'), findsOneWidget);
-    expect(find.text('7.3'), findsOneWidget);
-    expect(find.text('7.5'), findsOneWidget);
-    expect(find.text('98%'), findsOneWidget);
-    expect(find.text('76%'), findsOneWidget);
+        extraOverrides: [
+          playbackRecordProvider.overrideWith((ref, id) async => record),
+          videoPreferencesProvider.overrideWith(
+            (ref, id) async =>
+                (watchlist: false, favorite: false, rating: null),
+          ),
+          iosDetailActionsProvider.overrideWithValue(fakeActions.asActions),
+          shareTextServiceProvider.overrideWithValue(fakeShare),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-detail-more')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-detail-title')), findsOneWidget);
+      expect(find.text('继续播放'), findsOneWidget);
+      expect(find.text('8.7'), findsOneWidget);
+      expect(find.text('2019/2/5'), findsOneWidget);
+      expect(find.text('动作,冒险,家庭'), findsOneWidget);
+      expect(find.text('PG'), findsOneWidget);
+      expect(find.textContaining('1小时 48分钟'), findsWidgets);
+      expect(find.textContaining('10.00 GB'), findsWidgets);
+      expect(find.textContaining('1080p H264'), findsWidgets);
+      expect(find.text('简介'), findsNothing);
+      expect(find.byKey(const ValueKey('ios-detail-overview')), findsOneWidget);
+      expect(find.text('上次播放到: 20:00'), findsOneWidget);
+      final progressFill = tester.widget<FractionallySizedBox>(
+        find.byKey(const ValueKey('ios-detail-play-progress')),
+      );
+      expect(progressFill.widthFactor, closeTo(20 / 108, .001));
+      expect(find.text('IMDb'), findsOneWidget);
+      expect(find.text('7.3'), findsOneWidget);
+      expect(find.text('7.5'), findsOneWidget);
+      expect(find.text('98%'), findsOneWidget);
+      expect(find.text('76%'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('ios-detail-favorite')));
-    await tester.pumpAndSettle();
-    expect(fakeActions.favoriteCalls, [true]);
-    expect(find.text('已收藏'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('ios-detail-watchlist')));
-    await tester.pumpAndSettle();
-    expect(fakeActions.watchlistCalls, [true]);
-    await tester.pump(const Duration(seconds: 3));
+      await tester.tap(find.byKey(const ValueKey('ios-detail-favorite')));
+      await tester.pumpAndSettle();
+      expect(fakeActions.favoriteCalls, [true]);
+      expect(find.text('已收藏'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-detail-watchlist')));
+      await tester.pumpAndSettle();
+      expect(fakeActions.watchlistCalls, [true]);
+      await tester.pump(const Duration(seconds: 3));
 
-    final detailScroll = find.descendant(
-      of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
-      matching: find.byType(Scrollable),
-    );
-    await tester.scrollUntilVisible(
-      find.text('音视频字幕信息'),
-      240,
-      scrollable: detailScroll.first,
-    );
-    expect(find.text('演职人员'), findsOneWidget);
-    expect(find.text('剧照'), findsOneWidget);
-    expect(find.text('风格'), findsOneWidget);
-    expect(find.byKey(const ValueKey('ios-detail-cast-0')), findsOneWidget);
-    expect(find.byKey(const ValueKey('ios-detail-still-0')), findsOneWidget);
-    expect(find.text('相关影片'), findsNothing);
-    expect(find.byKey(const ValueKey('ios-detail-media-card-0')), findsOneWidget);
-    expect(find.textContaining('标题: 1080p H264'), findsOneWidget);
-    expect(find.textContaining('内嵌标题: 南瓜压制@CMCT'), findsOneWidget);
-    expect(find.textContaining('声道数: 6 ch'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('ios-detail-file-card')),
-      240,
-      scrollable: detailScroll.first,
-    );
-    expect(find.text('神探蒲松龄 (2019) - 1080p.mkv'), findsOneWidget);
+      final detailScroll = find.descendant(
+        of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('音视频字幕信息'),
+        240,
+        scrollable: detailScroll.first,
+      );
+      expect(find.text('演职人员'), findsOneWidget);
+      expect(find.text('剧照'), findsOneWidget);
+      expect(find.text('风格'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-detail-cast-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-detail-still-0')), findsOneWidget);
+      expect(find.text('相关影片'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('ios-detail-media-card-0')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('标题: 1080p H264'), findsOneWidget);
+      expect(find.textContaining('内嵌标题: 南瓜压制@CMCT'), findsOneWidget);
+      expect(find.textContaining('声道数: 6 ch'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('ios-detail-file-card')),
+        240,
+        scrollable: detailScroll.first,
+      );
+      expect(find.text('神探蒲松龄 (2019) - 1080p.mkv'), findsOneWidget);
 
-    final still = find.byKey(const ValueKey('ios-detail-still-0'));
-    await tester.ensureVisible(still);
-    await tester.pumpAndSettle();
-    await tester.tap(still);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('ios-detail-still-viewer')), findsOneWidget);
-    expect(find.text('1 / 3'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('ios-still-viewer-close')));
-    await tester.pumpAndSettle();
+      final still = find.byKey(const ValueKey('ios-detail-still-0'));
+      await tester.ensureVisible(still);
+      await tester.pumpAndSettle();
+      await tester.tap(still);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-still-viewer')),
+        findsOneWidget,
+      );
+      expect(find.text('1 / 3'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-still-viewer-close')));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('ios-detail-more-menu')), findsOneWidget);
-    expect(find.text('下载'), findsNothing);
-    expect(find.text('标记为已观看'), findsOneWidget);
-    expect(find.text('标记为未观看'), findsOneWidget);
-    expect(find.text('分享'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('ios-detail-more-watched')));
-    await tester.pumpAndSettle();
-    expect(fakeActions.watchedCalls, [true]);
-    expect(find.text('已标记为已观看'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-more-menu')),
+        findsOneWidget,
+      );
+      expect(find.text('下载'), findsNothing);
+      expect(find.text('标记为已观看'), findsOneWidget);
+      expect(find.text('标记为未观看'), findsOneWidget);
+      expect(find.text('分享'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more-watched')));
+      await tester.pumpAndSettle();
+      expect(fakeActions.watchedCalls, [true]);
+      expect(find.text('已标记为已观看'), findsWidgets);
 
-    await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('ios-detail-more-share')));
-    await tester.pumpAndSettle();
-    expect(fakeShare.texts, hasLength(1));
-    expect(fakeShare.texts.single, contains('神探蒲松龄'));
-    await tester.pump(const Duration(seconds: 3));
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more-share')));
+      await tester.pumpAndSettle();
+      expect(fakeShare.texts, hasLength(1));
+      expect(fakeShare.texts.single, contains('神探蒲松龄'));
+      await tester.pump(const Duration(seconds: 3));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('iOS single movie detail hides unavailable sections', (
     tester,
@@ -1427,15 +2221,13 @@ void main() {
       tester,
       sources: [source],
       board: HomeRecommendation(hero: [movie]),
-      detailBuilder: (identity) =>
-          EmbyDetail(
-
-                itemId: 'movie-bare',
-                people: [],
-                backdropCount: 0,
-                hasPoster: false,
-                technical: EmbyTechnicalInfo(durationMs: 6000000),
-          ),
+      detailBuilder: (identity) => EmbyDetail(
+        itemId: 'movie-bare',
+        people: [],
+        backdropCount: 0,
+        hasPoster: false,
+        technical: EmbyTechnicalInfo(durationMs: 6000000),
+      ),
       extraOverrides: [
         playbackRecordProvider.overrideWith(
           (ref, id) async => PlaybackRecord(identity: id),
@@ -1477,15 +2269,13 @@ void main() {
       tester,
       sources: [source],
       board: HomeRecommendation(hero: [movie]),
-      detailBuilder: (identity) =>
-          EmbyDetail(
-
-                itemId: 'movie-dark',
-                people: [],
-                backdropCount: 0,
-                hasPoster: false,
-                technical: EmbyTechnicalInfo(durationMs: 6000000),
-          ),
+      detailBuilder: (identity) => EmbyDetail(
+        itemId: 'movie-dark',
+        people: [],
+        backdropCount: 0,
+        hasPoster: false,
+        technical: EmbyTechnicalInfo(durationMs: 6000000),
+      ),
       extraOverrides: [
         playbackRecordProvider.overrideWith(
           (ref, id) async => PlaybackRecord(identity: id),
@@ -1527,22 +2317,27 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
 
-
 class _FakeDetailActions {
   final List<bool> favoriteCalls = [];
   final List<bool> watchlistCalls = [];
   final List<bool> watchedCalls = [];
+  final List<MediaIdentity> favoriteIds = [];
+  final List<MediaIdentity> watchlistIds = [];
+  final List<MediaIdentity> watchedIds = [];
 
   IosDetailActions get asActions => (
     markWatched: (id, watched) async {
       watchedCalls.add(watched);
+      watchedIds.add(id);
       return 0;
     },
     setFavorite: (id, favorite) async {
       favoriteCalls.add(favorite);
+      favoriteIds.add(id);
     },
     setWatchlist: (id, watchlist) async {
       watchlistCalls.add(watchlist);
+      watchlistIds.add(id);
     },
   );
 }
