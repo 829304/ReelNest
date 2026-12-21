@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../api/http_observability.dart';
 import '../storage/runtime_storage_paths.dart';
 
 /// Structured diagnostics only: callers must never pass media, URLs or messages.
@@ -85,6 +86,38 @@ class PlaybackDiagnostics {
   Future<void> close() async {
     _closed = true;
     await flush();
+  }
+
+  /// Writes only aggregate HTTP counters. Source identifiers are fixed caller
+  /// labels and must never contain URLs, credentials or media names.
+  void recordHttpTelemetry(String source, HttpTelemetrySnapshot snapshot) {
+    if (!snapshot.hasData) return;
+    _write({
+      'event': 'http_telemetry',
+      'source': source,
+      'requests': snapshot.requests,
+      'responses': snapshot.responses,
+      'newConnections': snapshot.newConnections,
+      'reusedConnections': snapshot.reusedConnections,
+      'estimatedTlsHandshakes': snapshot.estimatedTlsHandshakes,
+      'retries': snapshot.retries,
+      'cancelled': snapshot.cancelled,
+      'timeouts': snapshot.timeouts,
+      'socketFailures': snapshot.socketFailures,
+      'decodeFailures': snapshot.decodeFailures,
+      'http4xxFailures': snapshot.http4xxFailures,
+      'http5xxFailures': snapshot.http5xxFailures,
+      'otherFailures': snapshot.otherFailures,
+      'conditionalRequests': snapshot.conditionalRequests,
+      'notModified': snapshot.notModified,
+      'bytesReceived': snapshot.bytesReceived,
+      'averageConnectWaitMs': snapshot.averageConnectWaitMs,
+      'averageHeaderWaitMs': snapshot.averageHeaderWaitMs,
+      'averageFirstByteWaitMs': snapshot.averageFirstByteWaitMs,
+      'statusCodes': snapshot.statusCodes.map(
+        (key, value) => MapEntry('$key', value),
+      ),
+    });
   }
 }
 

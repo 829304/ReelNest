@@ -64,7 +64,9 @@ Future<int> verifyBrowseRecovery(
     original.fetchedAt.millisecondsSinceEpoch,
   );
   expect(await searchable(), isTrue);
-  expect(http.blocked, 1);
+  // Idempotent Emby GETs retry twice after a transport outage before
+  // returning the existing offline snapshot.
+  expect(http.blocked, 3);
   expect(http.sent, before);
   http.offline = false;
   final refreshed = await details.load(item.identity, force: true);

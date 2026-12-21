@@ -151,6 +151,8 @@ python3 scripts/macos-release.py --offline --repair-adhoc --smoke --package arm6
 
 准备完整的 Xcode，完成首次启动配置并用 `xcodebuild -version` 检查当前工具链。播放器插件通过 CocoaPods 集成，可用 `brew install cocoapods` 安装，再用 `pod --version` 确认。首次构建需要下载插件和原生播放器依赖。
 
+macOS 的 `pod install` 调用 [prepare_media.py](../apps/client/macos/prepare_media.py)，需要 Python 3、curl、tar 和 Xcode 命令行工具。脚本核验 media-kit v0.6.0 macOS universal video-full 与 FFmpeg 6.0 源码的 SHA-256，分别编译 arm64 和 x86_64 的 libavfilter，合并并重定向到包内同版本动态库。只替换工程生成的插件链接。下载和构建缓存位于 `apps/client/macos/Flutter/ephemeral/reelnest-media`，清理后首次安装需联网。`--offline` 仅控制 Pub。修改脚本后在 `apps/client/macos` 执行 `pod install`，再重建应用。
+
 在仓库根目录确认 `.fvm/flutter_sdk` 指向 [`.fvmrc`](../.fvmrc) 指定的 Flutter SDK。可按上文使用 FVM 建立链接，也可将链接指向已解压的同版本官方 SDK。以下命令通过链接直接调用 Flutter，依次解析锁定依赖、检查视口补丁并构建 Release。
 
 ```sh
@@ -196,6 +198,8 @@ sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc+
 - `.github/workflows/check.yml`：在 PR、`main`、`codex/**` 提交或手动触发时执行锁文件解析、格式检查、静态分析和测试。
 - `.github/workflows/build.yml`：在 `main` 提交或手动触发时构建 Windows、macOS、Linux Release。
 - Windows 上传完整 Release 目录；macOS/Linux 上传 tar.gz；产物保留 7 天。
+- Windows 打包脚本会检查 PE x64 头、`reelnest.exe` 与 `data/app.so`，拒绝用户数据、凭据、缓存、日志、SQLite、PDB 和临时目录，并生成同名 `.sha256` 清单。Linux 使用 `scripts/package-linux.py` 检查 64 位 little-endian ELF、可执行权限、`data/app.so`、路径逃逸和用户数据后生成 tar.gz 及 `.sha256` 清单。CI 上传归档和校验清单，但仍不等于目标系统上的人工安装验收。
+- CI 发布任务会在归档生成后执行 `scripts/windows-smoke.ps1` 和 `scripts/linux-smoke.sh`。Linux 无显示器时使用 `xvfb-run`，解压归档后启动 7 秒、请求正常退出并上传 JSON 报告。两项冒烟只覆盖启动、存活和退出，不覆盖可见 UI、媒体解码或真实来源。
 - 当前工作流不构建 iOS/Android，也不执行签名、公证、商店上传或正式发布。
 
 CI 配置存在不代表远程任务已经成功运行；具体结果以对应工作流记录为准。

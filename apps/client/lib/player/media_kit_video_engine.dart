@@ -272,7 +272,11 @@ class MediaKitVideoEngine
   }
 
   void _scheduleViewport() {
-    if (_disposed || _viewportTarget == null) return;
+    if (_disposed ||
+        _viewportTarget == null ||
+        (!_viewportReset && _viewportTarget == _viewportSubmitted)) {
+      return;
+    }
     _viewportTimer?.cancel();
     // Coalesce drag-resizes instead of reallocating a GPU texture per event.
     _viewportTimer = Timer(const Duration(milliseconds: 80), () {
@@ -1030,6 +1034,7 @@ class MediaKitVideoEngine
         return Video(
           controller: _video,
           controls: NoVideoControls,
+          pauseUponEnteringBackgroundMode: !Platform.isMacOS,
           wakelock: false,
           fit: BoxFit.fill,
         );
@@ -1044,6 +1049,13 @@ class MediaKitVideoEngine
     _loadMonitor?.cancel();
     _failureCheck?.cancel();
     _viewportTimer?.cancel();
+    _viewportTimer = null;
+    // Do not retain a last layout target or ask a closing native player to
+    // process a resize that can no longer be seen. The serialized operation is
+    // still awaited below so an already-running setSize call can finish safely.
+    _viewportTarget = null;
+    _viewportSubmitted = null;
+    _viewportReset = false;
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }

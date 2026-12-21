@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：项目文档维护者
-- 最后更新：2026-12-16
+- 最后更新：2026-12-20
 - 适用范围：Windows、macOS、Linux 第一阶段
 - 权威范围：平台实现与验证证据汇总
 - 代码范围：macOS 基于 `6c43713` 及本轮 CocoaPods 工程配置、`Podfile.lock` 和主窗口引擎启动顺序修复。12 月 13 日复核的产物还包含目录授权工作区改动。其他模块保留各自批次的验证记录。
@@ -23,18 +23,114 @@
 
 照片/相册、照片查看器、系统照片库、照片搜索和首页照片墙已按用户决定移出当前产品与三桌面端验收矩阵，不应以“未实现”计入平台缺口。三端仍需回归验证照片入口不可见、既有照片数据不被删除且不混入视频范围；影视海报、背景、演员图片及其缓存继续按视频能力验收。证据见[照片范围记录](modules/system/PHOTO_SCOPE_DECISION.zh-CN.md)。
 
+### 第 6 阶段资料、维护与设置模拟验收（2026-12-20）
+
+- 资料、维护、备份、设置和更新检查扩大模拟回归 264 项通过、1 项条件跳过、0 项失败，覆盖更新检查、TMDB 批量与前端、NFO、健康页、备份恢复、Trakt、保险库和设置。条件跳过是数据库被其他写入者持有时，恢复操作按预期拒绝覆盖。
+- TMDB 电影 Profile 闭环通过，覆盖本地匹配、loopback HTTP 详情与图片、原子保存和离线 SQLite 重开。TMDB 剧集 Profile 闭环通过，覆盖搜索、季集资料、已有单集刷新、图片落盘和离线重开。
+- 保险库 Profile 闭环通过，覆盖锁定撤销私密播放授权、关闭独立播放器窗口和再次锁定。
+- 本阶段使用隔离 fixture、loopback HTTP 和平台变体，没有使用真实 TMDB 公服凭据。备份恢复、Trakt、更新检查和健康维护页面的 macOS 可见 UI 及人工操作仍待验收。
+
+### Emby fixture 回归与图片缓存生命周期（2026-12-20）
+
+- Emby fixture 定向回归共 **150 项通过、0 项失败**，覆盖同步、离线打开、播放、字幕、画质面板、缓存、错误恢复和来源操作。测试使用隔离数据库、回环 HTTP 与合成媒体，不代表真实 Emby 服务器或真实硬件验收。
+- 首次完整运行暴露远程海报图片仍在解码时缓存开始销毁的生命周期竞态。`ScanCancelled` 原本被 Flutter 图片流当成资源错误上报，导致预期的取消路径出现噪声。现在由 `ArtworkImageStreamCompleter` 在缓存销毁后过滤该取消异常，并保留缓存存活期间真实图片错误的上报。
+- 本轮静态分析为 `No issues found`，涉及文件已通过 Dart 格式检查和 `git diff --check`。真实 Emby 的转码画质、服务端独立进度回读、4K/10-bit/HDR、断线后服务端一致性仍保持实机缺口。
+
+### Emby O2-HTTP 断线恢复边界（2026-12-20）
+
+- `emby_request_cancellation_test.dart` 使用 loopback 服务和受控 `HttpClient` 注入完成 **11 项通过**，覆盖首次 socket 断线后 GET 恢复、连接超时恢复、TLS 握手失败恢复、退避取消、连续断线后的两次重试上限、认证 POST 不重试，以及 HTTP 503 保持显式失败。
+- 每个恢复边界均断言 `HttpRequestTelemetry` 快照。断线恢复为 2 次请求、1 次响应、1 次 retry 和 1 次传输失败，连接超时有 1 次 timeout，TLS 失败进入传输失败聚合，503 有 1 次 `http5xx` 与 503 状态码且不产生 retry。该遥测只保留聚合值，不保存凭据、完整 URL、正文或媒体内容。
+- 超时和 TLS 测试只注入客户端传输异常，实际成功请求仍发送到 loopback 服务。它们用于验证重试策略和取消边界，不替代公网 TLS、代理链路或真实 Emby 服务端断线验收。
+- O2-HTTP 阶段已完成。取消、总请求超时和连续重试耗尽均有遥测断言，Emby 请求边界与浏览恢复组合回归共 **31 项通过**。真实公网服务端断线和服务端进度一致性仍是后续实机缺口，不影响 O2-HTTP 模拟阶段结项。
+- HTTP 429/5xx 不进入瞬态网络重试路径，服务端 503 保留 `EmbyError.response` 与状态码。真实公网服务端断线及恢复后的服务端进度一致性仍未验收。
+
+### 音乐模块 macOS Profile 模拟闭环（2026-12-20）
+
+- `integration_test/music_profile_test.dart` 使用隔离 fixture 和 Provider 覆盖运行 macOS Profile，**1 项通过**。覆盖远程音乐来源页面、专辑下钻、返回歌曲分区、搜索控件、已在队列歌曲播放和测试后异常检查。
+- 搜索文本过滤已由音乐 widget fixture 覆盖。macOS Profile 的系统文本注入在当前运行器中不能稳定写入 Flutter `TextField`，因此没有把这次 Profile 结果扩大解释为实体键盘搜索验收。
+- 与音乐有关的可模拟功能已完成。真实音频输出、设备切换、长时间音频播放、原生标签文件落盘仍需有声样本、设备和原生工具后再验收。
+
+### 第 8 阶段整体验收基线（2026-12-20）
+
+- 全量 Flutter fixture 回归完成，**1,609 项通过、48 项条件跳过、0 项失败**。跳过项来自本机 mpv、FFmpeg、原生标签工具、外部播放器或设备依赖，已有对应模拟路径和失败保护。
+- 全量回归覆盖本地媒体库、远程来源、播放器、首页、资料维护设置、音乐、窗口生命周期、目录监控和平台变体。`flutter analyze --no-pub lib test integration_test tool` 通过。
+- 本轮结果只覆盖可模拟范围。真实音乐输出和设备切换、NAS 服务器端事件、TMDB 公服、Emby 转码与服务端独立进度回读、Linux 原生运行、分发签名公证、干净环境安装及完整视觉对照仍保持原验收等级。
+
+### O1-SIZE 三平台体积基线（2026-12-21）
+
+- 已记录 macOS 通用 `.app` 129.70 MB（129,698,258 bytes）、arm64 ZIP 28.56 MB、x86_64 ZIP 30.27 MB，以及 Windows 便携 ZIP 37,917,144 bytes。Linux 尚无实际 Release 归档，不能由其他平台推算。
+- 当前工作区重新生成的 macOS Release 有 105 个普通文件，Mach-O universal 包含 arm64 和 x86_64。最大文件是 `App.framework/App`，32,325,712 bytes，其次是 `FlutterMacOS.framework/FlutterMacOS`，30,035,744 bytes。完整清单保存在[`macos-release-2026-12-21.json`](modules/system/size-manifests/macos-release-2026-12-21.json)。
+- `scripts/size_manifest.py` 可对 Release 目录、ZIP 和 tar.gz 输出相对路径、字节数、解压总大小、归档大小、架构、类别和最大文件列表，目录模式排除构建中间物。当前源码工程清单为 840 个文件、10,564,912 bytes，不能当作发布包大小。
+- 本阶段只完成清单盘点，没有修改资源、依赖、FFmpeg、libmpv 或归档规则。Windows/Linux 需要同一提交的实际 Release 归档后，才进入三平台低风险清理评估。
+- O1-SIZE 第一批已完成 macOS 单架构发布。当前提交的 arm64 ZIP 为 28,575,330 bytes，x86_64 ZIP 为 30,287,642 bytes，两个包均含 105 个普通文件并通过架构、签名/权限和发布包白名单检查。白名单拒绝用户数据、缓存、凭据、调试文件、构建中间物和越界符号链接。Windows/Linux 当前提交产物仍待 CI 生成。
+
+### 第 8 阶段 macOS Release 发布准备（2026-12-20）
+
+- 使用 `python3 scripts/macos-release.py --offline --repair-adhoc --smoke --package arm64 x86_64` 重新构建当前工作区。Flutter 3.47.6 与 `.fvmrc` 一致，macOS Release 产物为 129.6 MB，主程序同时包含 `x86_64` 和 `arm64`。
+- 视口回归 2 项、23 条断言通过。应用沙盒、网络访问、用户选择目录读写和应用范围书签权限均存在。`codesign --verify --deep --strict` 通过，当前签名为本机 ad hoc，TeamIdentifier 未设置。
+- 隔离副本启动冒烟两轮均通过。副本保持运行 7 秒后正常终止，未打开用户正式应用。AOT `App.framework/App` 与正式构建一致。
+- 单架构发布包已生成并通过解压后的签名及架构检查。`ReelNest-macos-arm64.zip` 为 28.56 MB，SHA-256 为 `0ebd61c189c6cd02623aad5e2cf9a2da0f822e4650e4136b1ea75530bf4f7f3b`。`ReelNest-macos-x86_64.zip` 为 30.27 MB，SHA-256 为 `3c2dd17c6611ca82f45ba9e56034af40883d91f41de8f747a9dc7f6535d064d5`。
+- 两个压缩包均只包含 `ReelNest.app` 运行内容，未发现 `userdata`、`log`、`cache`、`temp`、凭据、SQLite 或 PDB 文件。发布脚本对每个 Mach-O 文件检查了目标架构。
+- 构建输出包含已知非阻断警告，包括 `file_selector_macos` 使用已弃用的 `allowedFileTypes`、media_kit 头文件的 `objc_ownership` 提示、Flutter Assemble 每次运行脚本以及插件暂不支持 Swift Package Manager。这些警告未导致构建或冒烟失败，后续可单独升级依赖处理。
+- 本轮仍不是正式分发验收。ad hoc 签名、未设置 TeamIdentifier、未公证、未在干净用户环境安装及未验证升级/回滚，不能作为公开发布包。
+
+### 第 8 阶段 Windows/Linux 发布校验脚本与 CI（2026-12-20）
+
+- Windows `scripts/package-windows.ps1` 已补充 PE x64 头检查、运行时白名单和用户数据保护。脚本要求 `reelnest.exe` 与 `data/app.so`，拒绝 `userdata`、凭据、缓存、日志、临时目录、SQLite 和 PDB，并生成 ZIP 的 SHA-256 清单。
+- Linux 新增 `scripts/package-linux.py`。脚本检查 `reelnest` 是 64 位 little-endian x86_64 ELF、具备用户执行权限，检查 `data/app.so`、禁止用户数据/凭据/缓存/日志/临时目录/SQLite/PDB，并拒绝指向包外的符号链接。通过后生成 `reelnest-linux-x64.tar.gz` 与 `.sha256`。
+- `.github/workflows/build.yml` 已改为调用 Linux 校验脚本，并让 Windows/Linux/macOS 构建任务同时上传归档和同名 SHA-256 清单。CI 配置和脚本静态检查完成，不能据此宣称 Windows/Linux 原生构建或安装验收已通过。
+
+### 第 8 阶段 CI 运行记录核对（2026-12-20）
+
+- 公开 Actions 记录中的最近一次成功检查为 [Client checks #35](https://github.com/829304/ReelNest/actions/runs/49570356993)，提交 `c92e124`，运行时长 6 分 49 秒。该记录是旧版 `check.yml`，不包含本轮 Windows/Linux/macOS 发布归档。
+- 随后的 [Client checks #36](https://github.com/829304/ReelNest/actions/runs/49815035373) 于 `4f907ed` 失败，GitHub 注释显示 **1,591 项通过、1 项失败、53 项跳过**，另有 checkout action 的 Node.js 20 弃用警告。该失败记录不能作为当前工作区发布脚本的结果。
+- `Platform builds` 在当前公开历史中没有可引用的本轮运行记录。已将 `build.yml` 的 push 分支扩展为 `main` 和 `codex/**`，后续推送到受控分支或手动触发后，才会生成三端归档和 SHA-256 结果。
+- 本轮已完成 CI 配置静态检查、Linux 正负 fixture、Python 编译和工作流 YAML 解析。Windows/Linux 安装包启动冒烟仍需对应 CI runner 或实体系统，当前不能标记为 V4/V5。
+- Windows 和 Linux 的安装包启动冒烟已接入 `build.yml`。Windows 调用现有 `windows-smoke.ps1`，Linux 解压归档后调用 `linux-smoke.sh`，无显示器时使用 Xvfb，两端均上传 JSON 启动报告。脚本接线已完成，实际报告需下一次 CI 运行产生。
+
 ## 当前总览
+
+### M3-1 访达打开视频（2026-12-19）
+
+- Apple Silicon 本机通过访达“打开方式 → 其他”指定应用，未更改默认关联。Profile 验证冷启动与运行中换片。修复后使用独立标识的 Release 副本，核对权限和 AOT 哈希一致。完成引导并退出后，冷启动打开 sample.mkv，画面显示 3/24 秒。运行中打开 sample_副本.mkv，标题更新，暂停在 4/24 秒。
+- 仅对临时 Retry31.mkv 取消读取权限。尝试打开后原片仍暂停在 4 秒。恢复同一 inode 的权限并重新选取，窗口菜单中有主窗和一个播放器，切到播放器看到 Retry31 画面从 1 秒推进到 2 秒。首轮未捕捉到拒读提示，恢复时曾需手动切窗。复验结果见下。未调整系统隐私权限。
+- 原生 XCTest 复现原片移走、原路径放置替代文件后旧书签仍被接受。临时授权现在拒绝失效或路径不符的书签。5 项 RunnerTests 通过，含损坏书签、同名替换和重新选择恢复。正式 Release 129.6 MB，arm64 与 x86_64，签名、沙盒及 7 秒隔离启动通过。
+
+#### M3-1 窗口复验（2026-12-19）
+
+- 使用独立签名 Release 副本（AOT SHA-256 前缀 `b57bf5da3765`），通过 NSWorkspace 投递文件。已预先设为不可读的文件触发系统打开失败，不能据此判断应用内提示是否工作。改为先用不支持的格式触发面板，系统确认交付第二个视频后收回临时样本读取权限，再关闭首个面板。播放器显示“无法获取视频文件的临时读取权限，请重新选择文件。”，关闭后仍为原片。
+- 最小化播放器，仅主窗可见。恢复测试文件权限并重新打开，系统窗口列表确认原播放器窗口编号未变且排在主窗前。界面读到新片名和 8/24 秒，无需手动切窗。副本已退出。此轮使用系统文档打开接口，前一轮直接操作访达菜单。
+
+### M3-2 移动盘与目录授权恢复（2026-12-19）
+
+- 原生 RunnerTests 6 项和 Flutter 定向回归 24 项通过，严格静态分析通过。覆盖缺少或错配预期身份、损坏书签、跨引擎恢复和窗口错误反馈。
+- macOS Debug 运行 [目录迁移集成测试](../apps/client/integration_test/macos_directory_relocation_test.dart)，1 个业务用例通过。临时库使用真实书签，模拟目录消失、同路径同名替换和原目录返回，验证拒绝扫描和播放路径解析、保留索引、原目录恢复可读及显式重新定位。驱动退出码 0，仍提示未检测到 integration_test 插件。未解码占位文件。
+- 使用独立 Release 副本通过系统目录选择器接入卷 A 的 `Films`，扫描到 1 个视频。卸载卷 A 后，应用显示来源离线，扫描提示“所选媒体源不可访问”，原索引和授权书签仍保留。再将内容不同的卷 B 挂载到同一路径，原生探针得到不同的卷 UUID，隔离副本 SQLite 仍保存卷 A 身份，因此没有自动接受同名目录。卷 B 仅完成身份和数据库核对，未在 UI 中执行重新定位。
+- 单独提取当前原生 identity 方法，用两个临时 HFS+ 映像在同一挂载点依次挂载 A、卸载、挂载 B、卸载、重挂 A。两目录 inode 均为 18，卷 UUID 不同，卸载期间无身份，重挂 A 恢复原身份。已卸载测试映像。当前机器没有可供操作的外接实体物理盘，实体拔插和真实系统选择器重新授权仍待验收。
 
 ### macOS 文件打开、网络设备与隐藏属性
 
 - `macos_media_entry_test.dart`、`network_device_ui_test.dart`、`hidden_file_scan_test.dart` 和 `local_incremental_scan_test.dart` 合计 22 项通过，1 项 Windows 专用测试跳过。完整静态分析通过。
-- Finder 使用模拟通道验证冷启动、连续打开、书签传递及失败后继续处理。SMB 模拟挂载结果，使用临时目录验证子目录限制和链接越界，弹窗测试覆盖取消后重试和单次保存为已挂载 NAS。真实 Finder 调度和 NAS 挂载、重连待验。
+### M3-2 目录监控与文件变更扫描（2026-12-20）
+
+- macOS 本地目录继续使用递归 `Directory.watch`，已挂载 NAS 改为逐目录监听，避免部分 SMB 挂载遗漏嵌套事件。文件新增、修改、移动和子目录创建会进入增量扫描队列，结构变化会升级为完整扫描。
+- 根目录被移走或监听流结束时只请求受保护的完整扫描。扫描失败会保留现有索引，周期扫描在来源恢复可达后重新建立监听并继续扫描。监听关闭后不会再提交事件。
+- 真实文件系统回归和自动扫描回归共 11 项通过，覆盖嵌套文件变化、子目录监听刷新、根目录移除、监听关闭、事件去抖、完整扫描覆盖增量路径、离线来源暂停、恢复后重新安装监听和 80 个嵌套文件的连续变更。
+- 2026-12-20 在独立 HFS+ 临时卷上运行 45 秒耐久测试，持续写入 80 毫秒间隔的文件变更，并反复创建删除临时目录。监听无错误，收到增量事件，根目录移走后产生完整扫描事件，测试通过。该卷用于验证 macOS 文件事件路径，不代表真实 SMB 网络传输结果。
+
+### M3-2 SMB/NAS 挂载与失效恢复（2026-12-20）
+
+- macOS SMB 入口继续使用 `NetFSMountURLSync`，挂载结果先经过路径和目录类型校验，再允许选择共享内目录。选择器取消、挂载根目录消失、选择文件或符号链接越界都会转换为安全的来源错误，不把底层路径或账号信息显示给用户。
+- 已挂载 NAS 作为 `mountedNas` 来源保存安全目录书签。断开后可达性变为离线，扫描被拒绝并保留原索引。来源操作继续提供“重新定位”，重新选择目录后沿用原来源 ID 并重新建立授权。
+- macOS 定向回归 10 项通过，覆盖 SMB 地址解析、共享子目录限制、符号链接越界、取消后重试、挂载失败、选择文件、根目录断开以及离线来源的重新挂载入口。当前机器没有真实 SMB/NAS 服务器，系统级 `NetFSMountURLSync` 登录失败、网络抖动、服务器端文件变更和真实重连仍待实服验收。
+
+- Finder 使用模拟通道验证冷启动、连续打开、书签传递及失败后继续处理。M3-1 新增 macOS 原生回归，对照原版 AppState.playExternalFiles，每次请求只取首个文件，连续请求按序入队并分别保留安全书签。Flutter 侧继续串行消费事件，失败项不会阻塞后续文件，播放器入口沿用现有独立窗口复用。SMB 模拟挂载结果，使用临时目录验证子目录限制和链接越界，弹窗测试覆盖取消后重试和单次保存为已挂载 NAS。Finder 实测见上。NAS 挂载、重连待验。
 - 使用 `chflags hidden` 设置临时文件和目录，验证全量与增量扫描、关闭过滤后重新入库。目录授权已有卷 UUID 与目录 inode 校验，移动盘换卷仍需实测。
 - `python3 scripts/macos-release.py --offline --repair-adhoc --smoke` 构建 120.3 MB Release，包含 x86_64 与 arm64，签名与权限检查通过，隔离副本运行 7 秒后正常退出。主程序 SHA-256 为 `dbbce5790435016bdf2cc7b484af02053c5ec0009281069ad0ea2ad6bf5acf8b`，App.framework/App 为 `6f96a31ec45446dcfeafa2d5c7e28b8df45e733129bda7468bd21e5dcd0a643e`。
 
 ### macOS 项目精简第 6–9 项（2026-12-14）
 
-R1–R8 首轮已完成。当前最新证据为全量回归 1,552 通过、49 跳过、0 失败，macOS Release 120.2 MB，双架构、签名、沙盒和隔离启动通过。
+R1–R8 首轮已完成。本节记录首轮精简批次的历史证据。当前整体验收基线见上方第 8 阶段记录。
 
 - 按前五项完成后的工作区快照统计，`apps/client/lib` 中所有 Dart 文件从 106,898 行降至 106,271 行，含新增文件。公共 UI 减少 463 行，平台接口减少 2 行，播放器减少 165 行，远程响应读取增加 3 行。职责分工见[项目结构](ARCHITECTURE.zh-CN.md)。
 - 全量 Flutter 测试 1,555 通过、49 条件跳过、0 失败，新增 8,192 字节错误响应分类边界测试。严格静态分析通过，671 个 Dart 文件格式检查通过。
@@ -48,6 +144,28 @@ R1–R8 首轮已完成。当前最新证据为全量回归 1,552 通过、49 �
 - 从仓库根目录运行 `python3 scripts/macos-release.py --offline --repair-adhoc --smoke`。Flutter 3.47.6 构建 Release 0.1.0，主程序包含 x86_64 与 arm64。视口补丁 2 项测试、23 条断言通过。应用标识、签名和沙盒权限检查通过。独立 QA 标识的临时副本启动后存活 7 秒并正常退出。
 - 主程序 SHA-256 为 `e7a0e8ebfb7c35900f1b93cb2d78e23e91a5dae4e4e3227d23f8039c9b89e0d7`，App.framework/App 为 `aaf152ace16c58fb443606397fc30363f76864255717a4f8a670cc00a81763fd`。本轮未复验 Windows、Linux、真实服务器、界面操作或发行签名与公证。
 
+### M2-8-8 macOS Release 综合验收（历史记录）
+
+### M2-8-9 macOS 原生兼容性与播放稳定性修复
+
+- macOS `Video` 控制器关闭后台自动暂停，播放器独立窗口隐藏、主窗口最小化或同时移出屏幕后继续推进播放，恢复时进度和 SQLite 检查点一致。双窗同时隐藏的 Release 变体通过，15 次进度采样持续推进。
+- `AppDelegate` 仅在主窗口真正执行 `close()` 后允许最后窗口退出。播放器引擎关闭先解除 Flutter 内容控制器，再等待 media_kit 的延迟销毁窗口，避免关闭时提前销毁通道。
+- 预览解码器在初始播放重启后发起比例 seek，并等待 seek 事件再读取截图，黑帧回退用例连续 8 次独立进程通过。BMP、TIFF、Y4M 与 URL 无扩展名视频原生回归通过。
+- 字幕位置整数编码兼容 mpv 0.36，自动去隔行在 Flag 类型的 macOS mpv 上使用独立 `bwdif` 阶段，已保留其他视频滤镜。字幕、锐化、显示和封面定向原生回归通过。
+- macOS CocoaPods 生成阶段由 `macos/prepare_media.py` 核验并缓存 media-kit v0.6.0 `video-full` 与 FFmpeg 6.0 源码，构建双架构 LGPL `libavfilter`，不改 Pub 缓存。70 项原生定向回归通过，9 项条件跳过。
+- Profile 混合来源回环通过，Emby→本地→Emby 的 8 秒、6 秒、8 秒续播断点分别保存到 13 秒、11 秒和 14.25 秒，5 轮窗口复用通过。系统仍输出一次 Flutter dead channel、Resize timed out 和帧时间回退日志，它们来自 Flutter/macOS 引擎在窗口销毁与重排期间的诊断，未影响验收结果。
+- 该历史批次的全量 Flutter 回归为 1,604 项通过、48 项条件跳过、1 项 MusicBrainz 限速计时断言失败。该测试随后单独复跑为 12 项全部通过，失败属于机器调度造成的偶发 15 毫秒误差，音乐限速实现未修改。当前全量结果见上方第 8 阶段基线。
+- macOS 实体交互验收通过。Release 窗口使用实体鼠标打开媒体源页，实体键盘切换焦点并触发添加媒体源操作。辅助功能树包含首页、视频、媒体源、仪表盘、设置、添加媒体源、扫描全部和窗口控制等可操作节点。Flutter 语义树回归 45 项通过，播放器语义树 3 项通过，原生键盘快捷键 GPU/SW 两种路径 2 项通过。当前记录覆盖 AX 节点和焦点顺序，VoiceOver 朗读暂不纳入当前验收范围。
+- macOS 长时间播放验收通过 60 秒版本。12 个 5 秒检查点从 6 秒推进到 61 秒，主窗口恢复发生在 20 秒，恢复后播放继续，SQLite 检查点持续更新。RSS 从基线约 462 MB 回落到 102 MB，关窗后降至约 70 MB，播放器窗口回收通过。测试内部报告 `Release checks: 3, passed=true`。150 秒版本首次起播时在就绪窗口内保持暂停，未进入采样，未作为通过证据。
+
+- 搜索焦点修复后重新执行全量回归、严格静态分析和 7 个 Dart 文件格式检查。正式入口 `lib/main.dart` 经 `python3 scripts/macos-release.py --offline --repair-adhoc --smoke` 构建 0.1.0，120.5 MB，x86_64 与 arm64。视口补丁 2 项测试共 23 条断言、签名、沙盒检查通过，独立副本启动 7 秒后正常退出。主程序 SHA-256 为 `2f29ed446e52d437175fe7ecc20b49e3d885587aa773009375fd0203a27842cc`，App.framework/App 为 `cea024ccc10b942dcb9a9366e63aed5aa9f1f7a07abdde188f6ae15006266b66`。
+- 默认 Flutter 全量回归 1,605 项通过、48 项条件跳过、0 项失败。以下原生扩展结果单列，包含与默认回归重复的测试。
+- Release 测试入口为 `integration_test/macos_home_release.dart`，构建参数为 `--release --no-pub --dart-define=REELNEST_CLOSE_ONLY=true --dart-define=REELNEST_HIDE_PLAYER=true --dart-define=REELNEST_PLAY_SECONDS=75`。在临时副本中替换应用标识、保留沙盒权限并核对 AOT 哈希，直接运行副本。验收要求进程退出码 0 且出现 `Release checks: 3, passed=true`。测试后必须用正式入口重建。
+- 三组通过。首页覆盖编排保存、恢复默认、重新开库、集合发布与删除、窗口缩放及模拟触控板。独立播放器使用临时无声 AVI，主窗最小化、播放器隐藏 65 秒，恢复后继续 10 秒。每 5 秒采样一次，15 次均在播放且时钟推进，收到 15 次进度通知，恢复时页面与 SQLite 一致。关窗 16 秒后子窗已移除。另跑 3 轮开关播放器，主窗缩放与设置、媒体源、仪表盘、首页导航均通过。
+- 首次试验对两个窗口都执行 `orderOut`，应用在第一次采样前以 0 退出。该问题已在 M2-8-9 修复并用双窗同时隐藏变体复验。通过轮仍记录 Flutter 引擎的失效通道、帧时间回退和缩放超时提示，未影响播放、恢复或关窗断言。更长时间后台复验仍属于后续范围，VoiceOver 朗读暂不验收。
+- Profile 回环混合播放首轮在本地续播 7 秒处停住，状态为已暂停、无错误，未进入关窗。该问题已在 M2-8-9 通过关闭 macOS 后台自动暂停及预览首帧时序修复。后续 Emby / 本地 / Emby 分别从 8 / 6 / 8 秒续播，保存到 13 / 11 / 14.25 秒。5 轮窗口复用、503 恢复、断流 5 次后保留 11.5 秒断点并重开通过。
+- M2-8-8 额外启用 19 个测试文件时曾记录 59 通过、9 跳过、11 失败。M2-8-9 使用工程实际打包的运行库复测，70 项原生定向回归通过、9 项按条件跳过。音乐输出仍保留在音乐专项范围。
+
 ### M2-8-7 单来源故障与恢复
 
 - 严格静态分析及 11 个测试文件的 226 项定向回归通过，覆盖推荐重试期间的连续点击、超时、401、503、请求取消及异常响应。
@@ -55,14 +173,16 @@ R1–R8 首轮已完成。当前最新证据为全量回归 1,552 通过、49 �
 - 回环 HTTP 首屏首次返回 503，400 毫秒内共 1 次请求，手动重试后共 2 次，搜索从空结果更新为命中 1 项。再次读取首屏复用已有索引，完整扫描时间仍为空。
 - 测试客户端在建立或复用连接前拦截一次详情请求。离线时保留缓存时间和搜索命中，恢复后共发起两次请求，分别刷新详情和首屏。
 - macOS Profile 回环播放通过 503 恢复、混合来源续播及 5 轮窗口操作。24 秒视频被中断 5 次，播放器在 11.5 秒报告错误并保留未看完状态。重开位置与断点相差不超过 1 秒，播放时钟继续前进。
-- 实服用例与回环共用浏览恢复断言。本机正式应用的 Emby 来源列表为空，实服用例在配置检查处停止。实服断网与播放恢复仍待验。
+- 正式应用未配置 Emby 来源，保存登录的集成用例停在配置检查。另用临时账号、内存凭据和内存 SQLite 运行独立 macOS Profile 验证。实服返回 11 个媒体库，电影首屏 60 项。客户端拦截一次强制详情刷新，缓存时间保持，首页搜索仍命中。恢复后两次请求分别刷新详情和首屏，搜索仍命中，完整扫描时间为空。
+- 实服原画经测试进程的本机回环转发给 MediaKitVideoEngine。首个有效时钟为 12.000 秒，转发 14,257,603 字节后切断该连接。播放器在 13.695 秒报告错误且未标记播放完成。测试程序用 PlaybackRepository 保存断点，再模拟离线准备播放失败，回读仍为 13.695 秒、未看完。恢复后直接连接实服，首个有效时钟为 13.695 秒，继续播放至 16.724 秒。两次 open 返回时的瞬时时钟均为 0，位置比对使用首次有效读数。
+- 实服测试由临时程序驱动引擎与本地记录，未调用服务器观看进度上报。独立窗口及 PlaybackSession 的自动保存、重开路径由上面的回环测试覆盖。
 
 ### M2-8-6 首页输入、缩放与无障碍（2026-12-17）
 
 - 首页轮播和横向条带在内部控件获得焦点时暂停自动切换。轮播指示点可聚焦，语义树包含推荐序号、按钮与选中状态。影片卡片复用菜单键和 Shift+F10 入口，组件回归验证菜单键打开、Esc 返回原卡片且没有触发播放。
 - 1088×720、200% 字号下复现推荐内容与运行状态卡纵向溢出。调整轮播高度、状态卡布局和健康度圆环大小后通过组件回归。滚轮测试覆盖水平累计、惯性取消、纵向页面滚动，模拟触控板平移检查切换推荐时页面位置保持。
 - macOS Profile 的 `integration_test/home_collections_test.dart` 使用与应用一致的浮动通知作用域，模拟触控板横移，并从 1280×800 缩至 1088×720，继续验证编排、集合和通知关闭。单独显示通知时未触发警告。鼠标移出媒体卡片时，原阴影淡出路径两次各出现 9 条 `SetInheritedOpacity` 警告。改用阴影颜色透明度动画后，诊断运行和移除诊断日志后的复测均通过，均为 0 条。
-- 严格静态分析、154 项定向回归通过。实体键鼠、触控板惯性和 VoiceOver 朗读与操作待验。
+- 严格静态分析、154 项定向回归通过。该历史批次尚未覆盖实体输入，VoiceOver 朗读也不属于当前验收范围。
 
 ### M2-8-5 首页编排与集合
 
@@ -353,7 +473,7 @@ macOS Apple Silicon Profile 使用同一份数据库快照，窗口 1280 × 850�
 
 | 能力 | Windows | macOS | Linux | 主要证据与缺口 |
 |---|---|---|---|---|
-| Flutter Release 构建与启动 | ✅ V4 | ✅ V4 | ⬜ | Windows 条目入口/系列任务批次通过。[macOS 2026-12-12 构建与启动记录](#macos-release-构建与启动2026-12-12)覆盖 Apple Silicon 主窗口。Linux 原生构建和运行待验。 |
+| Flutter Release 构建与启动 | ✅ V4 | ✅ V4 | ⬜ | Windows 条目入口/系列任务批次通过。[macOS Release 发布准备](#第-8-阶段-macos-release-发布准备2026-12-20)覆盖双架构应用和隔离启动。Linux CI 已接入 Release 归档校验脚本，但尚无 Linux 原生构建运行证据。 |
 | Windows 绿色便携存储布局 | ✅ V5 | 不适用 | 不适用 | 全量 731+6、analyze、289 文件 format、diff-check 通过；Profile 原生 portable_runtime 1 项通过。Release 39.2 秒成功；不同 cwd 五秒 smoke 两次单次 WM_CLOSE 正常退出，最新 15:15:41 +08:00。新库 sources/media/credential files 均为 0，日志落 exe/log，cwd 空、旧 Local 缓存未重建。ZIP 37,917,144 字节/37 entries，含 exe 与 `data/app.so`，排除四数据目录和 PDB。Roaming 旧 518 字节 `.dat` hash/size 未被新版改写，需用户手动删除；macOS/Linux 不据此宣称便携 |
 | 内嵌章节片头片尾候选与审核 | ◐ V2/V4 | ◐ V0 | ◐ V0 | 单项/系列生成、原版条目入口、任务中心、采用/忽略及取消/失败保护通过 Dart/组件回归，Windows Release/启动通过；未单独启用 native 用例，不代表真实 Emby、可见窗口或三端视觉已验收，见[当前批次](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md#当前批次检测入口系列批量分析与任务中心2026-10-15) |
 | 桌面外壳、导航与主题 | ◐ V2/V4 | 🧪 V2 | 🧪 V2 | 最新侧栏 hover 修复有 45 项导航/鼠标/键盘及平台变体回归和 Windows 启动冒烟；macOS/Linux 变体不是原生运行，完整原版视觉对照未完成，见[Emby 导航验收](modules/emby/EMBY_NAVIGATION.zh-CN.md#2026-10-14侧栏菜单悬浮点击残影修复) |
@@ -364,21 +484,22 @@ macOS Apple Silicon Profile 使用同一份数据库快照，窗口 1280 × 850�
 | 字幕、音轨与基础播放设置 | ✅ V5 | 🧪 V2 | 🧪 V2 | Windows 原生轨道、字幕、倍速/变调和防休眠接口有历史验证；其他平台待原生验证 |
 | 章节、书签、循环与逐帧 | ◐ V2/V5 | ◐ V0 | ◐ V0 | Windows 组件回归及真实 libmpv 章节、循环、逐帧通过，见[高级播放记录](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md)；实体键鼠、真实转码和其他平台原生待验收 |
 | 手动片头/片尾标记与跳过 | ◐ V2/V5 | ⬜ | ⬜ | Windows 组件回归、真实 mpv session 专项、全量测试、Release 和启动检查通过；未验证可见原生播放器窗口、真实 Emby、实体键鼠或 macOS/Linux，见[当前批次记录](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md#当前批次片头片尾手动标记与跳过代码与-windows-自动化验证完成) |
-| 播放器窗口 chrome 与控制栏 | ◐ V2/V4 | ◐ V0 | ◐ V0 | P1-A 的剩余时间、锁定和播放信息有 62 项定向回归及 Windows Release/smoke；未重跑全量，616+2 是修改前基线。真实 Emby、可见窗口与 macOS/Linux 原生/目视验收待完成，见[高级播放验证记录](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md) |
-| 播放器迷你窗与置顶 | ◐ V2/V4 | ◐ V0 | ◐ V0 | P1-B 代码与 Windows 自动化完成，7 文件 66 项、全量 620+2、Release 和 smoke 通过；Windows smoke 不含迷你窗可见交互验收，macOS/Linux 原生实机仍待，见[高级播放验证记录](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md) |
+| 播放器窗口 chrome 与控制栏 | ◐ V2/V4 | ◐ V2/V5 | ◐ V0 | P1-A 的剩余时间、锁定和播放信息有定向回归及 Windows Release/smoke。macOS Profile 原生窗口、控制栏、实时统计和显示设置集成已通过，真实 Emby 转码、完整可见 UI 对照和 Linux 原生仍待，见[高级播放验证记录](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md) |
+| 播放器迷你窗与置顶 | ◐ V2/V4 | ◐ V2/V5 | ◐ V0 | P1-B 代码与 Windows 自动化完成。macOS Profile 已覆盖独立窗口生命周期、置顶/全屏互斥和关窗恢复，真实可见迷你窗交互、完整视觉对照和 Linux 原生仍待，见[高级播放验证记录](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md) |
 | 播放器时间轴预览图 | ◐ V2/V5 | ◐ V0 | ◐ V0 | P1-C 自动化通过：全量 643+3、专项时间轴/语义树及 Windows native 抽帧 1 项通过；Windows Release/smoke 通过，但未做真实可见窗口视觉验收。macOS/Linux 无原生验收；真实 Emby 待完成，见[高级播放验证记录](modules/playback/PLAYER_PRECISION_BACKEND.zh-CN.md#播放器-p1-c时间轴预览图2026-10-15) |
 | 播放器关窗后主窗口交互 | ◐ V2/V5 | ◐ V5 | ⬜ | 已修复 paused listener 关闭等待环及主/子窗口关闭协调；source/close 定向 24 项、全量 723+6、analyze、281 文件格式和 diff-check 通过。Windows Release 与单次 WM_CLOSE smoke 通过，日志耗时 234 ms。macOS [三轮 Profile 关窗回归](#macos-本地媒体库-release-复核2026-12-13)通过，活跃任务与 Linux 实机待验。 |
-| Emby 登录、选库与会话 | ◐ V2 | ◐ V5 | 🧪 V2 | macOS 原生钥匙串保存、恢复、重登、删除已验证。真实服务器登录待验。 |
-| Emby 同步、浏览与详情 | ◐ V2/V5 | ◐ V5 | 🧪 V2 | Windows、macOS 原生套件使用模拟 Emby，真实服务器与大库仍待验。 |
-| Emby 播放、字幕与状态写回 | ◐ V5 | ◐ V5 | 🧪 V2 | Windows、macOS 验证模拟服务与真实 mpv，真实服务器写回待 V6。 |
+| Emby 登录、选库与会话 | ◐ V2 | ✅ V6 | 🧪 V2 | macOS 使用独立 Release 副本连接真实临时服务器，登录、选库和 49 项目录同步成功。 |
+| Emby 同步、浏览与详情 | ◐ V2/V5 | ✅ V6 | 🧪 V2 | 真实临时服务器目录显示 49 个条目，详情页和剧集条目可打开。首次同步期间仍显示进行中。 |
+| Emby 播放、字幕与状态写回 | ◐ V5 | ◐ V6 | 🧪 V2 | macOS 真实条目进入独立播放器，暂停/恢复、字幕开关、全屏和输入速率显示通过。4K 条目详情可见但播放阶段出现视频安全连接失败。当前账号未出现转码画质菜单，服务端进度写回尚未单独确认。 |
 | Emby 图片/视频缓存与离线 | ◐ V2/V5 | ◐ V5 | 🧪 V2 | Windows、macOS 已覆盖生成样本和离线打开，长片、HDR、大文件和真实网络待验。 |
+| 独立音乐模块 | ◐ V2/V5 | 🧪 V2 | 🧪 V2 | 音乐 fixture 定向回归 62 项通过、15 项条件跳过。已覆盖本地与 Emby 浏览、搜索、专辑/艺人下钻、队列、随机播放、电台、续播、输出设置、歌词入口、资料补全和标签写回保护。缺少真实有声样本、统一音频设备及本机 mpv/FFmpeg 时，真实声音输出、设备切换、长播和原生标签落盘保持未验收。 |
 | 首页 H1 与 H2 推荐 | ◐ V2/V4 | ◐ V5 | 🧪 V2 | macOS M2-5、M2-6 已测真实海报滚动、推荐播放与续播。轮播、焦点及滚动恢复待实机复核。 |
 | 首页跨来源视频搜索 | ◐ V2/V4 | ◐ V5 | 🧪 V2 | macOS M2-5、M2-6 已测真实 Emby 大库搜索、同名本地与远程影片的详情播放和重启续播。M2-8-4 已对照当前区域的本地化排序。待验实体输入、其他区域与断网恢复。 |
 | 首页运行状态 | ◐ V2/V4 | 🧪 V2 | 🧪 V2 | 被动状态读取及三平台布局变体通过。待验实际操作与跳转，见[运行状态](modules/home/HOME_RUNTIME_STATUS.zh-CN.md)。 |
 | 首页编排 | ◐ V2/V4 | ◐ V5 | 🧪 V2 | macOS Profile 隐藏、重新开库、恢复、重置与集合发布删除通过。实体拖动与无障碍待验，见[编排记录](modules/home/HOME_LAYOUT_EDITOR.zh-CN.md)。 |
 | 视频健康评分 | ◐ V2/V4 | 🧪 V2 | 🧪 V2 | 公式、忽略/恢复、范围隔离、Emby 选库完整性及三平台浅深色组件验证通过；依赖与原生缺口见[评分记录](modules/system/HEALTH_SCORE.zh-CN.md) |
 | 原版完整 UI 对照 | ⬜ V7 | ⬜ V7 | ⬜ V7 | 所有模块均需固定数据、窗口、缩放和交互对照，组件参数测试不能替代 |
-| 安装、签名与发布 | ⬜ | ◐ | ⬜ | macOS 已校验本机 ad hoc 签名。安装包、分发签名、公证、升级和回滚仍待验收。 |
+| 安装、签名与发布 | ⬜ | ◐ V3/V4 | ⬜ | macOS 双架构 129.6 MB Release、ad hoc 签名、沙盒权限、隔离启动和 arm64/x86_64 ZIP 内容校验已通过。分发签名、公证、干净环境安装、升级和回滚仍待验收。 |
 
 ## 跨平台自动化的解释
 
@@ -404,7 +525,7 @@ CI 中声明某个平台构建也不能自动视为该平台已验证；只有�
 
 ### macOS
 
-- Finder 文件打开、macOS SMB 挂载和原生隐藏标记已接入，需在 Release 包中用真实文件、共享和隐藏属性完成验收。
+- Finder 打开视频实测见 M3-1。macOS SMB 挂载和原生隐藏标记仍需在 Release 包中验收。
 - 验证授权失效后的重新定位、移动盘和 NAS 拔插，以及真实音乐的声音输出。
 - 排查辅助功能节点消失和 `ui::AXTree` 告警，继续验证活跃任务下的多窗口、防休眠与安全存储。
 - 使用原版同机或等效固定条件完成视觉和交互对照。

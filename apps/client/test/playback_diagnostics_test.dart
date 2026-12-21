@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/player/playback_diagnostics.dart';
+import 'package:reelnest/api/http_observability.dart';
 import 'package:reelnest/player/video_load_monitor.dart';
 
 void main() {
@@ -312,6 +313,22 @@ void main() {
           .readAsString();
       expect(text, contains('open_succeeded'));
       expect(text, isNot(contains('ignored_after_close')));
+    });
+
+    test('network telemetry writes only aggregate counters', () async {
+      final telemetry = HttpRequestTelemetry();
+      final trace = telemetry.start(Uri.https('example.test', '/releases'));
+      trace.requestReady();
+      trace.failure(SocketException('https://private/token'));
+      diagnostics.recordHttpTelemetry('github_release', telemetry.snapshot());
+      await diagnostics.flush();
+      final text = await File(p.join(sandbox.path, 'playback-123-456.jsonl'))
+          .readAsString();
+      expect(text, contains('http_telemetry'));
+      expect(text, contains('github_release'));
+      expect(text, isNot(contains('example.test')));
+      expect(text, isNot(contains('private')));
+      expect(text, isNot(contains('token')));
     });
   });
 }

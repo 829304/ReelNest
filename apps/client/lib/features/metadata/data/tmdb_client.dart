@@ -5,10 +5,12 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import '../../../domain/media_source.dart';
+import '../../../api/http_observability.dart';
+import '../../../player/playback_diagnostics.dart';
 import '../domain/tmdb_models.dart';
 
 /// MetadataSearchService / TMDBEnrichmentService video metadata subset.
-class TmdbClient {
+class TmdbClient implements HttpTelemetryClient {
   TmdbClient({
     Uri? apiBase,
     Uri? imageBase,
@@ -19,10 +21,24 @@ class TmdbClient {
        imageBase = imageBase ?? Uri.parse('https://image.tmdb.org/t/p/'),
        _createClient = createHttpClient ?? HttpClient.new;
   final HttpClient Function() _createClient;
+  @override
+  final httpTelemetry = HttpRequestTelemetry();
+  late final HttpClient _http = _createClient()..connectionTimeout = timeout;
   final Uri apiBase, imageBase;
   final bool allowInsecureForTesting;
   final Duration timeout;
   static const jsonLimit = 4 * 1024 * 1024, imageLimit = 8 * 1024 * 1024;
+  bool _closed = false;
+
+  /// Releases the source-scoped connection pool. A cancellation only aborts
+  /// its active request so a later metadata operation can still reuse this
+  /// client.
+  void close() {
+    if (_closed) return;
+    PlaybackDiagnostics().recordHttpTelemetry('tmdb', httpTelemetry.snapshot());
+    _closed = true;
+    _http.close(force: true);
+  }
 
   Future<List<TmdbCandidate>> search(
     String query, {
@@ -481,6 +497,7 @@ class TmdbClient {
     required int maxBytes,
     bool retryTransient = false,
   }) async {
+    if (_closed) throw const SourceFailure('TMDB 客户端已关闭。');
     cancellation.check();
     if (uri.userInfo.isNotEmpty ||
         uri.hasFragment ||
@@ -490,10 +507,10 @@ class TmdbClient {
                 ['127.0.0.1', 'localhost', '::1'].contains(uri.host)))) {
       throw const SourceFailure('TMDB 请求地址无效。');
     }
-    final client = _createClient()..connectionTimeout = timeout;
     final cancelled = Completer<Uint8List>();
+    HttpClientRequest? active;
     final unlisten = cancellation.listen(() {
-      client.close(force: true);
+      active?.abort(const ScanCancelled());
       if (!cancelled.isCompleted) {
         cancelled.completeError(const ScanCancelled());
       }
@@ -502,8 +519,15 @@ class TmdbClient {
     Future<Uint8List> perform([int attempt = 0]) async {
       cancellation.check();
       if (finished) throw const ScanCancelled();
-      final request = await client.getUrl(uri);
-      cancellation.check();
+      final trace = httpTelemetry.start(uri);
+      final request = active = await _http.getUrl(uri);
+      trace.requestReady();
+      try {
+        cancellation.check();
+      } catch (_) {
+        request.abort();
+        rethrow;
+      }
       // No credentials, including query API keys, may escape via a redirect.
       request.followRedirects = false;
       request.headers.set(HttpHeaders.userAgentHeader, 'ReelNest/0.1.0');
@@ -511,6 +535,7 @@ class TmdbClient {
         request.headers.set(HttpHeaders.authorizationHeader, authorization);
       }
       final response = await request.close();
+      trace.response(response);
       cancellation.check();
       if (retryTransient &&
           attempt < 2 &&
@@ -520,7 +545,9 @@ class TmdbClient {
           response.headers.value('retry-after'),
           attempt + 1,
         );
+        trace.retry();
         await response.listen((_) {}).cancel();
+        active = null;
         await Future<void>.delayed(delay);
         return perform(attempt + 1);
       }
@@ -539,29 +566,35 @@ class TmdbClient {
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response) {
         cancellation.check();
+        trace.bytes(chunk.length);
         if (bytes.length + chunk.length > maxBytes) {
           throw const SourceFailure('TMDB 响应过大，已停止读取。');
         }
         bytes.add(chunk);
       }
       cancellation.check();
-      return bytes.takeBytes();
+      final result = bytes.takeBytes();
+      active = null;
+      return result;
     }
 
     try {
       return await Future.any([perform(), cancelled.future]).timeout(timeout);
     } on ScanCancelled {
+      httpTelemetry.recordFailure(const ScanCancelled());
       rethrow;
     } on SourceFailure {
       rethrow;
     } on TimeoutException {
+      httpTelemetry.recordFailure(TimeoutException('TMDB request timeout'));
       throw const SourceFailure('TMDB 连接超时，请重试。');
     } catch (_) {
+      httpTelemetry.recordFailure(const SocketException('TMDB request failed'));
       throw const SourceFailure('TMDB 连接或响应异常，请稍后重试。');
     } finally {
       finished = true;
       unlisten();
-      client.close(force: true);
+      active?.abort();
     }
   }
 

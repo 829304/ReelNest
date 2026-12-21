@@ -11,13 +11,31 @@ import subprocess
 import sys
 import tempfile
 
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+from size_manifest import manifest
 
-ROOT = Path(__file__).resolve().parents[1]
+
+ROOT = SCRIPTS.parent
 CLIENT = ROOT / "apps/client"
 FLUTTER = ROOT / ".fvm/flutter_sdk/bin/flutter"
 APP = CLIENT / "build/macos/Build/Products/Release/ReelNest.app"
 FRAMEWORK = Path("Contents/Frameworks/App.framework")
 BUNDLE = "io.github.user829304.reelnest"
+FORBIDDEN_SEGMENTS = {
+    "userdata",
+    "credentials",
+    "cache",
+    "temp",
+    "log",
+    ".dart_tool",
+    "pods",
+    "ephemeral",
+    "deriveddata",
+    "xcuserdata",
+}
+FORBIDDEN_SUFFIXES = {".pdb", ".sqlite", ".sqlite3", ".wal", ".shm", ".journal"}
 
 
 def run(*args, **options):
@@ -32,6 +50,30 @@ def permissions(app):
     data = run("codesign", "-d", "--entitlements", "-", "--xml", app, stdout=subprocess.PIPE)
     # Use the raw plist rather than codesign's human-readable dump.
     return plistlib.loads(data.stdout)
+
+
+def validate_payload(app):
+    """Reject user data, build intermediates, and escaping links in a bundle."""
+    if not app.is_dir() or not (app / "Contents").is_dir():
+        raise SystemExit(f"Invalid macOS app bundle: {app}")
+    violations = []
+    app_root = app.resolve()
+    for path in app.rglob("*"):
+        relative = path.relative_to(app)
+        segments = {part.lower() for part in relative.parts}
+        if segments & FORBIDDEN_SEGMENTS or path.suffix.lower() in FORBIDDEN_SUFFIXES:
+            violations.append(str(relative))
+        if path.is_symlink():
+            target = path.resolve(strict=False)
+            try:
+                target.relative_to(app_root)
+            except ValueError:
+                violations.append(f"{relative} -> {target}")
+    if violations:
+        raise SystemExit(
+            "macOS Release contains forbidden user data or escaping links:\n"
+            + "\n".join(sorted(violations))
+        )
 
 
 def check_signature(app, repair):
@@ -94,6 +136,7 @@ def package(arch, grants, launch):
         run("ditto", "--arch", arch, "-c", "-k", "--keepParent", APP, archive)
         extracted = Path(tmp) / APP.name
         run("ditto", "-x", "-k", archive, tmp)
+        validate_payload(extracted)
         if check_signature(extracted, False) != grants:
             raise SystemExit("Package has different entitlements.")
         size = 0
@@ -110,7 +153,16 @@ def package(arch, grants, launch):
             smoke(extracted, grants)
         target = output / archive.name
         archive.replace(target)
+        size_data = manifest(extracted, None)
+        size_data["input"] = f"{APP.name} ({arch})"
+        size_data["archiveBytes"] = target.stat().st_size
+        manifest_path = target.with_name(target.name + ".manifest.json")
+        manifest_path.write_text(
+            json.dumps(size_data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
         print(f"{target}  ZIP {target.stat().st_size / 1e6:.2f} MB  app {size / 1e6:.2f} MB")
+        print(f"{manifest_path}  files {size_data['fileCount']}  architectures {size_data['architectures']}")
 
 
 def main():
@@ -130,6 +182,7 @@ def main():
     run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if args.offline else []))
     run("ruby", "macos/test/media_kit_viewport_test.rb")
     run(FLUTTER, "build", "macos", "--release", "--no-pub")
+    validate_payload(APP)
     info = plistlib.loads((APP / "Contents/Info.plist").read_bytes())
     if info["CFBundleIdentifier"] != BUNDLE:
         raise SystemExit("Unexpected product bundle identifier")

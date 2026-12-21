@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../domain/media_source.dart';
+import '../http_observability.dart';
+import '../../player/playback_diagnostics.dart';
 import '../remote_media_client.dart';
 import '../remote_media_models.dart';
 import '../remote_response_reader.dart';
@@ -20,7 +22,7 @@ export '../remote_media_models.dart' hide requireRemoteText;
 typedef _ItemPageScope = (Uri, String, String?, bool, bool, bool, String?);
 
 /// EmbyService's protocol only. Credentials/SQL/widgets belong to callers.
-class EmbyClient implements RemoteMediaClient {
+class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
   EmbyClient({
     required this.deviceId,
     this.deviceName,
@@ -34,6 +36,8 @@ class EmbyClient implements RemoteMediaClient {
   final String deviceId;
   final String? deviceName;
   final HttpClient _http;
+  @override
+  final httpTelemetry = HttpRequestTelemetry();
   final Duration timeout;
   final int maxResponseBytes;
   final int maxArtworkBytes;
@@ -617,10 +621,14 @@ class EmbyClient implements RemoteMediaClient {
       expired = true;
       active?.abort();
       unawaited(activeBody.cancel());
+      httpTelemetry.recordFailure(const ScanCancelled());
       if (!cancelled.isCompleted) {
         cancelled.completeError(const ScanCancelled());
       }
     });
+    final allowTransientRetry = method == 'GET';
+    late Future<Uint8List> Function() sendWithRetry;
+
     Future<Uint8List> send() async {
       final parameters = {
         ...(resource?.queryParameters ?? query),
@@ -636,7 +644,9 @@ class EmbyClient implements RemoteMediaClient {
             queryParameters: parameters,
           );
       for (var attempt = 0; attempt < 6; attempt++) {
+        final trace = httpTelemetry.start(uri);
         final request = active = await _http.openUrl(method, uri);
+        trace.requestReady();
         if (expired) {
           request.abort();
           cancellation?.check();
@@ -654,6 +664,7 @@ class EmbyClient implements RemoteMediaClient {
         request.headers.contentType = ContentType.json;
         if (body != null) request.add(utf8.encode(jsonEncode(body)));
         final response = await request.close();
+        trace.response(response);
         if (expired) {
           await response.take(0).drain<void>();
           cancellation?.check();
@@ -693,6 +704,7 @@ class EmbyClient implements RemoteMediaClient {
           abort: request.abort,
           truncateErrorBody: !success,
         );
+        trace.bytes(collected.length);
         if (success) return collected;
         final lower = utf8
             .decode(collected, allowMalformed: true)
@@ -736,15 +748,41 @@ class EmbyClient implements RemoteMediaClient {
       throw const EmbyFailure(EmbyError.response, '服务器重定向次数过多。');
     }
 
+    sendWithRetry = () async {
+      for (var retry = 0; ; retry++) {
+        try {
+          return await send();
+        } on ScanCancelled {
+          rethrow;
+        } catch (error) {
+          final transientNetwork =
+              error is SocketException ||
+              error is HttpException ||
+              error is HandshakeException ||
+              error is TimeoutException;
+          if (transientNetwork) httpTelemetry.recordFailure(error);
+          if (!allowTransientRetry || retry >= 2 || !transientNetwork) {
+            rethrow;
+          }
+          active?.abort();
+          await activeBody.cancel();
+          httpTelemetry.recordRetry();
+          await Future<void>.delayed(Duration(milliseconds: 250 * (retry + 1)));
+          cancellation?.check();
+        }
+      }
+    };
+
     try {
       return await Future.any([
-        send(),
+        sendWithRetry(),
         if (cancellation != null) cancelled.future,
       ]).timeout(
         requestTimeout ?? timeout,
         onTimeout: () {
           expired = true;
           active?.abort();
+          httpTelemetry.recordFailure(TimeoutException('request timeout'));
           throw const EmbyFailure(EmbyError.network, '连接超时，请检查服务器地址和网络后重试。');
         },
       );
@@ -770,6 +808,7 @@ class EmbyClient implements RemoteMediaClient {
 
   @override
   void close() {
+    PlaybackDiagnostics().recordHttpTelemetry('emby', httpTelemetry.snapshot());
     _itemPageLimits.clear();
     _http.close(force: true);
   }

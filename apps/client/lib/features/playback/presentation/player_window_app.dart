@@ -59,6 +59,16 @@ class PlayerWindowHost {
   Future<void> _park() async {
     await window.hide();
     runApp(const SizedBox.shrink());
+    // Let the old ProviderScope and player page unmount before the reusable
+    // window enters its grace period. This keeps the native player and its
+    // subscriptions from surviving until the eventual window retirement.
+    try {
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
+    } catch (_) {
+      // Window parking must remain best-effort if a frame is unavailable.
+    }
     await window.setWindowMethodHandler(_handleIdle);
     _expiry = Timer(
       const Duration(milliseconds: 5500),
@@ -134,6 +144,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   late final MediaIdentity _initial;
   TransientPlaybackTarget? _initialTransient;
   bool _destroyed = false;
+  bool _policyCancelled = false;
   bool _forceClose = false;
   bool _sensitive = false;
   final _vaultChannelReady = Completer<void>();
@@ -296,6 +307,16 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     await _destroy(privacy: true);
   }
 
+  Future<void> _present() async {
+    if (Platform.isMacOS) {
+      await const MethodChannel('reelnest/player_window')
+          .invokeMethod<void>('present');
+    } else {
+      await widget.window.show();
+      if (!_destroyed) await windowManager.focus();
+    }
+  }
+
   Future<void> _configure() async {
     await windowManager.setPreventClose(true);
     await windowManager.setTitleBarStyle(
@@ -312,9 +333,8 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         }
         // A reused hidden/minimized window must render the surface commit
         // before open() can start playback and return to the caller.
-        await widget.window.show();
+        await _present();
         if (_destroyed) throw vaultLockedFailure;
-        if (!Platform.isMacOS) await windowManager.focus();
         final id = _identity(Map<String, dynamic>.from(call.arguments as Map));
         final rawTarget = (call.arguments as Map)['transient'];
         if (rawTarget is Map) {
@@ -381,6 +401,14 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         }
         return null;
       }
+      // Memory lifecycle runs use the real player window and native window
+      // manager, while keeping this probe out of normal builds.
+      if (const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE') &&
+          call.method == 'memoryFullscreen') {
+        if (_destroyed) return false;
+        await windowManager.setFullScreen(call.arguments == true);
+        return await windowManager.isFullScreen();
+      }
       if (call.method == 'status') {
         return {
           'closing': _destroyed || (_page.currentState?.closing ?? false),
@@ -410,9 +438,8 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     );
     _windowConfigured = true;
     if (_destroyed) return;
-    await widget.window.show();
+    await _present();
     if (_destroyed) return;
-    if (!Platform.isMacOS) await windowManager.focus();
     _syncWindowGeometry();
   }
 
@@ -490,6 +517,13 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       await _session.close(discardProgress: true);
     }
     await _notifyMain();
+    // The policy stream belongs to this window's connection scope. Cancel it
+    // before closing repositories so a late policy event cannot retain the
+    // session, window state or connection while the native child is draining.
+    if (!_policyCancelled) {
+      _policyCancelled = true;
+      await _policyChanges.cancel();
+    }
     // Finish this engine's cache work while its database and plugins still live.
     // ProviderScope disposal does not await asynchronous onDispose callbacks.
     await ref.read(embyCacheProvider).dispose();
@@ -539,7 +573,10 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     windowManager.removeListener(this);
     _session.removeListener(_onPlaybackChanged);
     _session.timeline.removeListener(_onTimelineChanged);
-    unawaited(_policyChanges.cancel());
+    if (!_policyCancelled) {
+      _policyCancelled = true;
+      unawaited(_policyChanges.cancel());
+    }
     _windowCoordinator.dispose();
     _session.dispose();
     unawaited(_diagnostics.close());

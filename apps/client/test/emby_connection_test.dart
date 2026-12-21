@@ -111,6 +111,10 @@ void main() {
     expect(request.authorization, contains('DeviceId="stable-test-device"'));
     expect(request.authorization, isNot(contains('Token=')));
     expect(server.requests.last.authorization, contains('Token="token-1"'));
+    final telemetry = client.httpTelemetry.snapshot();
+    expect(telemetry.requests, greaterThanOrEqualTo(2));
+    expect(telemetry.responses, telemetry.requests);
+    expect(telemetry.statusCodes[200], telemetry.responses);
   });
   test(
     'localized device names survive real HTTP without breaking the header',

@@ -7,6 +7,8 @@ import 'package:xml/xml.dart';
 import 'package:crypto/crypto.dart';
 
 import '../../domain/media_source.dart';
+import '../http_observability.dart';
+import '../../player/playback_diagnostics.dart';
 import '../remote_response_reader.dart';
 import '../../domain/remote_media_metadata.dart';
 import '../remote_media_client.dart';
@@ -21,7 +23,7 @@ import 'plex_item.dart';
 
 /// Plex protocol adapter for the shared remote-video data pipeline. No Emby
 /// endpoint, authentication scheme or streaming URL is used by this adapter.
-class PlexClient implements RemoteMediaClient {
+class PlexClient implements RemoteMediaClient, HttpTelemetryClient {
   PlexClient({
     required this.deviceId,
     HttpClient? http,
@@ -55,6 +57,8 @@ class PlexClient implements RemoteMediaClient {
   final int maxArtworkBytes;
   final HttpClient _downloadHttp;
   final HttpClient _plexHttp;
+  @override
+  final httpTelemetry = HttpRequestTelemetry();
   // Fixed official realm in production. Injection is only for loopback tests;
   // never obtain this URL from the configured PMS or its responses.
   final Uri _accountEndpoint;
@@ -718,7 +722,9 @@ class PlexClient implements RemoteMediaClient {
     Future<Uint8List> send() async {
       var uri = _uri(base, path, query);
       for (var attempt = 0; attempt < 6; attempt++) {
+        final trace = httpTelemetry.start(uri);
         active = await _plexHttp.getUrl(uri);
+        trace.requestReady();
         if (expired) {
           active!.abort();
           throw const EmbyFailure(EmbyError.network, 'Plex 请求已结束。');
@@ -738,6 +744,7 @@ class PlexClient implements RemoteMediaClient {
           active!.headers.set(entry.key, entry.value);
         }
         final response = await active!.close();
+        trace.response(response);
         if (expired) {
           await response.take(0).drain<void>();
           throw const EmbyFailure(EmbyError.network, 'Plex 请求已结束。');
@@ -777,12 +784,14 @@ class PlexClient implements RemoteMediaClient {
             status: response.statusCode,
           );
         }
-        return reader.read(
+        final bytes = await reader.read(
           response,
           limit: maxBytes ?? maxResponseBytes,
           cancellation: cancellation,
           tooLarge: const EmbyFailure(EmbyError.tooLarge, 'Plex 响应超过安全读取上限。'),
         );
+        trace.bytes(bytes.length);
+        return bytes;
       }
       throw const EmbyFailure(EmbyError.response, 'Plex 重定向次数过多。');
     }
@@ -823,6 +832,7 @@ class PlexClient implements RemoteMediaClient {
 
   @override
   void close() {
+    PlaybackDiagnostics().recordHttpTelemetry('plex', httpTelemetry.snapshot());
     _views.clear();
     _showCounts.clear();
     _pageLimits.clear();

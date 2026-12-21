@@ -1,7 +1,7 @@
 name: Platform builds
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
           - target: linux
             os: ubuntu-24.04
             command: flutter build linux --release
-            artifact: apps/client/build/reelnest-linux.tar.gz
+            artifact: apps/client/build/reelnest-linux-x64.tar.gz
           - target: macos
             os: macos-15
             command: flutter build macos --release
@@ -46,13 +46,36 @@ jobs:
       - if: matrix.target == 'windows'
         shell: pwsh
         run: ../../scripts/package-windows.ps1
+      - if: matrix.target == 'windows'
+        shell: pwsh
+        run: ../../scripts/windows-smoke.ps1 -ObservationSeconds 7
       - if: matrix.target == 'linux'
-        run: tar -czf build/reelnest-linux.tar.gz -C build/linux/x64/release/bundle .
+        run: python3 ../../scripts/package-linux.py
+      - if: matrix.target == 'linux'
+        run: sudo apt-get install -y xvfb && bash ../../scripts/linux-smoke.sh build/reelnest-linux-x64.tar.gz 7 build/linux-smoke.json
       - if: matrix.target == 'macos'
-        run: tar -czf build/reelnest-macos.tar.gz -C build/macos/Build/Products/Release ReelNest.app
+        run: |
+          tar -czf build/reelnest-macos.tar.gz -C build/macos/Build/Products/Release ReelNest.app
+          shasum -a 256 build/reelnest-macos.tar.gz | sed 's#build/##' > build/reelnest-macos.tar.gz.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: reelnest-${{ matrix.target }}-${{ github.sha }}
-          path: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}
+            ${{ matrix.artifact }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.target == 'windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelnest-${{ matrix.target }}-smoke-${{ github.sha }}
+          path: apps/client/build/smoke/release-startup.json
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.target == 'linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelnest-${{ matrix.target }}-smoke-${{ github.sha }}
+          path: apps/client/build/linux-smoke.json
           if-no-files-found: error
           retention-days: 7

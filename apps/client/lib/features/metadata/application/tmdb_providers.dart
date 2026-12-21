@@ -56,7 +56,11 @@ class TmdbSettingsController extends AsyncNotifier<TmdbSettings> {
       _change((repository) => repository.setLanguage(value));
 }
 
-final tmdbClientProvider = Provider<TmdbClient>((_) => TmdbClient());
+final tmdbClientProvider = Provider<TmdbClient>((ref) {
+  final client = TmdbClient();
+  ref.onDispose(client.close);
+  return client;
+});
 final tmdbArtworkStoreProvider = Provider<TmdbArtworkStore>(
   (_) => TmdbArtworkStore(),
 );

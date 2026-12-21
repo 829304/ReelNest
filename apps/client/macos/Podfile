@@ -30,6 +30,9 @@ flutter_macos_podfile_setup
 target 'Runner' do
   use_frameworks!
   flutter_install_all_macos_pods File.dirname(File.realpath(__FILE__))
+  unless system('python3', File.join(__dir__, 'prepare_media.py'))
+    raise 'Failed to prepare ReelNest playback frameworks'
+  end
   target 'RunnerTests' do
     inherit! :search_paths
   end

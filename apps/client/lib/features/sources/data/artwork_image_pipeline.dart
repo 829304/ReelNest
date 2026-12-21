@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../../domain/media_source.dart';
 import 'artwork_decode_queue.dart';
 
 typedef ArtworkImageKey = ({
@@ -302,7 +303,14 @@ class _ArtworkImage extends ImageProvider<ArtworkImageKey> {
             key,
             PaintingBinding.instance.instantiateImageCodecWithSize,
           ),
-      onError: handleError,
+      // Provider scopes can close the artwork cache while a remote byte
+      // request is still being cancelled. That cancellation is an expected
+      // lifecycle event, and must stay on the placeholder path instead of
+      // surfacing as an uncaught Flutter image-resource error. Real failures
+      // while the cache is alive still use Flutter's normal error handler.
+      onError: (error, stackTrace) {
+        if (!owner._disposed) handleError(error, stackTrace);
+      },
     );
     if (completer != null && stream.completer == null) {
       stream.setCompleter(completer);
@@ -313,7 +321,7 @@ class _ArtworkImage extends ImageProvider<ArtworkImageKey> {
   ImageStreamCompleter loadImage(
     ArtworkImageKey key,
     ImageDecoderCallback decode,
-  ) => OneFrameImageStreamCompleter(owner._decode(key, bytes));
+  ) => _ArtworkImageStreamCompleter(owner, owner._decode(key, bytes));
   @override
   Future<ImageCacheStatus?> obtainCacheStatus({
     required ImageConfiguration configuration,
@@ -331,4 +339,31 @@ class _ArtworkImage extends ImageProvider<ArtworkImageKey> {
       other.key == key;
   @override
   int get hashCode => Object.hash(owner, key);
+}
+
+/// A provider can be disposed while a remote poster request is in flight.
+/// Cancellation is expected during route teardown and must not be reported as
+/// a failed image resource after the cache has already been closed.
+class _ArtworkImageStreamCompleter extends OneFrameImageStreamCompleter {
+  _ArtworkImageStreamCompleter(this.owner, Future<ImageInfo> image) : super(image);
+
+  final ArtworkImagePipeline owner;
+
+  @override
+  void reportError({
+    DiagnosticsNode? context,
+    required Object exception,
+    StackTrace? stack,
+    InformationCollector? informationCollector,
+    bool silent = false,
+  }) {
+    if (owner._disposed && exception is ScanCancelled) return;
+    super.reportError(
+      context: context,
+      exception: exception,
+      stack: stack,
+      informationCollector: informationCollector,
+      silent: silent,
+    );
+  }
 }
