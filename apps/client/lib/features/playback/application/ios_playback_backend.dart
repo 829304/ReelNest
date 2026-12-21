@@ -9,11 +9,14 @@ import '../../../domain/media_source.dart';
 import '../../../player/media_kit_video_engine.dart';
 import '../../../player/playback_diagnostics.dart';
 import '../../../player/video_engine.dart';
+import '../../../platform/playback_audio_session.dart';
 import '../../sources/application/emby_providers.dart';
 import '../../sources/application/source_providers.dart';
 import '../../sources/data/emby_cache_repository.dart';
 import '../../sources/data/emby_connection_repository.dart';
 import '../../sources/data/source_repository.dart';
+import '../../home/application/ios_movie_work.dart';
+import '../domain/video_queue.dart';
 import '../data/playback_repository.dart';
 import 'playback_session.dart';
 
@@ -25,7 +28,22 @@ import 'playback_session.dart';
 /// lifecycle handling and scope guards (remote video servers only, no vault or
 /// transient local playback). Shared app repositories and cache are never
 /// disposed when a session ends.
-class IosPlaybackBackend with WidgetsBindingObserver {
+abstract interface class IosPlaybackCoordinator {
+  PlaybackSession? get session;
+  ValueListenable<PlaybackSession?> get sessionListenable;
+  Stream<MediaIdentity> get checkpointChanges;
+
+  Future<PlaybackSession> open(
+    MediaIdentity identity, {
+    Future<void> Function()? waitForSurface,
+  });
+
+  Future<PlaybackSession?> close({bool discardProgress = false});
+}
+
+class IosPlaybackBackend
+    with WidgetsBindingObserver
+    implements IosPlaybackCoordinator {
   IosPlaybackBackend({
     required this.sources,
     required this.records,
@@ -35,6 +53,7 @@ class IosPlaybackBackend with WidgetsBindingObserver {
     this.createDiagnostics = PlaybackDiagnostics.new,
     this.checkpointInterval = const Duration(seconds: 5),
     this.remoteReportInterval = const Duration(seconds: 15),
+    this.audioSession = const PlaybackAudioSession(),
   });
 
   final SourceRepository sources;
@@ -45,6 +64,7 @@ class IosPlaybackBackend with WidgetsBindingObserver {
   final PlaybackDiagnostics Function() createDiagnostics;
   final Duration checkpointInterval;
   final Duration remoteReportInterval;
+  final PlaybackAudioSession audioSession;
 
   final _queue = SerialTaskQueue();
   final _session = ValueNotifier<PlaybackSession?>(null);
@@ -52,16 +72,20 @@ class IosPlaybackBackend with WidgetsBindingObserver {
   final _diagnostics = <PlaybackSession, PlaybackDiagnostics>{};
   bool _observing = false;
   bool _disposed = false;
+  bool _audioActive = false;
 
   /// The active session, or null before the first play / after a clean close.
+  @override
   PlaybackSession? get session => _session.value;
 
   /// Notifies when a session is created or retired. Observe playback state on
   /// the returned [PlaybackSession] itself (it is a [ChangeNotifier]).
+  @override
   ValueListenable<PlaybackSession?> get sessionListenable => _session;
 
   /// Emits after local checkpoints are committed, so library/detail screens
   /// can refresh progress without desktop IPC. Payloads are identities only.
+  @override
   Stream<MediaIdentity> get checkpointChanges => _checkpointChanges.stream;
 
   bool get isDisposed => _disposed;
@@ -90,11 +114,34 @@ class IosPlaybackBackend with WidgetsBindingObserver {
       emby: connections,
       cache: cache,
       remoteReportInterval: remoteReportInterval,
+      queueResolver: _queueForSelected,
       diagnostics: diagnostics,
     );
     _diagnostics[created] = diagnostics;
+    created.addListener(_handleSessionChanged);
+    created.timeline.addListener(_handleSessionChanged);
     _session.value = created;
     return created;
+  }
+
+  void _handleSessionChanged() => _syncAudioSession();
+
+  /// Keeps the native movie-playback audio session active only while the
+  /// session has live audio playback (including cross-item loading). The iOS
+  /// runner declares `UIBackgroundModes: audio`, so an active session lets
+  /// audio continue after the app enters the background.
+  void _syncAudioSession() {
+    if (_disposed) return;
+    final current = _session.value;
+    final active =
+        current != null &&
+        !current.isClosed &&
+        current.engine != null &&
+        current.error == null &&
+        (current.clock.playing || current.loading);
+    if (active == _audioActive) return;
+    _audioActive = active;
+    unawaited(audioSession.setActive(active));
   }
 
   void _handleCheckpoint(MediaIdentity identity) {
@@ -102,15 +149,21 @@ class IosPlaybackBackend with WidgetsBindingObserver {
   }
 
   void _retireClosedSession(PlaybackSession session) {
+    session.removeListener(_handleSessionChanged);
+    session.timeline.removeListener(_handleSessionChanged);
+    _session.value = null;
+    _syncAudioSession();
     session.dispose();
-    if (identical(_session.value, session)) _session.value = null;
     final diagnostics = _diagnostics.remove(session);
     if (diagnostics != null) unawaited(diagnostics.close());
   }
 
   Future<void> _retireSession(PlaybackSession session) async {
-    session.dispose();
+    session.removeListener(_handleSessionChanged);
+    session.timeline.removeListener(_handleSessionChanged);
     if (identical(_session.value, session)) _session.value = null;
+    _syncAudioSession();
+    session.dispose();
     final diagnostics = _diagnostics.remove(session);
     if (diagnostics != null) await diagnostics.close();
   }
@@ -119,7 +172,11 @@ class IosPlaybackBackend with WidgetsBindingObserver {
   /// creating an engine for unsupported iOS source kinds or vault media.
   /// Playback failures are reported on the returned session (`error`,
   /// `lastOpenSucceeded`) just like desktop.
-  Future<PlaybackSession> open(MediaIdentity identity) => _queue.run(() async {
+  @override
+  Future<PlaybackSession> open(
+    MediaIdentity identity, {
+    Future<void> Function()? waitForSurface,
+  }) => _queue.run(() async {
     if (_disposed) throw const SourceFailure('播放器已关闭，请重试。');
     final source = await sources.source(
       identity.sourceId,
@@ -133,28 +190,50 @@ class IosPlaybackBackend with WidgetsBindingObserver {
     }
     if (_disposed) throw const SourceFailure('播放器已关闭，请重试。');
     final current = _ensureSession();
+    current.waitForSurface = waitForSurface;
     await current.open(identity);
     return current;
   });
 
-  /// Pauses playback and commits a checkpoint. Used on iOS background entry so
-  /// progress is on disk before the process is suspended.
-  Future<void> pauseAndSave() => _queue.run(() async {
-    final current = _session.value;
-    if (current == null || current.isClosed || _disposed) return;
-    if (current.engine == null) return;
-    if (current.clock.playing) {
-      await current.pause();
-    } else {
-      await current.save(completed: current.clock.completed);
+  /// iOS work queue: episodes use the shared library queue; split movies
+  /// (CD1/CD2/Pt1/Pt2) use their ordered work parts so playback can continue
+  /// into the next part automatically.
+  Future<VideoQueue> _queueForSelected(IndexedMedia selected) async {
+    if (selected.type == 'movie' &&
+        parseIosMoviePartTitle(selected.title) != null) {
+      try {
+        final work = buildIosMovieWork(
+          selected,
+          await sources.topLevelMovies(selected.identity.sourceId),
+        );
+        if (work != null && work.pieces.length > 1) {
+          final all = work.pieces.map((piece) => piece.item).toList();
+          final index = all.indexWhere(
+            (item) => item.identity == selected.identity,
+          );
+          return VideoQueue(
+            sequence: List.unmodifiable(all),
+            items: List.unmodifiable(
+              index >= 0 ? all.sublist(index) : [selected],
+            ),
+          );
+        }
+      } catch (_) {
+        // Fall back to the shared queue when grouping is unavailable.
+      }
     }
-  });
+    return VideoQueue.forItem(
+      selected,
+      await sources.playbackQueueCandidates(selected),
+    );
+  }
 
   /// Closes the active session, flushing local progress and the remote
   /// playback stop report. Returns null after a clean close. If saving fails,
   /// returns the still-open session so the UI can retry or discard, matching
   /// desktop close semantics; call again with `discardProgress: true` to force
   /// closing, or retry with `false`.
+  @override
   Future<PlaybackSession?> close({bool discardProgress = false}) =>
       _queue.run(() async {
         final current = _session.value;
@@ -167,8 +246,8 @@ class IosPlaybackBackend with WidgetsBindingObserver {
         return null;
       });
 
-  /// Saves the current checkpoint immediately (e.g. before a manual screen
-  /// transition that keeps the session alive).
+  /// Saves the current checkpoint immediately (e.g. on background entry or
+  /// before a manual screen transition that keeps the session alive).
   Future<void> save({bool completed = false}) => _queue.run(() async {
     final current = _session.value;
     if (current == null || current.isClosed) return;
@@ -180,7 +259,11 @@ class IosPlaybackBackend with WidgetsBindingObserver {
     if (_disposed) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      unawaited(pauseAndSave());
+      // Background audio is supported: flush progress without pausing so the
+      // active AVAudioSession keeps decoding audio while backgrounded.
+      unawaited(save());
+    } else if (state == AppLifecycleState.resumed) {
+      _syncAudioSession();
     }
   }
 
@@ -192,7 +275,13 @@ class IosPlaybackBackend with WidgetsBindingObserver {
       _observing = false;
     }
     final current = _session.value;
+    current?.removeListener(_handleSessionChanged);
+    current?.timeline.removeListener(_handleSessionChanged);
     _session.value = null;
+    if (_audioActive) {
+      _audioActive = false;
+      await audioSession.setActive(false);
+    }
     if (current != null) {
       try {
         await current.close();
@@ -214,7 +303,7 @@ class IosPlaybackBackend with WidgetsBindingObserver {
   }
 }
 
-final iosPlaybackBackendProvider = Provider<IosPlaybackBackend>((ref) {
+final iosPlaybackBackendProvider = Provider<IosPlaybackCoordinator>((ref) {
   final sources = ref.watch(sourceRepositoryProvider);
   final backend = IosPlaybackBackend(
     sources: sources,

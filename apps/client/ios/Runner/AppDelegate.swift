@@ -5,6 +5,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var playbackSleepChannel: FlutterMethodChannel?
+  private var playbackAudioChannel: FlutterMethodChannel?
   private var subtitleFontsChannel: FlutterMethodChannel?
   private var shareChannel: FlutterMethodChannel?
 
@@ -53,6 +54,47 @@ import UIKit
       result(nil)
     }
     playbackSleepChannel = sleep
+
+    // Activate the movie-playback audio session only while a session is
+    // actually producing audio. Together with UIBackgroundModes audio this
+    // lets remote video keep playing sound after the app is backgrounded;
+    // deactivating on pause/close returns audio focus to other apps.
+    let audio = FlutterMethodChannel(
+      name: "reelnest/playback_audio",
+      binaryMessenger: messenger
+    )
+    audio.setMethodCallHandler { call, result in
+      guard call.method == "setActive" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let active = call.arguments as? Bool else {
+        result(
+          FlutterError(
+            code: "invalid_argument",
+            message: "Expected boolean",
+            details: nil
+          )
+        )
+        return
+      }
+      do {
+        try AVAudioSession.sharedInstance().setActive(
+          active,
+          options: active ? [] : [.notifyOthersOnDeactivation]
+        )
+        result(nil)
+      } catch {
+        result(
+          FlutterError(
+            code: "audio_session",
+            message: error.localizedDescription,
+            details: nil
+          )
+        )
+      }
+    }
+    playbackAudioChannel = audio
 
     let fonts = FlutterMethodChannel(
       name: "reelnest/subtitle_fonts",

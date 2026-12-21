@@ -80,6 +80,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     this.cache,
     this.remoteReportInterval = const Duration(seconds: 15),
     this.waitForSurface,
+    this.queueResolver,
     this.diagnostics,
     this.authorizeVault,
     Future<List<String>> Function()? subtitleFonts,
@@ -767,6 +768,9 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   /// Installed by the player page; headless sessions need no rendering barrier.
   Future<void> Function()? waitForSurface;
+
+  /// Optional platform queue override (for example iOS split-movie parts).
+  final Future<VideoQueue> Function(IndexedMedia selected)? queueResolver;
   late final _progress = PlaybackProgress(
     records,
     preferences,
@@ -1558,6 +1562,9 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Future<VideoQueue> _queueFor(IndexedMedia selected) async {
     if (isTransientPlayback(selected.identity)) {
       return VideoQueue(sequence: [selected], items: [selected]);
+    }
+    if (queueResolver case final resolver?) {
+      return resolver(selected);
     }
     return VideoQueue.forItem(
       selected,

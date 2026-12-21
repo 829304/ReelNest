@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter/material.dart' show Brightness, Size, Theme;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,7 +30,9 @@ import 'package:reelnest/features/ratings/application/ratings_providers.dart';
 import 'package:reelnest/features/ratings/domain/media_rating.dart';
 import 'package:reelnest/features/ratings/data/ratings_settings_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
+import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
+import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
@@ -1455,6 +1458,43 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
+  testWidgets(
+    'iOS detail play button opens the player route and can return on failure',
+    (tester) async {
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-play',
+        '播放测试电影',
+        rating: 8.1,
+        year: 2024,
+      );
+      final coordinator = _FailingPlaybackCoordinator();
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        extraOverrides: [
+          iosPlaybackBackendProvider.overrideWithValue(coordinator),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-detail-play')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-player-page')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-player-error')), findsOneWidget);
+      expect(find.text('测试播放失败'), findsOneWidget);
+      expect(find.text('播放测试电影'), findsWidgets);
+      expect(coordinator.openedIdentity, movie.item.identity);
+      await tester.tap(find.byKey(const ValueKey('ios-player-error-close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-player-page')), findsNothing);
+      expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('recent tab shows browsing history and recently played', (
     tester,
   ) async {
@@ -2315,6 +2355,33 @@ void main() {
         .scaffoldBackgroundColor;
     expect(darkBg, const Color(0xFF0D0A07));
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+}
+
+class _FailingPlaybackCoordinator implements IosPlaybackCoordinator {
+  final ValueNotifier<PlaybackSession?> _session = ValueNotifier(null);
+  MediaIdentity? openedIdentity;
+
+  @override
+  PlaybackSession? get session => null;
+
+  @override
+  ValueListenable<PlaybackSession?> get sessionListenable => _session;
+
+  @override
+  Stream<MediaIdentity> get checkpointChanges =>
+      const Stream<MediaIdentity>.empty();
+
+  @override
+  Future<PlaybackSession> open(
+    MediaIdentity identity, {
+    Future<void> Function()? waitForSurface,
+  }) async {
+    openedIdentity = identity;
+    throw const SourceFailure('测试播放失败');
+  }
+
+  @override
+  Future<PlaybackSession?> close({bool discardProgress = false}) async => null;
 }
 
 class _FakeDetailActions {

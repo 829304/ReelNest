@@ -27,6 +27,7 @@ import '../../application/ios_detail_artwork_providers.dart';
 import '../../application/ios_detail_providers.dart';
 import '../../application/ios_movie_work.dart';
 import '../../domain/home_snapshot.dart';
+import '../../../playback/presentation/ios/ios_player_page.dart';
 import 'ios_home_widgets.dart';
 import 'ios_rating_row.dart';
 
@@ -349,23 +350,8 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     return pieces.first;
   }
 
-  Future<void> _showPlaybackPending(String title) async {
-    if (!mounted) return;
-    await showCupertinoDialog<void>(
-      context: context,
-      builder: (dialogContext) => CupertinoAlertDialog(
-        key: const ValueKey('ios-detail-play-pending'),
-        title: const Text('iOS 播放页即将接入'),
-        content: Text('已定位到「$title」。播放器与手势控制将在下一批实现。'),
-        actions: [
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
-    );
+  void _openPlayer(IosPlaybackRequest request) {
+    unawaited(context.push('/player', extra: request));
   }
 
   Future<void> _runAction(Future<void> Function() action) async {
@@ -776,10 +762,12 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                 padding: EdgeInsets.zero,
                 color: const Color(0x00000000),
                 borderRadius: BorderRadius.circular(playHeight / 2),
-                onPressed: () => _showPlaybackPending(
-                  pieces.length > 1
-                      ? '$workTitle · ${selectedPiece.label}'
-                      : workTitle,
+                onPressed: () => _openPlayer(
+                  IosPlaybackRequest(
+                    identity: currentItem.identity,
+                    title: workTitle,
+                    subtitle: pieces.length > 1 ? selectedPiece.label : null,
+                  ),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

@@ -28,6 +28,7 @@ import '../../../sources/presentation/local_media_artwork.dart';
 import '../../application/ios_detail_artwork_providers.dart';
 import '../../application/ios_detail_providers.dart';
 import '../../domain/home_snapshot.dart';
+import '../../../playback/presentation/ios/ios_player_page.dart';
 import 'ios_home_navigation.dart';
 import 'ios_home_widgets.dart';
 import 'ios_movie_detail_page.dart';
@@ -273,23 +274,8 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
   String taskSubject(String title, String? context) =>
       context == null ? title : '$title · $context';
 
-  Future<void> _showPlaybackPending(String targetTitle) async {
-    if (!mounted) return;
-    await showCupertinoDialog<void>(
-      context: context,
-      builder: (dialogContext) => CupertinoAlertDialog(
-        key: const ValueKey('ios-detail-play-pending'),
-        title: const Text('iOS 播放页即将接入'),
-        content: Text('已定位到「$targetTitle」。播放器与手势控制将在下一批实现。'),
-        actions: [
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
-    );
+  void _openPlayer(IosPlaybackRequest request) {
+    unawaited(context.push('/player', extra: request));
   }
 
   Future<void> _openMoreMenu(
@@ -920,11 +906,19 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                 padding: EdgeInsets.zero,
                 color: const Color(0x00000000),
                 borderRadius: BorderRadius.circular(playHeight / 2),
-                onPressed: () => _showPlaybackPending(
-                  episode == null
-                      ? root.title
-                      : '${root.title} · ${_episodeContextLabel(episode, season)}',
-                ),
+                onPressed: () {
+                  if (episode == null) {
+                    _showToast('暂无可播放剧集', error: true);
+                    return;
+                  }
+                  _openPlayer(
+                    IosPlaybackRequest(
+                      identity: episode.identity,
+                      title: root.title,
+                      subtitle: _episodeContextLabel(episode, season),
+                    ),
+                  );
+                },
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,

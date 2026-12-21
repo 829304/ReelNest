@@ -11,7 +11,12 @@ import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
+import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
 import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
+import 'package:reelnest/features/playback/application/playback_session.dart';
+import 'package:reelnest/features/playback/data/playback_repository.dart';
+import 'package:reelnest/features/playback/presentation/ios/ios_pip_overlay.dart';
+import 'package:reelnest/features/playback/presentation/ios/ios_playback_request.dart';
 import 'package:reelnest/features/ratings/data/mdblist_client.dart';
 import 'package:reelnest/features/ratings/domain/media_rating.dart';
 import 'package:reelnest/features/ratings/application/ratings_providers.dart';
@@ -29,6 +34,36 @@ import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_tmdb_settings.dart';
 import 'support/memory_credential_store.dart';
 import 'support/test_database.dart';
+
+class _PipCoordinator implements IosPlaybackCoordinator {
+  final _session = ValueNotifier<PlaybackSession?>(null);
+  int closeCalls = 0;
+
+  @override
+  PlaybackSession? get session => _session.value;
+
+  @override
+  ValueListenable<PlaybackSession?> get sessionListenable => _session;
+
+  @override
+  Stream<MediaIdentity> get checkpointChanges =>
+      const Stream<MediaIdentity>.empty();
+
+  @override
+  Future<PlaybackSession> open(
+    MediaIdentity identity, {
+    Future<void> Function()? waitForSurface,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<PlaybackSession?> close({bool discardProgress = false}) async {
+    closeCalls++;
+    _session.value = null;
+    return null;
+  }
+
+  void dispose() => _session.dispose();
+}
 
 class _EmptySearchHomeRepository extends HomeRepository {
   _EmptySearchHomeRepository(super.sources);
@@ -123,6 +158,7 @@ void main() {
     expect(matches('/recent'), isTrue);
     expect(matches('/search'), isTrue);
     expect(matches('/settings'), isTrue);
+    expect(matches('/player'), isTrue);
     expect(matches('/music'), isFalse);
     expect(matches('/health'), isFalse);
     expect(matches('/sources/emby-1'), isFalse);
@@ -210,6 +246,67 @@ void main() {
     expect(find.text('Trakt'), findsNothing);
     expect(find.text('保险库'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets(
+    'iOS app overlays the in-app PiP window above tabs without blocking them',
+    (tester) async {
+      await _pumpIosApp(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ReelNestApp)),
+      );
+      final sources = container.read(sourceRepositoryProvider);
+      final session = PlaybackSession(
+        sources: sources,
+        records: PlaybackRepository(sources.database),
+        createEngine: () => throw UnimplementedError(),
+      );
+      final coordinator = _PipCoordinator();
+      addTearDown(() {
+        session.dispose();
+        coordinator.dispose();
+      });
+      container
+          .read(iosPipControllerProvider.notifier)
+          .start(
+            session: session,
+            backend: coordinator,
+            request: const IosPlaybackRequest(
+              identity: (sourceId: 'emby-1', localId: 'movie-1'),
+              title: '画中画',
+            ),
+          );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('ios-pip-overlay')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-pip-surface')), findsNothing);
+
+      // Taps outside the floating window still reach the shell beneath it.
+      await tester.tap(find.byKey(const ValueKey('ios-tab-library')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-add-server')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-pip-overlay')), findsOneWidget);
+
+      final before = tester.getRect(
+        find.byKey(const ValueKey('ios-pip-overlay')),
+      );
+      await tester.drag(
+        find.byKey(const ValueKey('ios-pip-overlay')),
+        const Offset(-60, -100),
+      );
+      await tester.pump();
+      final after = tester.getRect(
+        find.byKey(const ValueKey('ios-pip-overlay')),
+      );
+      expect(after.left, lessThan(before.left - 20));
+      expect(after.top, lessThan(before.top - 60));
+
+      await tester.tap(find.byKey(const ValueKey('ios-pip-close')));
+      await tester.pumpAndSettle();
+      expect(coordinator.closeCalls, 1);
+      expect(find.byKey(const ValueKey('ios-pip-overlay')), findsNothing);
+      expect(find.byKey(const ValueKey('ios-add-server')), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('add-server sheet lists only Emby, Jellyfin and Plex', (
     tester,

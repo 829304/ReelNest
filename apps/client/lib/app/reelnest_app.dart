@@ -10,11 +10,14 @@ import '../features/metadata/application/automatic_tmdb_providers.dart';
 
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../domain/media_source.dart';
 import '../domain/video_library.dart';
 import '../features/home/application/home_providers.dart';
 import '../features/playback/application/transient_playback_providers.dart';
+import '../features/playback/presentation/ios/ios_pip_overlay.dart';
+import '../features/playback/presentation/ios/ios_playback_request.dart';
 import '../features/settings/application/appearance_controller.dart';
 import '../features/settings/application/library_backup_actions.dart';
 import '../features/onboarding/application/onboarding_controller.dart';
@@ -172,10 +175,46 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
           data: IosTheme.cupertinoTheme(Theme.of(context).brightness),
           child: DefaultTextStyle(
             style: IosText.body(palette),
-            child: content,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                content,
+                Positioned.fill(child: _IosPipLayer(router: router)),
+              ],
+            ),
           ),
         );
       },
+    );
+  }
+}
+
+/// Watches only whether the in-app PiP window is active so dragging the window
+/// does not rebuild the whole app shell.
+class _IosPipLayer extends ConsumerWidget {
+  const _IosPipLayer({required this.router});
+
+  final GoRouter router;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final active = ref.watch(
+      iosPipControllerProvider.select((state) => state != null),
+    );
+    if (!active) return const SizedBox.shrink();
+    return IosPlayerPipOverlay(
+      onRestore: (pip) {
+        ref.read(iosPipControllerProvider.notifier).clear();
+        if (pip.session.isClosed) return;
+        final request = IosPlaybackRequest(
+          identity: pip.session.item?.identity ?? pip.request.identity,
+          title: pip.request.title,
+          subtitle: pip.request.subtitle,
+        );
+        unawaited(router.push('/player', extra: request));
+      },
+      resolveDialogContext: () =>
+          router.routerDelegate.navigatorKey.currentState?.overlay?.context,
     );
   }
 }

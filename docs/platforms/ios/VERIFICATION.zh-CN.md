@@ -307,6 +307,57 @@
   - `flutter analyze --fatal-infos` 无问题；全量 `flutter test`：1645 通过、48 跳过、0 失败。
 - 未处理/后续：Emby 单条目内多 MediaSources 分卷/版本；首页/搜索/最近卡片级去重（当前多个分卷条目仍可能并列出现，但点进后收敛到同一作品详情）；真实 Emby 多分卷样本实机验证；播放器按分卷队列自动续播下一部；剧集/多分卷深色模拟器截图与真机。
 
+### iOS 播放页与首期手势（2026-12-21）
+
+- 范围：按确认方案实现 iOS 全屏播放页，先把“能播、能控、能续播、能写回”接通；音轨/字幕切换面板、清晰度切换、播放统计/网络速率 HUD、画中画与后台音频留到后续。
+- 后端接入：
+  - `IosPlaybackBackend` 实现 `IosPlaybackCoordinator` 接口（`session`、`sessionListenable`、`checkpointChanges`、`open`、`close`）；`open` 支持 `waitForSurface`，让页面先渲染 `Video` surface 再开始播放。
+  - `PlaybackSession` 新增可选 `queueResolver`；iOS 后端通过它复用共享队列（剧集按当前剧集库顺序），并对多分卷电影按 `buildIosMovieWork` 生成有序分卷队列，播完当前分卷可自动衔接下一分卷。
+  - 复用共享 `PlaybackSession` 的续播、checkpoint/Emby 进度上报、结束自动下一集、暂停/恢复等逻辑；iOS 不新增第二套播放器后端。
+- 播放页（`lib/features/playback/presentation/ios/ios_player_page.dart`，路由 `/player`，请求 `IosPlaybackRequest{identity,title,subtitle}`）：
+  - 全屏黑底 + `engine.surface()`，顶部安全区返回/作品标题/副标题/锁定控制栏圆形玻璃按钮；中央 ±10 秒与播放/暂停胶囊按钮；底部可点击/横向拖动的时间轴（当前时间/总时长）；加载中“正在准备播放…”、错误提示与重试/退出、进度保存失败对话框（重试/放弃进度并退出）。
+  - 控制栏显示 3.6 秒后自动隐藏（播放中），单击画面切换显隐；暂停时保持显示。
+  - 手势：左右侧双击 ±10 秒并显示居中 HUD；左右滑动进度预览、松手提交 seek；左侧上下滑仅调玩家内黑色遮罩亮度（不改系统亮度）；右侧上下滑调音量并持久化；锁定控制栏后隐藏所有控制、禁用手势，仅保留解锁按钮。
+  - 详情页接入：电影详情（含多分卷当前分卷）与剧集详情（当前选中集）的播放胶囊都跳转 `/player`；原“iOS 播放页即将接入”占位弹窗已删除；系列/分卷标题与当前集上下文传入播放页。
+  - 进度刷新：播放页监听 iOS 后端 `checkpointChanges`，检查点后刷新 `playbackCheckpointProvider` 与 `homePlaybackRevisionsProvider`；退出/最终保存后再次刷新详情与首页继续观看数据。
+- 验证：
+  - 新增 `test/ios_player_test.dart` 3 项通过（本地临时文件 + `FakeVideoEngine` + 测试 `IosPlaybackCoordinator`）：打开/自动隐藏/点击显示、播放暂停、双击 ±10s、横滑 seek、左侧亮度遮罩、右滑音量、时间轴点击 seek、锁定禁用与解锁、返回保存进度并释放引擎、保存失败重试/放弃流程。
+  - `test/ios_home_test.dart` 26 项通过（新增详情页播放胶囊打开 `/player` 与失败返回用例）；`test/ios_shell_test.dart` 路由表包含 `/player`；`flutter analyze --fatal-infos` 无问题；全量 `flutter test`：1649 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 18 Pro / iOS 27.2）新增 `integration_test/ios_player_preview_test.dart` 通过：控制栏显示、自动隐藏、双击 +10s HUD、音量 HUD、亮度 HUD/遮罩、锁定画面；截图保存在 `apps/client/build/ios-home-preview-v3/`（`ios-player-controls.png`、`ios-player-controls-hidden.png`、`ios-player-seek-hud.png`、`ios-player-volume-hud.png`、`ios-player-brightness.png`、`ios-player-locked.png`）。预览使用 `FakeVideoEngine`，不是真实视频解码。
+- 未处理/后续：真实 Emby/Jellyfin/Plex 视频在模拟器/真机上的实际解码、真实流播放/转码续播/进度写回联调；音轨/字幕/清晰度面板；播放信息与网络速率 HUD；多分卷/剧集自动衔接的真实播放验证；横竖屏与安全区极端尺寸；真机 iPhone 16 Pro 侧载验证。（其中音轨/字幕/清晰度面板、播放统计与网络速率 HUD、应用内画中画与后台音频已在下一章实现，限制见下一章。）
+
+### iOS 播放面板、播放统计/网络速率 HUD、应用内画中画与后台音频（2026-12-21）
+
+- 范围：承接上一章留待后续的四项；继续复用共享 `PlaybackSession` 与 `VideoStatsSampler`，不新增第二套播放后端。改动尚未提交。
+- 音轨/字幕/清晰度/统计面板（`lib/features/playback/presentation/ios/ios_player_panels.dart`）：
+  - 底部控制栏新增音轨、字幕、清晰度（仅 `session.qualityOptions.length > 1` 时显示）、播放统计、画中画（锁定控制栏时不显示）按钮；面板为 `showCupertinoModalPopup` 暗色玻璃底部弹层（高度 `min(屏高 × 0.68, 520/560)`），带标题与关闭按钮。
+  - 音轨：`自动选择`（`selectAudio(null)`）与音轨列表（`selectAudio(id)`），打开时刷新轨道，空列表显示加载/暂无回传提示。
+  - 字幕：关闭字幕；字幕延迟 `-0.1 / +0.1 / 重置`（`session.subtitleDelay`，显示如 `+0.1 秒`/`0.0 秒`）；内嵌字幕；远程媒体显示“服务器字幕”列表（`selectServerSubtitle`）与“刷新服务器字幕”（`refreshServerSubtitles`），失败显示错误文案；同目录外挂字幕（`addSubtitle`）与已加载外挂轨；打开时刷新轨道，远程媒体同时刷新服务器字幕。
+  - 清晰度：列出 `session.qualityOptions` 的标签/说明并勾选当前项；选择后先关闭弹层再 `selectQuality`；无选项时显示“当前片源不支持切换清晰度”。
+  - 统计面板：使用共享 `VideoStatsSampler`（默认 1 秒间隔），只在面板挂载期间绑定 `session.engine` 与当前媒体；关闭面板即 `dispose` 停止采样；换引擎/换媒体/加载中/出错时重新绑定并清空旧快照。只读当前引擎属性，不重启、不 seek、不改播放选项、不探测网络、不持久化、不写日志。
+  - 六项展示：输出 FPS（估算，`xx.xx FPS（估算）`）、解码器丢帧与视频输出丢帧分开、实际解码（`no` 显示“软件解码”，空或路径样式显示 `--`）、VO 渲染 pass（逐项显示 `最近/平均/峰值 ms`，注明仅已返回项、非整帧或 GPU 总耗时；无 pass 时显示 `-- · 当前 VO 未提供统计`）、前向缓存（`字节 x · 时长 约 x.x s`）、AV 同步偏差（`±xx.x ms`）。未知/无效显示 `--`，有效 0 保留（如 `0`、`0 B`、`0.00 FPS（估算）`）；顶部状态标记“正在载入/暂不可用/正在缓冲/播放中/已暂停”。
+- 网络速率 HUD（`ios_player_page.dart`）：
+  - 复用桌面规则：`formatIosPlayerNetworkSpeed`（null → `-- KB/s`；0 → `0 KB/s`；小于 10 KB/s 显示一位小数 KB/s；小于 1 MB/s 显示整数 KB/s；否则一位小数 MB/s）；`shouldShowIosNetworkSpeed` 仅在远程 HTTP(S) 媒体（`item.remote != null` 或 `httpStream`）、无本地 `filePath`、未锁定控制栏、且（控制栏可见或暂停/未播放或加载中或出错）时显示；加载/出错无读数显示 `-- KB/s`。mini/PiP 小窗不显示。
+  - 数据只取 `VideoClock.networkBytesPerSecond`（引擎对远程 HTTP(S) 的估算），不额外探测网络、不重下载、不以媒体码率代替；未知/本地/离线为 null。位置为右上角安全区下方固定 HUD，`IgnorePointer` 不拦截手势；用 `ValueListenableBuilder<VideoClock>(valueListenable: session.timeline)` 实时更新速率，播放页同时通过 `timeline` 监听刷新播放/加载状态与每秒时间文本（此前只监听 session 通知导致时间与 HUD 不刷新）。
+- 应用内画中画（`ios_pip_overlay.dart`、`reelnest_app.dart`）：
+  - 全屏播放页新增“画中画”按钮：未锁定、未在关闭中、会话已就绪且当前路由可 pop 时，记录 `iosPipControllerProvider` 状态（同一 `PlaybackSession`、后端、`IosPlaybackRequest`）、取消控件自动隐藏定时器、移交 surface 并 pop 播放页；会话继续播放、不关闭不释放引擎。
+  - `ReelNestApp` 仅在 iOS 分支的 `MaterialApp.router.builder` 顶层 Stack 叠加 `_IosPipLayer` → `IosPlayerPipOverlay`（导航之上、不阻塞其余页面点击）；小窗为 16:9 圆角黑色玻璃窗，宽度 `min(184, 屏宽 × 46%)`，默认位于右下安全区内，可在安全区内拖动并记住位置；点按小窗清除覆盖并以当前会话/媒体重新 push `/player`（复用同一 session，不重新 open）；进入新播放页时清除旧小窗；会话被外部关闭时自动移除小窗；显示期间复用已有引擎 surface，避免重复创建与 GlobalKey 冲突。
+  - 关闭小窗：调用 `backend.close()` 保存进度；保存失败时通过导航 overlay context 弹出与全屏页相同的重试/放弃进度对话框；成功后刷新 `playbackCheckpointProvider` 与 `homePlaybackRevisionsProvider` 并清除小窗。
+  - 限制：这是应用内悬浮小窗，不是系统 `AVPictureInPictureController` 跨 App 画中画。`media_kit_video` 的 iOS 渲染基于 FlutterTexture，无法交给系统 PiP 控制器；系统级跨 App 画中画需要另换原生渲染路径（如 AVSampleBufferDisplayLayer/AVPlayerLayer）并调整架构，未实现。小窗本身没有独立播放/暂停控件，需点按回到播放页操作。
+- 后台音频：
+  - 原生：`Info.plist` 新增 `UIBackgroundModes: [audio]`；`AppDelegate.swift` 新增 `reelnest/playback_audio` 方法通道，`setActive(bool)` 调用 `AVAudioSession.sharedInstance().setActive(_:options:)`（激活无选项，停用带 `.notifyOthersOnDeactivation`），参数或系统错误以 `FlutterError` 返回；启动时已配置的 `.playback` / `.moviePlayback` 音频类别保持不变。
+  - Dart：新增 `lib/platform/playback_audio_session.dart`（`PlaybackAudioSession.setActive`），串行排队调用通道并吞掉平台失败，前台播放不依赖该辅助；`IosPlaybackBackend` 监听会话与 `timeline`，当存在引擎、无错误且（播放中或加载中）时激活音频会话，暂停/关闭/出错/会话退役时停用；生命周期 `paused/detached` 改为只保存进度、不再暂停播放（移除原 `pauseAndSave`），`resumed` 重新同步；后端 `dispose` 时若已激活则停用，`open` 新会话沿用同一逻辑。
+  - 限制：锁屏/控制中心 Now Playing 与远程控制命令未实现；无音频输出设备或音频会话被系统中断的场景未处理；真机后台音频未验证。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 9 项通过：网络速率格式/显隐规则单测；音轨选择、外挂字幕选择、字幕延迟 ±0.1 与重置、清晰度选择并关闭弹层；播放统计面板展示六项与有效 0、约 1Hz 采样并在关闭面板后停止、未知 `--`、无 VO pass 文案；网络速率 HUD（本地文件隐藏、远程 HTTP 流显示并可随 `timeline` 读数从 `20 KB/s` 变 `0 KB/s` 与 `-- KB/s`、控制栏隐藏/锁定时隐藏）；画中画交接后播放页消失、小窗与 surface 显示且会话未关闭、拖动、点按恢复复用会话、返回关闭；画中画关闭时保存失败的重试/放弃流程。
+  - `test/ios_playback_backend_test.dart` 2 项通过：`PlaybackAudioSession` 通道 `setActive(true/false)` 顺序转发；基于 Emby fixture 的后端测试验证打开影片激活音频、`paused` 仅后台保存进度（12s）且不暂停/不关音频、暂停停用、恢复重新激活、`close` 停用音频并释放引擎。
+  - `test/ios_shell_test.dart` 10 项通过（新增 iOS app 顶层画中画小窗覆盖在标签页之上但不阻塞标签切换、拖动、关闭移除）；`test/ios_home_test.dart` 26 项通过。
+  - 全量 `flutter test`：1658 通过、48 跳过、0 失败。
+  - 原生编译：`flutter build ios --simulator --debug` 通过（`build/ios/iphonesimulator/Runner.app`），确认 `AppDelegate.swift` 新通道与 `Info.plist` 后台音频配置可编译。
+  - 预览：`integration_test/ios_player_preview_test.dart` 在 iPhone 18 Pro（iOS 27.2）模拟器重新运行通过（控制栏显示/自动隐藏、双击 +10s、音量、亮度、锁定截图步骤全部通过）；本批次未新增面板、统计、网络速率 HUD 与画中画小窗的模拟器截图，也未做真实 Emby/Jellyfin/Plex 流的轨道/清晰度/服务器字幕、真实网络速率读数、真实视频画中画渲染与真机后台音频验收。
+- 未处理/后续：系统级跨 App 画中画（需原生渲染路径）；锁屏/控制中心 Now Playing 与远程控制；真机后台音频、音频中断恢复；真实服务器流的音轨/字幕/清晰度/服务器字幕联调与真实网络速率读数；预览小窗默认右下位置可能与底部 Dock 局部重叠（可拖动，必要时调整默认位置）；真机 iPhone 16 Pro 侧载验证。
+
 ## 记录模板
 
 ```text
