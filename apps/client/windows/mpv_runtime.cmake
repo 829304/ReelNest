@@ -53,11 +53,11 @@ if(NOT reelnest_mpv_valid)
   endif()
   find_program(reelnest_7z NAMES 7z 7z.exe)
   if(reelnest_7z)
-    file(REMOVE "${reelnest_mpv_dll}")
+    file(REMOVE_RECURSE "${reelnest_mpv_dir}/include")
+    file(REMOVE "${reelnest_mpv_dir}/libmpv.dll.a" "${reelnest_mpv_dll}")
     execute_process(
       COMMAND "${reelnest_7z}" x -y "${reelnest_mpv_archive}"
-        libmpv-2.dll -so
-      OUTPUT_FILE "${reelnest_mpv_dll}"
+        "-o${reelnest_mpv_dir}"
       RESULT_VARIABLE reelnest_mpv_extract_status
     )
   else()

@@ -209,6 +209,13 @@ void main() {
       tmdbBatchProvider.overrideWith(() => batch),
       tmdbMovieServiceProvider.overrideWithValue(service),
       tmdbClientProvider.overrideWithValue(fixture.client()),
+      // Keep widget tests deterministic. The detail-artwork provider is
+      // exercised by the page, while the HTTP client itself is covered by
+      // the TMDB client tests. Avoid leaving a real socket connect pending
+      // after the widget tree is disposed.
+      tmdbDetailArtworkBytesProvider.overrideWith(
+        (ref, url) async => tmdbFixturePng,
+      ),
       if (detailSupplement != null)
         tmdbDetailSupplementProvider.overrideWith(
           (ref, key) => detailSupplement(key),

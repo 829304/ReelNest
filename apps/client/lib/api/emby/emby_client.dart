@@ -41,6 +41,7 @@ class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
   final Duration timeout;
   final int maxResponseBytes;
   final int maxArtworkBytes;
+  var _closed = false;
   // Learned page sizes are bounded, session-local and contain no credentials.
   final _itemPageLimits = <_ItemPageScope, int>{};
   String get userAgent => 'ReelNest/0.1.0 (${Platform.operatingSystem})';
@@ -612,6 +613,9 @@ class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
     Uri? resource,
     MediaSourceKind kind = MediaSourceKind.emby,
   }) async {
+    if (_closed) {
+      throw const EmbyFailure(EmbyError.network, '远程媒体客户端已关闭。');
+    }
     cancellation?.check();
     HttpClientRequest? active;
     final activeBody = RemoteResponseReader();
@@ -761,7 +765,13 @@ class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
               error is HandshakeException ||
               error is TimeoutException;
           if (transientNetwork) httpTelemetry.recordFailure(error);
-          if (!allowTransientRetry || retry >= 2 || !transientNetwork) {
+          // A provider can dispose the shared client while a reachability
+          // probe is still waiting for a socket. The close is terminal for
+          // that request and must not create a new backoff timer or request.
+          if (_closed ||
+              !allowTransientRetry ||
+              retry >= 2 ||
+              !transientNetwork) {
             rethrow;
           }
           active?.abort();
@@ -808,6 +818,8 @@ class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
 
   @override
   void close() {
+    if (_closed) return;
+    _closed = true;
     PlaybackDiagnostics().recordHttpTelemetry('emby', httpTelemetry.snapshot());
     _itemPageLimits.clear();
     _http.close(force: true);

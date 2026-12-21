@@ -509,18 +509,43 @@ class TmdbClient implements HttpTelemetryClient {
     }
     final cancelled = Completer<Uint8List>();
     HttpClientRequest? active;
+    Future<HttpClientRequest>? opening;
+    var finished = false;
     final unlisten = cancellation.listen(() {
       active?.abort(const ScanCancelled());
+      // getUrl can still be waiting for DNS/TCP. Keep a handle to that
+      // future and abort the late request as soon as the socket is ready.
+      final pending = opening;
+      if (pending != null) {
+        unawaited(
+          pending.then((request) {
+            if (cancellation.isCancelled || finished) {
+              request.abort(const ScanCancelled());
+            }
+          }, onError: (_) {}),
+        );
+      }
       if (!cancelled.isCompleted) {
         cancelled.completeError(const ScanCancelled());
       }
     });
-    var finished = false;
     Future<Uint8List> perform([int attempt = 0]) async {
       cancellation.check();
       if (finished) throw const ScanCancelled();
       final trace = httpTelemetry.start(uri);
-      final request = active = await _http.getUrl(uri);
+      final requestFuture = _http.getUrl(uri);
+      opening = requestFuture;
+      late final HttpClientRequest request;
+      try {
+        request = await requestFuture;
+      } finally {
+        if (identical(opening, requestFuture)) opening = null;
+      }
+      if (cancellation.isCancelled || finished) {
+        request.abort(const ScanCancelled());
+        throw const ScanCancelled();
+      }
+      active = request;
       trace.requestReady();
       try {
         cancellation.check();
@@ -595,6 +620,10 @@ class TmdbClient implements HttpTelemetryClient {
       finished = true;
       unlisten();
       active?.abort();
+      final pending = opening;
+      if (pending != null) {
+        unawaited(pending.then((request) => request.abort(), onError: (_) {}));
+      }
     }
   }
 
