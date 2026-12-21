@@ -49,7 +49,9 @@ def validate_bundle(bundle: Path) -> None:
     if not bundle.is_dir():
         fail(f"Linux Release bundle does not exist: {bundle}")
 
-    required = (bundle / "reelnest", bundle / "data/app.so")
+    # Flutter's Linux bundle installs the AOT library below lib/. Windows uses
+    # data/app.so, but that layout does not apply to the Linux runner.
+    required = (bundle / "reelnest", bundle / "lib/libapp.so")
     missing = [str(path.relative_to(bundle)) for path in required if not path.is_file()]
     if missing:
         fail("Linux Release bundle is missing: " + ", ".join(missing))
@@ -90,13 +92,13 @@ def verify_archive(archive_path: Path) -> None:
     with tarfile.open(archive_path, "r:gz") as archive:
         members = archive.getmembers()
         names = [member.name for member in members]
-    required = {"reelnest", "data/app.so"}
+    required = {"reelnest", "lib/libapp.so"}
     normalized = {name.rstrip("/") for name in names}
     missing = sorted(required - normalized)
     if missing:
         fail("Linux archive is missing: " + ", ".join(missing))
     top_level = {Path(name).parts[0] for name in names if Path(name).parts}
-    unexpected = sorted(top_level - {"reelnest", "data"})
+    unexpected = sorted(top_level - {"reelnest", "data", "lib"})
     if unexpected:
         fail("Linux archive contains unexpected top-level entries: " + ", ".join(unexpected))
     unsafe: list[str] = []

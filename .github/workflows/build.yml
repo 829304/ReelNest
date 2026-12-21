@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - if: matrix.target == 'windows'
         shell: pwsh
-        run: choco install unzip -y --no-progress
+        run: choco install unzip 7zip -y --no-progress
       - uses: ./.github/actions/setup-flutter
       - if: matrix.target == 'linux'
         run: |

@@ -51,14 +51,20 @@ if(NOT reelnest_mpv_valid)
       message(FATAL_ERROR "Pinned LGPL libmpv download/hash verification failed: ${reelnest_mpv_download}")
     endif()
   endif()
-  execute_process(
-    # Extract the complete archive instead of selecting a member by name.
-    # CMake's Windows archive backend can report success for the member
-    # selection while leaving the DLL absent or stale on some runner images.
-    COMMAND "${CMAKE_COMMAND}" -E tar xf "${reelnest_mpv_archive}"
-    WORKING_DIRECTORY "${reelnest_mpv_dir}"
-    RESULT_VARIABLE reelnest_mpv_extract_status
-  )
+  find_program(reelnest_7z NAMES 7z 7z.exe)
+  if(reelnest_7z)
+    execute_process(
+      COMMAND "${reelnest_7z}" x -y "${reelnest_mpv_archive}"
+        "-o${reelnest_mpv_dir}"
+      RESULT_VARIABLE reelnest_mpv_extract_status
+    )
+  else()
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E tar xf "${reelnest_mpv_archive}"
+      WORKING_DIRECTORY "${reelnest_mpv_dir}"
+      RESULT_VARIABLE reelnest_mpv_extract_status
+    )
+  endif()
   if(NOT reelnest_mpv_extract_status EQUAL 0)
     message(FATAL_ERROR "Pinned LGPL libmpv extraction failed")
   endif()

@@ -77,7 +77,7 @@
 ### 第 8 阶段 Windows/Linux 发布校验脚本与 CI（2026-12-20）
 
 - Windows `scripts/package-windows.ps1` 已补充 PE x64 头检查、运行时白名单和用户数据保护。脚本要求 `reelnest.exe` 与 `data/app.so`，拒绝 `userdata`、凭据、缓存、日志、临时目录、SQLite 和 PDB，并生成 ZIP 的 SHA-256 清单。
-- Linux 新增 `scripts/package-linux.py`。脚本检查 `reelnest` 是 64 位 little-endian x86_64 ELF、具备用户执行权限，检查 `data/app.so`、禁止用户数据/凭据/缓存/日志/临时目录/SQLite/PDB，并拒绝指向包外的符号链接。通过后生成 `reelnest-linux-x64.tar.gz` 与 `.sha256`。
+- Linux 新增 `scripts/package-linux.py`。脚本检查 `reelnest` 是 64 位 little-endian x86_64 ELF、具备用户执行权限，检查 Flutter Linux bundle 的 `lib/libapp.so`、禁止用户数据/凭据/缓存/日志/临时目录/SQLite/PDB，并拒绝指向包外的符号链接。通过后生成 `reelnest-linux-x64.tar.gz` 与 `.sha256`。
 - `.github/workflows/build.yml` 已改为调用 Linux 校验脚本，并让 Windows/Linux/macOS 构建任务同时上传归档和同名 SHA-256 清单。CI 配置和脚本静态检查完成，不能据此宣称 Windows/Linux 原生构建或安装验收已通过。
 
 ### 第 8 阶段 CI 运行记录核对（2026-12-20）
