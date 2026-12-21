@@ -30,7 +30,10 @@ class _TransactionLifetime {
 class LibraryDatabase extends GeneratedDatabase {
   LibraryDatabase(super.executor);
 
-  static const _busyTimeout = 'PRAGMA busy_timeout = 5000';
+  // A second desktop window can open while the main window commits its
+  // startup transaction. Keep SQLite waiting through that short exclusive
+  // window instead of surfacing a transient `database is locked` error.
+  static const _busyTimeout = 'PRAGMA busy_timeout = 15000';
 
   // SQLite collations are connection-local, including in the background isolate.
   static void setup(Database database) {
