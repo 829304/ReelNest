@@ -235,9 +235,7 @@ class LocalFileMonitor implements FileChangeMonitor {
     }
   }
 
-  Future<Set<String>> _hiddenDirectories(
-    List<Directory> children,
-  ) async {
+  Future<Set<String>> _hiddenDirectories(List<Directory> children) async {
     final paths = children.map((entity) => entity.path).toList();
     try {
       return await hiddenFilePaths(paths);
@@ -245,7 +243,8 @@ class LocalFileMonitor implements FileChangeMonitor {
       // A mounted NAS can remove a directory between list() and getattrlist.
       // Ignore that one vanished entry while preserving permission and other
       // I/O failures for the caller to report and retry.
-      final missing = error.path != null &&
+      final missing =
+          error.path != null &&
           await FileSystemEntity.type(error.path!, followLinks: false) ==
               FileSystemEntityType.notFound;
       if (!missing) rethrow;

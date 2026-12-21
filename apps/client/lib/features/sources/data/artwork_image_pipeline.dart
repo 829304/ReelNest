@@ -345,7 +345,8 @@ class _ArtworkImage extends ImageProvider<ArtworkImageKey> {
 /// Cancellation is expected during route teardown and must not be reported as
 /// a failed image resource after the cache has already been closed.
 class _ArtworkImageStreamCompleter extends OneFrameImageStreamCompleter {
-  _ArtworkImageStreamCompleter(this.owner, Future<ImageInfo> image) : super(image);
+  _ArtworkImageStreamCompleter(this.owner, Future<ImageInfo> image)
+    : super(image);
 
   final ArtworkImagePipeline owner;
 
