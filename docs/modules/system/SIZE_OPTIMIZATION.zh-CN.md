@@ -68,6 +68,19 @@ Windows 共 50 个文件，解压后 333,594,101 bytes，最大文件是 `libmpv
 
 Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退出，退出码为 0。Linux runner 通过 Xvfb 解压启动，观察 7 秒后正常退出，退出码为 0。macOS verification 报告确认 25 个 Mach-O 均包含 arm64 和 x86_64，签名检查和发布包白名单通过。上述是 CI runner 证据，不能替代真实 Windows/Linux/macOS 目标机的人工安装、升级和硬件兼容性验收。
 
+## 低风险裁剪候选初筛（2026-12-21）
+
+对三平台 CI 清单做了只读分类检查，当前没有可以直接删除的运行时文件。
+
+- Windows 最大文件是 `libmpv-2.dll`、FFmpeg 解码/滤镜 DLL 和 Flutter 引擎，它们分别承载播放器、媒体格式和桌面运行时能力，不能以体积为理由删除。
+- `vk_swiftshader.dll`、Vulkan/ANGLE 运行库属于图形后备路径。除非以后明确放弃软件渲染兼容，否则保留。
+- `hls1.4.10.js` 由 media_kit 的 HLS 资源带入，不能按“网页脚本”误删。`NOTICES.Z` 属于运行时许可说明，也不能删除。
+- Windows/Linux 都包含约 1.23 MiB 的品牌 PNG。它是当前唯一值得做低风险 A/B 的资源候选，但要先确认启动图标、Retina/高 DPI 清晰度和三端显示一致，再考虑无损压缩或重新导出。
+- Flutter shader、Material Icons 和 `data/reelnest.png` 目前没有足够证据证明是重复文件。它们可能分别服务于 Flutter 渲染、Material 组件和原生窗口图标，暂不删除。
+- macOS 通用包的主要体积来自双架构原生二进制。单架构 ZIP 已经完成，继续减少体积需要改分发策略或重编译原生媒体库，不能通过白名单清理安全获得。
+
+因此 O1-SIZE 下一步只评估品牌 PNG 的无损重导出和按架构分发，不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。
+
 ## 当前工作区源文件清单
 
 | 范围 | 文件数 | 字节数 | 说明 |
