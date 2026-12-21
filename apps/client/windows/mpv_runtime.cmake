@@ -56,7 +56,8 @@ if(NOT reelnest_mpv_valid)
     file(REMOVE_RECURSE "${reelnest_mpv_dir}/include")
     file(REMOVE "${reelnest_mpv_dir}/libmpv.dll.a" "${reelnest_mpv_dll}")
     execute_process(
-      COMMAND "${reelnest_7z}" x -y "${reelnest_mpv_archive}"
+      COMMAND "${reelnest_7z}" e -y -aoa "${reelnest_mpv_archive}"
+        "libmpv-2.dll"
         "-o${reelnest_mpv_dir}"
       RESULT_VARIABLE reelnest_mpv_extract_status
     )
