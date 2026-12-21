@@ -53,9 +53,11 @@ if(NOT reelnest_mpv_valid)
   endif()
   find_program(reelnest_7z NAMES 7z 7z.exe)
   if(reelnest_7z)
+    file(REMOVE "${reelnest_mpv_dll}")
     execute_process(
       COMMAND "${reelnest_7z}" x -y "${reelnest_mpv_archive}"
-        "-o${reelnest_mpv_dir}"
+        libmpv-2.dll -so
+      OUTPUT_FILE "${reelnest_mpv_dll}"
       RESULT_VARIABLE reelnest_mpv_extract_status
     )
   else()
@@ -67,6 +69,9 @@ if(NOT reelnest_mpv_valid)
   endif()
   if(NOT reelnest_mpv_extract_status EQUAL 0)
     message(FATAL_ERROR "Pinned LGPL libmpv extraction failed")
+  endif()
+  if(NOT EXISTS "${reelnest_mpv_dll}")
+    message(FATAL_ERROR "Pinned LGPL libmpv extraction did not produce libmpv-2.dll")
   endif()
   file(SHA256 "${reelnest_mpv_dll}" reelnest_mpv_actual)
   if(NOT reelnest_mpv_actual STREQUAL reelnest_mpv_dll_sha256)
