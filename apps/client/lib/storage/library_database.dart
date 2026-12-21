@@ -40,7 +40,17 @@ class LibraryDatabase extends GeneratedDatabase {
     // Drift reads user_version before beforeOpen. A main-window commit can
     // briefly hold an exclusive lock even on an already initialized library.
     database.execute(_busyTimeout);
-    database.execute('PRAGMA journal_mode = WAL');
+    // The first connection enables WAL for future windows. A later window may
+    // open while another process holds an exclusive startup lock, in which
+    // case SQLite rejects the idempotent journal-mode write. The existing WAL
+    // mode remains usable, so leave it unchanged and continue to schema reads.
+    try {
+      database.execute('PRAGMA journal_mode = WAL');
+    } catch (error) {
+      if (!error.toString().toLowerCase().contains('database is locked')) {
+        rethrow;
+      }
+    }
     database.createCollation(
       name: 'library_title',
       function: (a, b) => libraryTitleCompare(a ?? '', b ?? ''),
