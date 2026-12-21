@@ -52,7 +52,10 @@ if(NOT reelnest_mpv_valid)
     endif()
   endif()
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E tar xf "${reelnest_mpv_archive}" libmpv-2.dll
+    # Extract the complete archive instead of selecting a member by name.
+    # CMake's Windows archive backend can report success for the member
+    # selection while leaving the DLL absent or stale on some runner images.
+    COMMAND "${CMAKE_COMMAND}" -E tar xf "${reelnest_mpv_archive}"
     WORKING_DIRECTORY "${reelnest_mpv_dir}"
     RESULT_VARIABLE reelnest_mpv_extract_status
   )
