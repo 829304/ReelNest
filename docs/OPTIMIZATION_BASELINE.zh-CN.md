@@ -16,7 +16,7 @@
 | `apps/client/assets` 磁盘大小 | 1.3 MB | `du -sh` |
 | 直接运行时依赖 | 25 个，不含 Flutter SDK | `pubspec.yaml` |
 
-当前资源中最大文件是 `assets/branding/reelnest_logo.png`，约 1.2 MB。Emby 和 Plex 品牌资源合计约 20 KB，资源目录没有发现测试媒体或文档文件。
+初始资源盘点中最大文件是 `assets/branding/reelnest_logo.png`，约 1.2 MB。随后已将应用内品牌图等比缩放到 512×512，当前文件为 317,678 bytes。Emby 和 Plex 品牌资源合计约 20 KB，资源目录没有发现测试媒体或文档文件。
 
 ## 2. 内存基线
 

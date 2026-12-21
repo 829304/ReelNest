@@ -75,11 +75,11 @@ Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退�
 - Windows 最大文件是 `libmpv-2.dll`、FFmpeg 解码/滤镜 DLL 和 Flutter 引擎，它们分别承载播放器、媒体格式和桌面运行时能力，不能以体积为理由删除。
 - `vk_swiftshader.dll`、Vulkan/ANGLE 运行库属于图形后备路径。除非以后明确放弃软件渲染兼容，否则保留。
 - `hls1.4.10.js` 由 media_kit 的 HLS 资源带入，不能按“网页脚本”误删。`NOTICES.Z` 属于运行时许可说明，也不能删除。
-- Windows/Linux 都包含约 1.23 MiB 的品牌 PNG。它是当前唯一值得做低风险 A/B 的资源候选，但要先确认启动图标、Retina/高 DPI 清晰度和三端显示一致，再考虑无损压缩或重新导出。
+- Windows/Linux 都包含品牌 PNG。已将应用内使用的 1024×1024 源图等比缩放为 512×512，文件从 1,289,387 bytes 降至 317,678 bytes。品牌位当前最大显示尺寸为 74 logical pixels，512px 仍覆盖高 DPI 显示。应用图标资源没有改动。
 - Flutter shader、Material Icons 和 `data/reelnest.png` 目前没有足够证据证明是重复文件。它们可能分别服务于 Flutter 渲染、Material 组件和原生窗口图标，暂不删除。
 - macOS 通用包的主要体积来自双架构原生二进制。单架构 ZIP 已经完成，继续减少体积需要改分发策略或重编译原生媒体库，不能通过白名单清理安全获得。
 
-因此 O1-SIZE 下一步只评估品牌 PNG 的无损重导出和按架构分发，不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。
+因此 O1-SIZE 下一步只评估品牌 PNG 的无损重导出和按架构分发，不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。当前清单中的旧体积仅作为变更前基线。
 
 ## 当前工作区源文件清单
 
@@ -95,7 +95,7 @@ Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退�
 
 | 资源 | 字节数 |
 |---|---:|
-| `assets/branding/reelnest_logo.png` | 1,289,387 |
+| `assets/branding/reelnest_logo.png` | 317,678 |
 | `assets/brands/plex.png` | 15,398 |
 | `assets/brands/emby.png` | 2,448 |
 | `assets/brands/README.md` | 1,051 |
@@ -129,7 +129,7 @@ python3 scripts/size_manifest.py \
 
 ## 当前结论与下一步
 
-1. 当前已知最大应用资源是 ReelNest 品牌 PNG，约 1.23 MiB。它属于低风险资源检查候选，但在确认 Retina 显示质量和启动图标引用前不直接压缩。
+1. 品牌 PNG 已完成低风险等比缩放，当前为 317,678 bytes。启动图标没有改动，待三平台 CI 重新生成清单并完成启动冒烟后确认最终收益。
 2. 运行时体积主要预计来自 Flutter AOT、Flutter 引擎、media_kit/libmpv、FFmpeg 和平台插件。源码与资源大小不能代表最终包占用。
 3. 三平台同一 CI 提交的 Release 清单、哈希和 runner 启动冒烟已经完成，下一步可以基于最大文件评估低风险压缩候选。
 4. 继续检查测试文件、文档、重复资源和未引用资源是否进入包。确认不会影响媒体格式、字幕、HDR、来源连接和原版行为后，再决定是否裁剪，暂不删除编解码器或外部来源能力。
