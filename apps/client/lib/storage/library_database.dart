@@ -40,6 +40,7 @@ class LibraryDatabase extends GeneratedDatabase {
     // Drift reads user_version before beforeOpen. A main-window commit can
     // briefly hold an exclusive lock even on an already initialized library.
     database.execute(_busyTimeout);
+    database.execute('PRAGMA journal_mode = WAL');
     database.createCollation(
       name: 'library_title',
       function: (a, b) => libraryTitleCompare(a ?? '', b ?? ''),
