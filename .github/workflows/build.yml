@@ -34,6 +34,9 @@ jobs:
         working-directory: apps/client
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - if: matrix.target == 'windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: ./.github/actions/setup-flutter
       - if: matrix.target == 'linux'
         run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev libsecret-1-dev libmpv-dev mpv
@@ -48,21 +51,29 @@ jobs:
         run: ../../scripts/package-windows.ps1
       - if: matrix.target == 'windows'
         shell: pwsh
+        run: python ../../scripts/size_manifest.py --archive build/reelnest-windows-x64.zip --output build/reelnest-windows-x64.manifest.json
+      - if: matrix.target == 'windows'
+        shell: pwsh
         run: ../../scripts/windows-smoke.ps1 -ObservationSeconds 7
       - if: matrix.target == 'linux'
         run: python3 ../../scripts/package-linux.py
       - if: matrix.target == 'linux'
+        run: python3 ../../scripts/size_manifest.py --archive build/reelnest-linux-x64.tar.gz --output build/reelnest-linux-x64.manifest.json
+      - if: matrix.target == 'linux'
         run: sudo apt-get install -y xvfb && bash ../../scripts/linux-smoke.sh build/reelnest-linux-x64.tar.gz 7 build/linux-smoke.json
       - if: matrix.target == 'macos'
         run: |
+          python3 ../../scripts/verify-macos-release.py build/macos/Build/Products/Release/ReelNest.app --json build/reelnest-macos.verification.json
           tar -czf build/reelnest-macos.tar.gz -C build/macos/Build/Products/Release ReelNest.app
           shasum -a 256 build/reelnest-macos.tar.gz | sed 's#build/##' > build/reelnest-macos.tar.gz.sha256
+          python3 ../../scripts/size_manifest.py --archive build/reelnest-macos.tar.gz --output build/reelnest-macos.manifest.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: reelnest-${{ matrix.target }}-${{ github.sha }}
           path: |
             ${{ matrix.artifact }}
             ${{ matrix.artifact }}.sha256
+            apps/client/build/reelnest-${{ matrix.target }}.manifest.json
           if-no-files-found: error
           retention-days: 7
       - if: matrix.target == 'windows'
@@ -77,5 +88,12 @@ jobs:
         with:
           name: reelnest-${{ matrix.target }}-smoke-${{ github.sha }}
           path: apps/client/build/linux-smoke.json
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.target == 'macos'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelnest-${{ matrix.target }}-verification-${{ github.sha }}
+          path: apps/client/build/reelnest-macos.verification.json
           if-no-files-found: error
           retention-days: 7

@@ -19,11 +19,13 @@ if ($peOffset -lt 0 -or $peOffset + 6 -gt $executable.Length -or
 }
 $machine = [BitConverter]::ToUInt16($executable, $peOffset + 4)
 if ($machine -ne 0x8664) { throw "Expected x64 Windows executable, got machine 0x$('{0:X4}' -f $machine)." }
-$forbidden = @(Get-ChildItem -LiteralPath $ReleaseDirectory -Recurse -File | Where-Object {
-    $relative = $_.FullName.Substring($ReleaseDirectory.Length + 1).Replace('\', '/').ToLowerInvariant()
-    $parts = $relative.Split('/')
+$forbidden = @(Get-ChildItem -LiteralPath $ReleaseDirectory -Recurse | Where-Object {
+    [void]($relative = $_.FullName.Substring($ReleaseDirectory.Length + 1).Replace('\', '/').ToLowerInvariant())
+    [void]($parts = $relative.Split('/'))
+    [void]($name = $_.Name.ToLowerInvariant())
     ($parts | Where-Object { $_ -in @('userdata', 'credentials', 'cache', 'temp', 'log', '.dart_tool', 'pods', 'ephemeral', 'deriveddata', 'xcuserdata') }).Count -gt 0 -or
-    $_.Extension.ToLowerInvariant() -in @('.pdb', '.sqlite', '.sqlite3')
+    $_.Extension.ToLowerInvariant() -in @('.pdb', '.sqlite', '.sqlite3', '.wal', '.shm', '.journal') -or
+    $name.EndsWith('.sqlite-wal') -or $name.EndsWith('.sqlite-shm') -or $name.EndsWith('.sqlite-journal')
 })
 if ($forbidden.Count -gt 0) {
     throw ('Release contains forbidden user data or debug files: ' + (($forbidden | ForEach-Object { $_.FullName }) -join ', '))
@@ -53,8 +55,10 @@ try {
         $actualEntries = $topLevel | Select-Object -ExpandProperty Name
         throw ('Archive contains unexpected or missing top-level entries: ' + ($actualEntries -join ', '))
     }
-    $expandedForbidden = @(Get-ChildItem -LiteralPath $verifyRoot -Recurse -File | Where-Object {
-        $_.Extension.ToLowerInvariant() -in @('.pdb', '.sqlite', '.sqlite3') -or
+    $expandedForbidden = @(Get-ChildItem -LiteralPath $verifyRoot -Recurse | Where-Object {
+        [void]($name = $_.Name.ToLowerInvariant())
+        $_.Extension.ToLowerInvariant() -in @('.pdb', '.sqlite', '.sqlite3', '.wal', '.shm', '.journal') -or
+        $name.EndsWith('.sqlite-wal') -or $name.EndsWith('.sqlite-shm') -or $name.EndsWith('.sqlite-journal') -or
         @($_.FullName.Substring($verifyRoot.Length + 1).Replace('\', '/').ToLowerInvariant().Split('/') |
             Where-Object { $_ -in @('userdata', 'credentials', 'cache', 'temp', 'log', '.dart_tool', 'pods', 'ephemeral', 'deriveddata', 'xcuserdata') }).Count -gt 0
     })

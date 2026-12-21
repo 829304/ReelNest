@@ -35,7 +35,10 @@ FORBIDDEN_SEGMENTS = {
     "deriveddata",
     "xcuserdata",
 }
-FORBIDDEN_SUFFIXES = {".pdb", ".sqlite", ".sqlite3", ".wal", ".shm", ".journal"}
+FORBIDDEN_SUFFIXES = {
+    ".pdb", ".sqlite", ".sqlite3", ".wal", ".shm", ".journal",
+    ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
+}
 
 
 def run(*args, **options):
