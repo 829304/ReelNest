@@ -1,6 +1,6 @@
 # O1-SIZE 三平台构建体积与文件清单基线
 
-状态：O1-SIZE 第一批已完成单架构分发和 macOS 发布包白名单，Windows/Linux 等待 Release 产物
+状态：O1-SIZE 三平台 Release 清单、发布包白名单和 runner 启动冒烟已完成；真实目标机安装验收仍待后续
 
 采集时间：2026-12-21
 
@@ -10,19 +10,20 @@
 - 已有产物使用历史发布记录中的大小和校验信息。没有留在工作区的产物不重新推算文件明细。
 - 新增 [`scripts/size_manifest.py`](../../../scripts/size_manifest.py)，可以对目录、ZIP 或 tar.gz 生成相同格式的 JSON 文件清单。它只记录相对路径、字节数和粗分类，不读取用户数据、凭据或媒体正文。
 - 目录模式默认排除 `build`、`.dart_tool`、`Pods`、`ephemeral`、`DerivedData` 和 `xcuserdata`，避免把 SDK、CocoaPods 和构建中间物计入产品基线。
-- Linux 没有可引用的原生 Release 归档，因此记录为待构建，不能用 Windows 或 macOS 数据估算。
+- Windows、Linux 和 macOS 已取得同一 CI 提交的 Release 归档。归档级结果、文件清单和启动报告分别记录在本文件及验收矩阵中。
 
 ## 三平台包大小
 
-| 平台 | 产物 | 记录大小 | 架构 | 证据状态 |
-|---|---|---:|---|---|
-| macOS | 通用 `ReelNest.app` | 129.70 MB | arm64 + x86_64 | 当前提交已生成清单，另有签名和隔离启动历史记录 |
-| macOS | arm64 ZIP | 28.56 MB | arm64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
-| macOS | x86_64 ZIP | 30.27 MB | x86_64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
-| Windows | 便携 ZIP | 37,917,144 bytes（约 37.92 MB） | PE x64 | 已有 37 entries、白名单和 SHA-256 记录 |
-| Linux | Release tar.gz | 暂无 | x86_64 目标已写入脚本 | 等待 Linux CI 生成归档 |
+| 平台 | 产物 | 归档大小 | 解压大小 | 架构 | 证据状态 |
+|---|---|---:|---:|---|---|
+| macOS | 通用 `ReelNest.app` | — | 129.70 MB | arm64 + x86_64 | 当前提交已生成清单，另有签名和隔离启动历史记录 |
+| macOS | arm64 ZIP | 28.56 MB | 66,226,642 bytes | arm64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
+| macOS | x86_64 ZIP | 30.27 MB | 68,232,370 bytes | x86_64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
+| Windows | CI 便携 ZIP | 143,344,371 bytes（约 136.68 MiB） | 333,594,101 bytes（解压） | x86_64 | 白名单、SHA-256、7 秒启动冒烟通过 |
+| Linux | CI Release tar.gz | 16,880,177 bytes（约 16.10 MiB） | 39,399,575 bytes（解压） | x86_64 | 白名单、SHA-256、Xvfb 7 秒启动冒烟通过 |
+| macOS | CI Release tar.gz | 54,500,868 bytes（约 51.98 MiB） | 130,261,807 bytes（解压） | universal arm64+x86_64 | 白名单、签名/架构检查、7 秒启动冒烟通过 |
 
-macOS 的通用 `.app` 是解压后的应用目录大小，ZIP 是单架构压缩包大小，二者不能直接相减作为裁剪收益。Windows 记录来自历史便携包，Linux 仅完成打包脚本和 CI 接线。
+Windows ZIP SHA-256 为 `a6cd7690be67e2b6765db2f8ce277b1add6177d61f6b867c7e0eae5d5713c6d9`。Linux tar.gz SHA-256 为 `42733f5ec3addf56c8562e3489c4e0743f2a0cade4d4f4e0ac6e968e11ea23b6`。macOS tar.gz SHA-256 为 `89772c19dbf4ed34548b39dbadc255f73f49027ed6058ad5d7380cf0549c7b09`。Windows 和 Linux 的解压大小来自清单的 `totalBytes`，macOS 的解压大小同样来自 CI 清单。历史本机单架构 ZIP 仍保留在下方，不能与本轮通用 CI 归档混用。
 
 ## 当前提交的 macOS Release 清单
 
@@ -59,11 +60,13 @@ macOS 的通用 `.app` 是解压后的应用目录大小，ZIP 是单架构压�
 - Windows 继续使用 `package-windows.ps1` 的 `reelnest.exe`、DLL 和 `data/` 白名单，并排除用户数据、缓存、凭据、调试文件和构建中间物。
 - Linux 继续使用 `package-linux.py` 的 `reelnest`、`data/app.so` 和路径安全检查，并排除用户数据、缓存、凭据、调试文件和构建中间物。
 
-## Windows/Linux 当前清单状态
+## CI Release 文件级清单
 
-- Windows 当前工作区没有 `build/windows/x64/runner/Release` 或便携 ZIP，无法生成本轮文件级最大文件和解压大小。已有历史记录只有 ZIP 37,917,144 bytes、37 entries、`reelnest.exe`、DLL 和 `data/app.so` 白名单结果。
-- Linux 当前工作区没有 `build/linux/x64/release/bundle` 或 tar.gz，无法生成本轮文件级最大文件和解压大小。`scripts/package-linux.py` 已固定目标为 64 位 little-endian x86_64，并要求 `reelnest` 与 `data/app.so`。
-- Windows/Linux 的真实清单必须来自同一提交的 Release runner。拿到归档后直接运行 `size_manifest.py --archive ...`，再将 JSON 放入本目录，不用历史包大小推导文件明细。
+本轮 GitHub Actions `Platform builds` run `50791249496` 产物来自提交 `9577663`。`Client checks` run `50791249479` 同样成功。清单文件为 [`windows-ci-2026-12-21.json`](size-manifests/windows-ci-2026-12-21.json)、[`linux-ci-2026-12-21.json`](size-manifests/linux-ci-2026-12-21.json) 和已有的 macOS Release 清单。
+
+Windows 共 50 个文件，解压后 333,594,101 bytes，最大文件是 `libmpv-2.dll`（103,630,336 bytes），其次是 `data/tools/avcodec-62.dll`（93,527,552 bytes）和 `data/tools/avfilter-11.dll`（32,129,536 bytes）。Linux 共 30 个文件，解压后 39,399,575 bytes，最大文件是 `lib/libflutter_linux_gtk.so`（17,218,152 bytes）和 `lib/libapp.so`（16,499,592 bytes）。macOS 共 105 个文件，解压后 130,261,807 bytes，最大文件是 `App.framework/App`（32,434,768 bytes）和 `FlutterMacOS.framework/FlutterMacOS`（30,121,120 bytes）。
+
+Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退出，退出码为 0。Linux runner 通过 Xvfb 解压启动，观察 7 秒后正常退出，退出码为 0。macOS verification 报告确认 25 个 Mach-O 均包含 arm64 和 x86_64，签名检查和发布包白名单通过。上述是 CI runner 证据，不能替代真实 Windows/Linux/macOS 目标机的人工安装、升级和硬件兼容性验收。
 
 ## 当前工作区源文件清单
 
@@ -115,5 +118,5 @@ python3 scripts/size_manifest.py \
 
 1. 当前已知最大应用资源是 ReelNest 品牌 PNG，约 1.23 MiB。它属于低风险资源检查候选，但在确认 Retina 显示质量和启动图标引用前不直接压缩。
 2. 运行时体积主要预计来自 Flutter AOT、Flutter 引擎、media_kit/libmpv、FFmpeg 和平台插件。源码与资源大小不能代表最终包占用。
-3. Windows/macOS 已有历史包大小，Linux 需要一次 CI Release 归档后才能完成三平台文件级对照。
-4. 下一步优先生成同一提交的 macOS 通用/单架构、Windows 和 Linux 清单，再检查测试文件、文档、重复资源和未引用资源是否进入包。确认清单后才评估低风险压缩，不先裁剪编解码器、字幕、HDR 或外部来源能力。
+3. 三平台同一 CI 提交的 Release 清单、哈希和 runner 启动冒烟已经完成，下一步可以基于最大文件评估低风险压缩候选。
+4. 继续检查测试文件、文档、重复资源和未引用资源是否进入包。确认不会影响媒体格式、字幕、HDR、来源连接和原版行为后，再决定是否裁剪，暂不删除编解码器或外部来源能力。

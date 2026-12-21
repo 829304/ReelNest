@@ -65,12 +65,12 @@ ReelNest 已完成本地视频库、Emby 视频主流程、Plex/Jellyfin 接入�
 - 全量 Flutter fixture 回归 **1,609 项通过、48 项条件跳过、0 项失败**。条件跳过均依赖本机 mpv、FFmpeg、原生标签工具或外部设备，已有模拟路径和失败保护，不代表业务失败。
 - 全量回归覆盖本地媒体库、Emby、播放器、首页、资料维护设置、音乐、窗口生命周期、目录监控和平台变体。静态分析 `flutter analyze --no-pub lib test integration_test tool` 通过，未发现分析问题。
 - macOS Release 发布准备已完成一轮。双架构 129.6 MB 产物、ad hoc 签名、沙盒权限、7 秒隔离启动冒烟和 arm64/x86_64 ZIP 内容检查通过。构建指纹与正式发布缺口见[验收矩阵](VERIFICATION.zh-CN.md)。
-- Windows/Linux 发布脚本已补齐独立产物校验。Windows 检查 PE x64、运行时白名单和用户数据隔离，Linux 检查 x86_64 ELF、可执行权限、路径安全和运行时白名单，CI 同时上传归档与 SHA-256 清单。当前仅完成脚本、fixture 和工作流静态检查，未将其写成两端原生发布通过。
-- CI 记录已核对。公开历史最近成功检查为 `c92e124` 的 Client checks #35，随后 `4f907ed` 的 #36 为 1,591 通过、1 失败、53 跳过。当前发布工作流已允许 `codex/**` 分支触发，等待下一次受控 CI 运行产生 Windows/Linux/macOS 归档证据。
-- Windows/Linux 归档启动冒烟已接入 CI。Windows 复用 `windows-smoke.ps1`，Linux 使用 Xvfb 解压启动 `linux-smoke.sh`，两端上传 JSON 报告。当前只有脚本接线和静态检查结果，实际 CI 报告待下一次运行。
+- Windows/Linux 发布脚本已补齐独立产物校验。Windows 检查 PE x64、运行时白名单和用户数据隔离，Linux 检查 x86_64 ELF、可执行权限、路径安全和运行时白名单，CI 同时上传归档与 SHA-256 清单。最新 Platform builds run `50791249496` 的 Windows、Linux、macOS Release 均成功，Client checks run `50791249479` 成功。三端归档、文件级清单、SHA-256 和 7 秒 runner 启动冒烟均已记录，但仍不能替代真实目标机人工安装验收。
+- CI 记录已核对。最新 `Platform builds` run `50791249496` 和 `Client checks` run `50791249479` 均成功，提交为 `9577663`。Windows、Linux、macOS 的归档、清单、哈希和启动报告已下载并同步到体积与验收文档。
+- Windows/Linux 归档启动冒烟已接入 CI。Windows 复用 `windows-smoke.ps1`，Linux 使用 Xvfb 解压启动 `linux-smoke.sh`。本轮 Windows 与 Linux 均观察 7 秒后正常退出、退出码为 0，JSON 报告已作为验收证据核对。
 - 本轮整体验收仅收尾可模拟范围。真实音乐输出和设备切换、真实 NAS 事件、真实 TMDB 公服、Emby 转码与服务端独立进度回读、Linux 原生运行、分发签名公证及完整视觉对照仍保留在验收矩阵中。
 - 已建立核心优化专项计划，覆盖内存、HTTPS 请求和构建体积。当前先做 O0 基线，之后按播放器内存、来源级 HTTPS 客户端、资源清单和低风险裁剪顺序推进。专项不改变默认值、媒体格式、来源行为或用户数据规则。
-- O0 基线盘点已完成。当前生产代码 438 个 Dart 文件、107,667 行，HTTPS 入口为 10 个文件中的 13 个 `HttpClient` 构造/工厂入口。已有 macOS、Windows 体积记录，Linux 等待实际产物。内存数据沿用历史 Release 记录，新的进程级 RSS/Physical Footprint 采样已列入 O1。
+- O0 基线盘点已完成。当前生产代码 438 个 Dart 文件、107,667 行，HTTPS 入口为 10 个文件中的 13 个 `HttpClient` 构造/工厂入口。三平台 CI Release 体积清单已完成。内存数据沿用历史 Release 记录，新的进程级 RSS/Physical Footprint 采样已列入 O1。
 - O1-MEM 首轮固定条件采样已完成。macOS Release 默认缓冲和关闭缓冲各运行 60 秒，均通过 3 项生命周期检查。默认缓冲外部 RSS 峰值 380.3 MiB、20–50 秒平均 104.8 MiB，关闭缓冲峰值 421.8 MiB、平均 167.6 MiB。两轮关闭播放器后 16 秒分别回落到 54.0 MiB 和 31.5 MiB。当前仅有单轮对照，下一步重复采样并补 Instruments/Physical Footprint/GPU 数据。
 - O1-MEM 首轮低风险代码收敛已完成。视口 resize 已跳过已提交目标的重复定时器，销毁时清理待处理目标，macOS 可复用播放器窗口停靠前等待旧页面完成一帧卸载。未改变默认缓冲和用户可见播放流程。macOS Release 60 秒生命周期复验输出 `Release checks: 3, passed=true`，本轮入口基线 RSS 约 132.2 MiB，空闲 16 秒约 47.5 MiB。该运行包含三组用例，不能单独与 O1 首轮对照计算降幅，后续仍需重复采样和 Instruments/Physical Footprint/GPU 观测。
 - O1-MEM 播放器生命周期第二轮已完成。新增不含首页套件的 macOS Release 专项入口，固定采样持续播放、全屏进出和三轮播放器开关/换片/关闭。发现并处理关闭路径的来源策略订阅滞留，订阅现在在仓储关闭前提前且幂等取消。修复后两组用例输出 `Memory lifecycle checks: 2, passed=true`，全屏进入/退出无持续 RSS 增长，最后空闲 16 秒约 232.8 MiB。三轮关闭后仍有逐轮 RSS 抬升，暂按 macOS 原生分配区待 Instruments 进一步确认，未改变用户可见播放流程和默认缓冲。

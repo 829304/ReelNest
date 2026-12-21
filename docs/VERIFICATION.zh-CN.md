@@ -58,11 +58,11 @@
 
 ### O1-SIZE 三平台体积基线（2026-12-21）
 
-- 已记录 macOS 通用 `.app` 129.70 MB（129,698,258 bytes）、arm64 ZIP 28.56 MB、x86_64 ZIP 30.27 MB，以及 Windows 便携 ZIP 37,917,144 bytes。Linux 尚无实际 Release 归档，不能由其他平台推算。
+- 已记录 macOS 通用 `.app` 129.70 MB（129,698,258 bytes）、arm64 ZIP 28.56 MB、x86_64 ZIP 30.27 MB。本轮 CI 同一提交还生成 Windows ZIP 143,344,371 bytes、Linux tar.gz 16,880,177 bytes 和 macOS tar.gz 54,500,868 bytes，三端文件级清单与 SHA-256 已归档。
 - 当前工作区重新生成的 macOS Release 有 105 个普通文件，Mach-O universal 包含 arm64 和 x86_64。最大文件是 `App.framework/App`，32,325,712 bytes，其次是 `FlutterMacOS.framework/FlutterMacOS`，30,035,744 bytes。完整清单保存在[`macos-release-2026-12-21.json`](modules/system/size-manifests/macos-release-2026-12-21.json)。
 - `scripts/size_manifest.py` 可对 Release 目录、ZIP 和 tar.gz 输出相对路径、字节数、解压总大小、归档大小、架构、类别和最大文件列表，目录模式排除构建中间物。当前源码工程清单为 840 个文件、10,564,912 bytes，不能当作发布包大小。
-- 本阶段只完成清单盘点，没有修改资源、依赖、FFmpeg、libmpv 或归档规则。Windows/Linux 需要同一提交的实际 Release 归档后，才进入三平台低风险清理评估。
-- O1-SIZE 第一批已完成 macOS 单架构发布。当前提交的 arm64 ZIP 为 28,575,330 bytes，x86_64 ZIP 为 30,287,642 bytes，两个包均含 105 个普通文件并通过架构、签名/权限和发布包白名单检查。白名单拒绝用户数据、缓存、凭据、调试文件、构建中间物和越界符号链接。Windows/Linux 当前提交产物仍待 CI 生成。
+- 本阶段只完成清单盘点，没有修改资源、依赖、FFmpeg、libmpv 或归档规则。Windows、Linux、macOS 的同一提交 Release 归档已通过 runner 级白名单和启动冒烟，下一步才进入三平台低风险清理评估。
+- O1-SIZE 第一批已完成 macOS 单架构发布。当前提交的 arm64 ZIP 为 28,575,330 bytes，x86_64 ZIP 为 30,287,642 bytes，两个包均含 105 个普通文件并通过架构、签名/权限和发布包白名单检查。白名单拒绝用户数据、缓存、凭据、调试文件、构建中间物和越界符号链接。随后 CI run `50791249496` 为同一提交生成 Windows、Linux、macOS Release，三端清单、SHA-256 和 runner 启动冒烟均通过。
 
 ### 第 8 阶段 macOS Release 发布准备（2026-12-20）
 
@@ -80,13 +80,13 @@
 - Linux 新增 `scripts/package-linux.py`。脚本检查 `reelnest` 是 64 位 little-endian x86_64 ELF、具备用户执行权限，检查 Flutter Linux bundle 的 `lib/libapp.so`、禁止用户数据/凭据/缓存/日志/临时目录/SQLite/PDB，并拒绝指向包外的符号链接。通过后生成 `reelnest-linux-x64.tar.gz` 与 `.sha256`。
 - `.github/workflows/build.yml` 已改为调用 Linux 校验脚本，并让 Windows/Linux/macOS 构建任务同时上传归档和同名 SHA-256 清单。CI 配置和脚本静态检查完成，不能据此宣称 Windows/Linux 原生构建或安装验收已通过。
 
-### 第 8 阶段 CI 运行记录核对（2026-12-20）
+### 第 8 阶段 CI 运行记录核对（2026-12-21）
 
-- 公开 Actions 记录中的最近一次成功检查为 [Client checks #35](https://github.com/829304/ReelNest/actions/runs/49570356993)，提交 `c92e124`，运行时长 6 分 49 秒。该记录是旧版 `check.yml`，不包含本轮 Windows/Linux/macOS 发布归档。
-- 随后的 [Client checks #36](https://github.com/829304/ReelNest/actions/runs/49815035373) 于 `4f907ed` 失败，GitHub 注释显示 **1,591 项通过、1 项失败、53 项跳过**，另有 checkout action 的 Node.js 20 弃用警告。该失败记录不能作为当前工作区发布脚本的结果。
-- `Platform builds` 在当前公开历史中没有可引用的本轮运行记录。已将 `build.yml` 的 push 分支扩展为 `main` 和 `codex/**`，后续推送到受控分支或手动触发后，才会生成三端归档和 SHA-256 结果。
-- 本轮已完成 CI 配置静态检查、Linux 正负 fixture、Python 编译和工作流 YAML 解析。Windows/Linux 安装包启动冒烟仍需对应 CI runner 或实体系统，当前不能标记为 V4/V5。
-- Windows 和 Linux 的安装包启动冒烟已接入 `build.yml`。Windows 调用现有 `windows-smoke.ps1`，Linux 解压归档后调用 `linux-smoke.sh`，无显示器时使用 Xvfb，两端均上传 JSON 启动报告。脚本接线已完成，实际报告需下一次 CI 运行产生。
+- 最新 [Platform builds run 50791249496](https://github.com/829304/ReelNest/actions/runs/50791249496) 和 [Client checks run 50791249479](https://github.com/829304/ReelNest/actions/runs/50791249479) 均成功，提交为 `9577663`。
+- Windows Release 归档解压后 333,594,101 bytes、50 个文件，架构为 x86_64，ZIP SHA-256 为 `a6cd7690be67e2b6765db2f8ce277b1add6177d61f6b867c7e0eae5d5713c6d9`。最大文件为 `libmpv-2.dll`，103,630,336 bytes。runner 隐藏窗口观察 7 秒后正常退出，退出码为 0。
+- Linux Release 归档解压后 39,399,575 bytes、30 个文件，架构为 x86_64，tar.gz SHA-256 为 `42733f5ec3addf56c8562e3489c4e0743f2a0cade4d4f4e0ac6e968e11ea23b6`。最大文件为 `lib/libflutter_linux_gtk.so`，17,218,152 bytes。runner 通过 Xvfb 观察 7 秒后正常退出，退出码为 0。
+- macOS Release tar.gz 为 54,500,868 bytes，解压后 130,261,807 bytes、105 个文件，SHA-256 为 `89772c19dbf4ed34548b39dbadc255f73f49027ed6058ad5d7380cf0549c7b09`。25 个 Mach-O 均包含 arm64 和 x86_64，签名检查和发布包白名单通过。
+- 这些结果属于 GitHub Actions runner 级构建、归档和启动证据。它们不能替代真实 Windows/Linux/macOS 目标机的人工安装、干净环境首次运行、升级回滚、硬件兼容性，以及正式签名、公证和分发验收。
 
 ## 当前总览
 

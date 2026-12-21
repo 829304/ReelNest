@@ -1,0 +1,414 @@
+{
+  "input": "apps/client/build/reelnest-windows-x64.zip",
+  "fileCount": 50,
+  "totalBytes": 333594101,
+  "categoryBytes": {
+    "assets": 1740356,
+    "executable": 278016,
+    "native": 146244840,
+    "runtime-data": 185330889
+  },
+  "architectures": [
+    "x86_64"
+  ],
+  "largest": [
+    {
+      "path": "libmpv-2.dll",
+      "bytes": 103630336,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avcodec-62.dll",
+      "bytes": 93527552,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avfilter-11.dll",
+      "bytes": 32129536,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "flutter_windows.dll",
+      "bytes": 21274112,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avformat-62.dll",
+      "bytes": 19948032,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/app.so",
+      "bytes": 16335752,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/swscale-9.dll",
+      "bytes": 12972032,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "libGLESv2.dll",
+      "bytes": 7414088,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avdevice-62.dll",
+      "bytes": 4950016,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "d3dcompiler_47.dll",
+      "bytes": 4891080,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "vk_swiftshader.dll",
+      "bytes": 4808008,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avutil-60.dll",
+      "bytes": 3026944,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "sqlite3.dll",
+      "bytes": 1709056,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/assets/branding/reelnest_logo.png",
+      "bytes": 1289387,
+      "category": "assets"
+    },
+    {
+      "path": "vulkan-1.dll",
+      "bytes": 872776,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/icudtl.dat",
+      "bytes": 864880,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/tools/swresample-6.dll",
+      "bytes": 749568,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/ffmpeg.exe",
+      "bytes": 554496,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "libEGL.dll",
+      "bytes": 472904,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/packages/media_kit/assets/web/hls1.4.10.js",
+      "bytes": 374690,
+      "category": "assets"
+    }
+  ],
+  "files": [
+    {
+      "path": "libmpv-2.dll",
+      "bytes": 103630336,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avcodec-62.dll",
+      "bytes": 93527552,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avfilter-11.dll",
+      "bytes": 32129536,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "flutter_windows.dll",
+      "bytes": 21274112,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avformat-62.dll",
+      "bytes": 19948032,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/app.so",
+      "bytes": 16335752,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/swscale-9.dll",
+      "bytes": 12972032,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "libGLESv2.dll",
+      "bytes": 7414088,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avdevice-62.dll",
+      "bytes": 4950016,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "d3dcompiler_47.dll",
+      "bytes": 4891080,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "vk_swiftshader.dll",
+      "bytes": 4808008,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/avutil-60.dll",
+      "bytes": 3026944,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "sqlite3.dll",
+      "bytes": 1709056,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/assets/branding/reelnest_logo.png",
+      "bytes": 1289387,
+      "category": "assets"
+    },
+    {
+      "path": "vulkan-1.dll",
+      "bytes": 872776,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/icudtl.dat",
+      "bytes": 864880,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/tools/swresample-6.dll",
+      "bytes": 749568,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/tools/ffmpeg.exe",
+      "bytes": 554496,
+      "category": "runtime-data",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "libEGL.dll",
+      "bytes": 472904,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/packages/media_kit/assets/web/hls1.4.10.js",
+      "bytes": 374690,
+      "category": "assets"
+    },
+    {
+      "path": "reelnest.exe",
+      "bytes": 278016,
+      "category": "executable",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "zlib.dll",
+      "bytes": 203264,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "flutter_secure_storage_windows_plugin.dll",
+      "bytes": 161280,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "media_kit_video_plugin.dll",
+      "bytes": 154112,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "desktop_multi_window_plugin.dll",
+      "bytes": 134656,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "window_manager_plugin.dll",
+      "bytes": 128512,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "screen_retriever_windows_plugin.dll",
+      "bytes": 119296,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/NOTICES.Z",
+      "bytes": 110881,
+      "category": "runtime-data"
+    },
+    {
+      "path": "file_selector_windows_plugin.dll",
+      "bytes": 109568,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "desktop_drop_plugin.dll",
+      "bytes": 90624,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "dartjni.dll",
+      "bytes": 58880,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/fonts/MaterialIcons-Regular.otf",
+      "bytes": 44764,
+      "category": "assets"
+    },
+    {
+      "path": "data/third_party/mpv/LICENSE.GPL-3.0",
+      "bytes": 35821,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/third_party/mpv/LICENSE.LGPL-2.1",
+      "bytes": 26911,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/packages/material_ui/shaders/ink_sparkle.frag",
+      "bytes": 21856,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/shaders/ink_sparkle.frag",
+      "bytes": 21856,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/shaders/stretch_effect.frag",
+      "bytes": 17616,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/assets/brands/plex.png",
+      "bytes": 15398,
+      "category": "assets"
+    },
+    {
+      "path": "data/third_party/mpv/README.md",
+      "bytes": 14749,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/packages/wakelock_plus/assets/no_sleep.js",
+      "bytes": 13669,
+      "category": "assets"
+    },
+    {
+      "path": "media_kit_libs_windows_video_plugin.dll",
+      "bytes": 12288,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/third_party/mpv/LICENSE.LGPL-3.0",
+      "bytes": 7816,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/third_party/ffmpeg/LICENSE.txt",
+      "bytes": 7651,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/third_party/mpv/mpv-Copyright",
+      "bytes": 4174,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/assets/brands/emby.png",
+      "bytes": 2448,
+      "category": "assets"
+    },
+    {
+      "path": "data/flutter_assets/pubspec.yaml",
+      "bytes": 1078,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/third_party/ffmpeg/README.md",
+      "bytes": 918,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/AssetManifest.bin",
+      "bytes": 541,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/NativeAssetsManifest.json",
+      "bytes": 131,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/FontManifest.json",
+      "bytes": 82,
+      "category": "runtime-data"
+    }
+  ],
+  "archiveBytes": 143344371
+}
