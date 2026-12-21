@@ -70,10 +70,15 @@ class MacosDirectoryGrants {
   Future<({String token, String identity, Uint8List bookmark})> _acquire(
     String path, {
     Uint8List? bookmark,
+    String? expectedIdentity,
   }) async {
     final result = await _channel.invokeMapMethod<String, Object?>(
       bookmark == null ? 'create' : 'restore',
-      {'path': path, 'bookmark': ?bookmark},
+      {
+        'path': path,
+        'bookmark': ?bookmark,
+        'expectedIdentity': ?expectedIdentity,
+      },
     );
     if (result
         case {
@@ -139,7 +144,11 @@ class MacosDirectoryGrants {
         throw _failure;
       }
       final data = await file.readAsBytes();
-      final grant = await _acquire(source.location, bookmark: data);
+      final grant = await _acquire(
+        source.location,
+        bookmark: data,
+        expectedIdentity: _identity(source),
+      );
       pending = grant.token;
       if (grant.identity != _identity(source)) throw _failure;
       if (!listEquals(data, grant.bookmark)) {

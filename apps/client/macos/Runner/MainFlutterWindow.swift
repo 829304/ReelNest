@@ -4,6 +4,40 @@ import desktop_multi_window
 
 import NetFS
 
+// AppKit may restore the previous key window when activating from Finder.
+final class DocumentWindows {
+  weak var player: NSWindow?
+  private weak var pending: NSWindow?
+
+  init() {
+    NotificationCenter.default.addObserver(self, selector: #selector(activated),
+      name: NSApplication.didBecomeActiveNotification, object: NSApp)
+  }
+
+  @objc private func activated() {
+    defer { pending = nil }
+    guard let window = pending, window.isVisible, !window.isMiniaturized else { return }
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  func present(_ window: NSWindow) {
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    window.makeKeyAndOrderFront(nil)
+    pending = NSApp.isActive ? nil : window
+    if pending != nil { NSApp.activate(ignoringOtherApps: true) }
+  }
+
+  func showError(_ message: String, main: NSWindow, completion: @escaping () -> Void) {
+    let host = player.flatMap { $0.isVisible && !$0.isMiniaturized ? $0 : nil } ?? main
+    present(host)
+    let alert = NSAlert()
+    alert.messageText = "无法播放"
+    alert.informativeText = message
+    alert.addButton(withTitle: "好")
+    alert.beginSheetModal(for: host) { _ in completion() }
+  }
+}
+
 private class OpenFilesPlugin: NSObject, FlutterPlugin {
   private var observer: NSObjectProtocol?
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -15,6 +49,12 @@ private class OpenFilesPlugin: NSObject, FlutterPlugin {
     }
   }
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "showError", let message = call.arguments as? String,
+       let main = (NSApp.delegate as? AppDelegate)?.mainFlutterWindow as? MainFlutterWindow,
+       !main.isClosing {
+      main.documents.showError(message, main: main) { result(true) }
+      return
+    }
     guard call.method == "takePending" else { result(FlutterMethodNotImplemented); return }
     let pending = AppDelegate.pendingOpenFiles
     AppDelegate.pendingOpenFiles.removeAll()
@@ -132,7 +172,7 @@ private class ExternalPlayerPlugin: NSObject, FlutterPlugin {
 
 /// Keep resolved URLs alive in the engine which owns the decoder. Bookmark
 /// bytes cross engines in memory and are never written to user defaults/files.
-private class TransientFileAccessPlugin: NSObject, FlutterPlugin {
+final class TransientFileAccessPlugin: NSObject, FlutterPlugin {
   private var leases: [String: (URL, Bool)] = [:]
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "reelnest/transient_file_access", binaryMessenger: registrar.messenger)
@@ -153,8 +193,11 @@ private class TransientFileAccessPlugin: NSObject, FlutterPlugin {
       var url = URL(fileURLWithPath: path).standardizedFileURL
       if let data = args["bookmark"] as? FlutterStandardTypedData {
         var stale = false
-        let resolved = try URL(resolvingBookmarkData: data.data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale).standardizedFileURL
-        guard resolved.isFileURL, resolved.path == url.path else {
+        let resolved = try URL(
+          resolvingBookmarkData: data.data, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+          relativeTo: nil, bookmarkDataIsStale: &stale)
+        // A stale bookmark may resolve to a replacement at the original path.
+        guard !stale, resolved.isFileURL, resolved.standardizedFileURL.path == url.path else {
           result(FlutterError(code: "file_access_denied", message: "File access denied", details: nil))
           return
         }
@@ -244,6 +287,10 @@ final class DirectoryAccessPlugin: NSObject, FlutterPlugin {
           code: "directory_identity_unavailable",
           message: "无法确认媒体目录所在卷或目录身份，请检查挂载状态后重新选择目录。", details: nil)
       }
+      // Never renew a stale bookmark or publish a lease for a replacement volume.
+      if call.method == "restore", args["expectedIdentity"] as? String != identity {
+        return Self.accessDenied
+      }
       let current = stale ? try Self.bookmark(for: url) : bookmark
       leases[token] = url
       return ["token": token, "identity": identity, "bookmark": FlutterStandardTypedData(bytes: current)]
@@ -320,11 +367,20 @@ private class PlaybackSleepPlugin: NSObject, FlutterPlugin {
 }
 
 class MainFlutterWindow: NSWindow {
+  let documents = DocumentWindows()
+  private(set) var isClosing = false
+
+  override func close() {
+    isClosing = true
+    super.close()
+  }
+
   private let drainedWindows = NSHashTable<NSWindow>.weakObjects()
 
   @objc private func childWillClose(_ notification: Notification) {
     guard let window = notification.object as? NSWindow else { return }
     NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+    if documents.player === window { documents.player = nil }
     // media_kit 1.2.6 schedules mpv_terminate_destroy five seconds after
     // Player.dispose. Closing the engine earlier cancels that Dart timer.
     // Detach immediately, then let the child isolate finish its own cleanup.
@@ -365,6 +421,13 @@ class MainFlutterWindow: NSWindow {
       if let self, let window = controller.view.window {
         let channel = FlutterMethodChannel(name: "reelnest/player_window", binaryMessenger: controller.engine.binaryMessenger)
         channel.setMethodCallHandler { [weak self, weak window] call, result in
+          if call.method == "present", let self, let window, !self.isClosing,
+             window.contentViewController != nil, !self.drainedWindows.contains(window) {
+            self.documents.player = window
+            self.documents.present(window)
+            result(nil)
+            return
+          }
           guard call.method == "drained" else { result(FlutterMethodNotImplemented); return }
           if let window { self?.drainedWindows.add(window) }
           result(nil)

@@ -46,8 +46,15 @@ class MpvSubtitleSettingsCommands {
     rollbackFailure: const SubtitleSettingsRollbackFailure(),
   );
 
-  static String _text(Object value) =>
-      value is bool ? (value ? 'yes' : 'no') : '$value';
+  static String _text(Object value) {
+    if (value is bool) return value ? 'yes' : 'no';
+    // mpv 0.36 parses sub-pos as an integer and rejects e.g. "80.0".
+    if (value is double && value.isFinite && value == value.truncate()) {
+      return value.toInt().toString();
+    }
+    return '$value';
+  }
+
   static bool _matches(String name, String actual, Object value) {
     if (value is num) {
       final number = double.tryParse(actual);

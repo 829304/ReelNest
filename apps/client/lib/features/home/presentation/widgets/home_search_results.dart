@@ -312,7 +312,15 @@ class _SearchRow extends ConsumerStatefulWidget {
 }
 
 class _SearchRowState extends ConsumerState<_SearchRow> {
+  final _rowFocus = FocusNode();
   bool _hover = false, _focused = false;
+
+  @override
+  void dispose() {
+    _rowFocus.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = SourceSheetPalette.of(context);
@@ -359,11 +367,14 @@ class _SearchRowState extends ConsumerState<_SearchRow> {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 key: ValueKey('home-search-open-${item.identity}'),
+                focusNode: _rowFocus,
                 borderRadius: BorderRadius.circular(12),
                 onTap: () async {
-                  // Do not restore the search field's focus on pop: TextField's
-                  // ensureVisible would scroll the retained results back to top.
-                  FocusManager.instance.primaryFocus?.unfocus();
+                  // Remember the selected row even when an inactive desktop
+                  // window has no primary focus. Restoring the field scrolls
+                  // the retained results back to the top.
+                  _rowFocus.requestFocus();
+                  FocusManager.instance.applyFocusChangesIfNeeded();
                   await context.push(homeDetailLocation(video));
                   // Dependency refresh retains prior rows while cached detail
                   // terms reload. invalidate() would collapse the list on pop.

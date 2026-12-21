@@ -240,6 +240,39 @@ void main() {
     },
   );
 
+  testWidgets('remote poster keeps a visible placeholder before its first frame', (
+    tester,
+  ) async {
+    final queue = ArtworkDecodeQueue();
+    final pipeline = _TransitionPipeline(queue)..hold = true;
+    addTearDown(pipeline.dispose);
+    addTearDown(queue.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [embyImagePipelineProvider.overrideWithValue(pipeline)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 150,
+              height: 225,
+              child: LocalMediaArtwork(source: _source, item: _entry('poster').item),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(LocalPosterPlaceholder), findsOneWidget);
+
+    pipeline.ready.complete();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(LocalPosterPlaceholder), findsNothing);
+  });
+
   testWidgets(
     'visible poster matches warmup size and hover retains its artwork subtree',
     (tester) async {

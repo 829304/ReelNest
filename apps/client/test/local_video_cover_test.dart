@@ -18,6 +18,7 @@ import 'package:reelnest/storage/library_database.dart';
 
 import 'support/track_video_fixture.dart';
 import 'support/test_database.dart';
+import 'support/test_directories.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +39,7 @@ void main() {
   });
 
   setUp(() async {
-    workspace = await Directory.systemTemp.createTemp('reelnest-local-cover-');
+    workspace = await testTempRoot.createTemp('reelnest-local-cover-');
     media = await Directory(p.join(workspace.path, 'media')).create();
     final library = await Directory(p.join(workspace.path, 'app')).create();
     database = memoryLibraryDatabase();
@@ -48,7 +49,7 @@ void main() {
 
   tearDown(() async {
     await repository.close();
-    expect(p.isWithin(Directory.systemTemp.path, workspace.path), isTrue);
+    expect(p.isWithin(testTempRoot.path, workspace.path), isTrue);
     expect(p.basename(workspace.path), startsWith('reelnest-local-cover-'));
     await workspace.delete(recursive: true);
   });

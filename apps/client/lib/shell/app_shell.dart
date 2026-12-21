@@ -31,9 +31,18 @@ class _AppShellState extends ConsumerState<AppShell> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      listenForOpenedFiles((path, {securityBookmark}) async {
-        if (mounted) await _openFile(path, securityBookmark: securityBookmark);
-      }, onError: _showOpenError);
+      listenForOpenedFiles(
+        (path, {securityBookmark}) async {
+          if (mounted) {
+            await _openFile(path, securityBookmark: securityBookmark);
+          }
+        },
+        onError: (error) async {
+          if (mounted && !await showFinderError(_openMessage(error))) {
+            _showOpenError(error);
+          }
+        },
+      );
     });
   }
 
@@ -61,13 +70,12 @@ class _AppShellState extends ConsumerState<AppShell> {
       .read(transientPlaybackLauncherProvider)
       .openFile(path, securityBookmark: securityBookmark);
 
+  String _openMessage(Object error) =>
+      error is SourceFailure ? error.message : '无法打开视频文件，请重试。';
+
   void _showOpenError(Object error) {
     if (!mounted) return;
-    showAppToast(
-      context,
-      error is SourceFailure ? error.message : '无法打开视频文件，请重试。',
-      kind: AppFeedbackKind.error,
-    );
+    showAppToast(context, _openMessage(error), kind: AppFeedbackKind.error);
   }
 
   void _chooseFile() {

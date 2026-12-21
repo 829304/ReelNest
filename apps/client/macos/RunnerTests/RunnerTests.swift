@@ -13,7 +13,80 @@ final class RunnerTests: XCTestCase {
   }
 
   override func tearDownWithError() throws {
+    AppDelegate.pendingOpenFiles.removeAll()
     try FileManager.default.removeItem(at: directory)
+  }
+
+  func testFinderOpensFirstFilePerRequestInOrder() throws {
+    let first = directory.appendingPathComponent("first.mp4")
+    let second = directory.appendingPathComponent("second.mkv")
+    try Data([1]).write(to: first)
+    try Data([2]).write(to: second)
+
+    let delegate = AppDelegate()
+    delegate.application(NSApplication.shared, open: [second, first])
+
+    delegate.application(NSApplication.shared, open: [first])
+    XCTAssertEqual(
+      AppDelegate.pendingOpenFiles.compactMap { $0["path"] as? String },
+      [second.standardizedFileURL.path, first.standardizedFileURL.path]
+    )
+    XCTAssertTrue(
+      AppDelegate.pendingOpenFiles.allSatisfy { $0["bookmark"] is FlutterStandardTypedData }
+    )
+  }
+
+  @MainActor
+  func testFinderPresentsPlayerAndAttachesErrorToVisibleWindow() throws {
+    let main = NSWindow(contentRect: NSMakeRect(0, 0, 320, 180), styleMask: [.titled], backing: .buffered, defer: false)
+    let player = NSWindow(contentRect: main.frame, styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+    defer { player.orderOut(nil); main.orderOut(nil) }
+    let windows = DocumentWindows()
+    windows.player = player
+    windows.present(player)
+    player.miniaturize(nil)
+    windows.present(main)
+    windows.present(player)
+    XCTAssertFalse(player.isMiniaturized)
+    XCTAssertTrue(player.isVisible)
+    for host in [player, main] {
+      let dismissed = expectation(description: "dismiss")
+      windows.showError("无法读取视频文件", main: main) { dismissed.fulfill() }
+      let sheet = try XCTUnwrap(host.attachedSheet)
+      XCTAssertTrue(sheet.isVisible)
+      host.endSheet(sheet)
+      wait(for: [dismissed], timeout: 5)
+      host.orderOut(nil)
+    }
+  }
+
+  func testFinderBookmarkRejectsMovedFileAndAllowsReselection() throws {
+    let original = directory.appendingPathComponent("原 视频.mkv")
+    let moved = directory.appendingPathComponent("新 视频.mkv")
+    try Data([1]).write(to: original)
+    let plugin = TransientFileAccessPlugin()
+    func call(_ method: String, _ args: [String: Any]) -> Any? {
+      var reply: Any?
+      plugin.handle(FlutterMethodCall(methodName: method, arguments: args)) { reply = $0 }
+      return reply
+    }
+    func select(_ url: URL) throws -> FlutterStandardTypedData {
+      let grant = try XCTUnwrap(call("acquire", ["path": url.path]) as? [String: Any])
+      let token = try XCTUnwrap(grant["token"] as? String)
+      XCTAssertNil(call("release", ["token": token]))
+      return try XCTUnwrap(grant["bookmark"] as? FlutterStandardTypedData)
+    }
+    let saved = try select(original)
+    try FileManager.default.moveItem(at: original, to: moved)
+    try Data([2]).write(to: original)
+    for invalid in [saved, FlutterStandardTypedData(bytes: Data([1, 2]))] {
+      let error = call("acquire", ["path": original.path, "bookmark": invalid]) as? FlutterError
+      XCTAssertEqual(error?.code, "file_access_denied")
+    }
+    let fresh = try select(moved)
+    let restored = try XCTUnwrap(
+      call("acquire", ["path": moved.path, "bookmark": fresh]) as? [String: Any])
+    XCTAssertNil(call("release", ["token": try XCTUnwrap(restored["token"] as? String)]))
   }
 
   private func invoke(
@@ -69,9 +142,13 @@ final class RunnerTests: XCTestCase {
     XCTAssertNil(invoke(main, "release", ["token": token]))
     XCTAssertNil(invoke(main, "release", ["token": token]))
     let wrong = directory.deletingLastPathComponent().path
-    XCTAssertTrue(invoke(player, "restore", ["path": wrong, "bookmark": bookmark]) is FlutterError)
-    let restored = try XCTUnwrap(
-      invoke(player, "restore", ["path": path, "bookmark": bookmark]) as? [String: Any])
+    XCTAssertTrue(invoke(player, "restore", ["path": wrong, "bookmark": bookmark, "expectedIdentity": identity]) is FlutterError)
+    var request: [String: Any] = ["path": path, "bookmark": bookmark]
+    XCTAssertTrue(invoke(player, "restore", request) is FlutterError)
+    request["expectedIdentity"] = "macos:replacement:1"
+    XCTAssertTrue(invoke(player, "restore", request) is FlutterError)
+    request["expectedIdentity"] = identity
+    let restored = try XCTUnwrap(invoke(player, "restore", request) as? [String: Any])
     XCTAssertEqual(restored["identity"] as? String, identity)
     let playerToken = try XCTUnwrap(restored["token"] as? String)
     XCTAssertNotEqual(token, playerToken)

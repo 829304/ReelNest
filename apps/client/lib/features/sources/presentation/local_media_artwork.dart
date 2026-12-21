@@ -85,18 +85,14 @@ class LocalMediaArtwork extends ConsumerWidget {
                   excludeFromSemantics: true,
                   errorBuilder: (_, _, _) => placeholder,
                 );
-          return Image(
-            image: pipeline.image(
-              imageKey,
-              () => ref.read(embyArtworkProvider(key).future),
-            ),
+          final imageProvider = pipeline.image(
+            imageKey,
+            () => ref.read(embyArtworkProvider(key).future),
+          );
+          return _RemoteArtworkImage(
+            image: imageProvider,
+            placeholder: preview,
             fit: fit,
-            width: double.infinity,
-            height: double.infinity,
-            excludeFromSemantics: true,
-            errorBuilder: (_, _, _) => placeholder,
-            frameBuilder: (_, child, frame, synchronous) =>
-                frame == null ? preview : child,
           );
         },
       );
@@ -163,6 +159,83 @@ class _ScannedFileImage extends FileImage {
       other.revision == revision;
   @override
   int get hashCode => Object.hash(file.path, scale, revision);
+}
+
+/// `OneFrameImageStreamCompleter` does not always invoke an Image frame
+/// builder before its first frame on macOS. Keep the fallback visible by
+/// listening to the stream explicitly, then replace it after the first frame
+/// arrives. This also prevents a failed or stalled poster request from leaving
+/// an empty transparent card in the grid.
+class _RemoteArtworkImage extends StatefulWidget {
+  const _RemoteArtworkImage({
+    required this.image,
+    required this.placeholder,
+    required this.fit,
+  });
+
+  final ImageProvider image;
+  final Widget placeholder;
+  final BoxFit fit;
+
+  @override
+  State<_RemoteArtworkImage> createState() => _RemoteArtworkImageState();
+}
+
+class _RemoteArtworkImageState extends State<_RemoteArtworkImage> {
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  bool _ready = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_stream == null) _bind();
+  }
+
+  @override
+  void didUpdateWidget(_RemoteArtworkImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.image != widget.image) _bind();
+  }
+
+  void _bind() {
+    _stream?.removeListener(_listener!);
+    _ready = false;
+    final stream = widget.image.resolve(createLocalImageConfiguration(context));
+    final listener = ImageStreamListener(
+      (_, _) {
+        if (mounted && !_ready) setState(() => _ready = true);
+      },
+      onError: (_, _) {
+        // Keep the deterministic poster placeholder visible on failures.
+        if (mounted && _ready) setState(() => _ready = false);
+      },
+    );
+    _stream = stream;
+    _listener = listener;
+    stream.addListener(listener);
+  }
+
+  @override
+  void dispose() {
+    if (_stream != null && _listener != null) {
+      _stream!.removeListener(_listener!);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) return widget.placeholder;
+    return Image(
+      image: widget.image,
+      fit: widget.fit,
+      width: double.infinity,
+      height: double.infinity,
+      excludeFromSemantics: true,
+      errorBuilder: (_, _, _) => widget.placeholder,
+    );
+  }
 }
 
 /// GeneratedPlaceholderPalette.swift, balanced poster palette and FNV-1a key.

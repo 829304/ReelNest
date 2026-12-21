@@ -849,6 +849,10 @@ void main() {
         find.descendant(of: field, matching: find.byType(EditableText)),
       );
       expect(editor.focusNode.hasFocus, isFalse);
+      final selected = tester.widget<InkWell>(
+        find.byKey(ValueKey('home-search-open-$film')),
+      );
+      expect(selected.focusNode!.hasFocus, isTrue);
       await tester.enterText(field, '');
       await settle(tester);
       expect(find.textContaining('已看 33%'), findsWidgets);

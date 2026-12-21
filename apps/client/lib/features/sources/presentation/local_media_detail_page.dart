@@ -465,6 +465,7 @@ class _LocalMediaDetailPageState extends ConsumerState<LocalMediaDetailPage> {
             if (grouped)
               _inset(
                 _SeasonHeader(
+                  key: ValueKey('media-season-header-${season.key}'),
                   season: season,
                   expanded: _expanded.contains(season.key),
                   onToggle: () => setState(() {
@@ -1360,6 +1361,7 @@ class _SeasonHeader extends StatelessWidget {
     required this.expanded,
     required this.onToggle,
     this.actions,
+    super.key,
   });
   final IndexedSeason season;
   final bool expanded;

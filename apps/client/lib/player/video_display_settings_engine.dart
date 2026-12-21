@@ -38,6 +38,12 @@ class MpvDisplaySettingsCommands {
 
   Future<void> apply(VideoDisplaySettings value) async {
     final values = properties(value);
+    // Older mpv builds only support yes/no. Let bwdif inspect each frame's
+    // interlaced flag in auto mode and leave progressive frames untouched.
+    final filterAuto =
+        value.deinterlaceMode == VideoDeinterlaceMode.auto &&
+        await read('option-info/deinterlace/type') == 'Flag';
+    if (filterAuto) values['deinterlace'] = 'no';
     final before = <String, String>{};
     for (final name in values.keys) {
       before[name] = await read(name);
@@ -56,7 +62,14 @@ class MpvDisplaySettingsCommands {
         }
       }
       touchedFilters = true;
-      await _filters.update(_flipFilters(value.flipMode));
+      await _filters.update({
+        ..._flipFilters(value.flipMode),
+        'reelnest-deinterlace': filterAuto
+            ? const MpvVideoFilter('reelnest-deinterlace', 'lavfi', {
+                'graph': 'bwdif=deint=interlaced',
+              })
+            : null,
+      });
     } catch (error, stack) {
       var failed = false;
       if (touchedFilters) {
