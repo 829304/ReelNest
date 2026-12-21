@@ -21,14 +21,17 @@ jobs:
             os: windows-2025
             command: flutter build windows --release
             artifact: apps/client/build/reelnest-windows-x64.zip
+            manifest: apps/client/build/reelnest-windows-x64.manifest.json
           - target: linux
             os: ubuntu-24.04
             command: flutter build linux --release
             artifact: apps/client/build/reelnest-linux-x64.tar.gz
+            manifest: apps/client/build/reelnest-linux-x64.manifest.json
           - target: macos
             os: macos-15
             command: flutter build macos --release
             artifact: apps/client/build/reelnest-macos.tar.gz
+            manifest: apps/client/build/reelnest-macos.manifest.json
     defaults:
       run:
         working-directory: apps/client
@@ -84,7 +87,7 @@ jobs:
           path: |
             ${{ matrix.artifact }}
             ${{ matrix.artifact }}.sha256
-            apps/client/build/reelnest-${{ matrix.target }}.manifest.json
+            ${{ matrix.manifest }}
           if-no-files-found: error
           retention-days: 7
       - if: matrix.target == 'windows'
