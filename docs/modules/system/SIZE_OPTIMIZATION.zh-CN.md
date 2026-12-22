@@ -16,12 +16,12 @@
 
 | 平台 | 产物 | 归档大小 | 解压大小 | 架构 | 证据状态 |
 |---|---|---:|---:|---|---|
-| macOS | 通用 `ReelNest.app` | — | 129.70 MB | arm64 + x86_64 | 当前提交已生成清单，另有签名和隔离启动历史记录 |
+| macOS | 通用 `ReelNest.app`（CI 内部验证） | — | 129.70 MB | arm64 + x86_64 | 不作为发布包，仅用于构建和兼容性验证 |
 | macOS | arm64 ZIP（CI） | 27,958,991 bytes（约 26.66 MiB） | 65,752,946 bytes | arm64 | CI 架构清单、签名和发布包校验通过 |
 | macOS | x86_64 ZIP（CI） | 29,280,403 bytes（约 27.92 MiB） | 67,321,506 bytes | x86_64 | CI 架构清单、签名和发布包校验通过 |
 | Windows | CI 便携 ZIP（Deflate-9） | 133,158,254 bytes（约 127.01 MiB） | 332,622,392 bytes（解压） | x86_64 | 相比品牌图基线减少 10,186,117 bytes，白名单、SHA-256、7 秒启动冒烟通过 |
 | Linux | CI Release tar.gz | 16,880,177 bytes（约 16.10 MiB） | 39,399,575 bytes（解压） | x86_64 | 白名单、SHA-256、Xvfb 7 秒启动冒烟通过 |
-| macOS | CI Release tar.gz | 54,500,868 bytes（约 51.98 MiB） | 130,261,807 bytes（解压） | universal arm64+x86_64 | 白名单、签名/架构检查、7 秒启动冒烟通过 |
+| macOS | CI Release tar.gz（内部验证） | 54,500,868 bytes（约 51.98 MiB） | 130,261,807 bytes（解压） | universal arm64+x86_64 | 仅用于 CI 验证，不作为发布包 |
 
 Windows ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f4f0b22452`。Deflate-9 相比 512px 品牌图基线再减少 9,275,611 bytes，相比原始基线共减少 10,186,117 bytes。Linux tar.gz SHA-256 为 `42733f5ec3addf56c8562e3489c4e0743f2a0cade4d4f4e0ac6e968e11ea23b6`。macOS tar.gz SHA-256 为 `89772c19dbf4ed34548b39dbadc255f73f49027ed6058ad5d7380cf0549c7b09`。Windows 和 Linux 的解压大小来自清单的 `totalBytes`，macOS 的解压大小同样来自 CI 清单。历史本机单架构 ZIP 仍保留在下方，不能与本轮通用 CI 归档混用。
 
@@ -79,7 +79,7 @@ Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退�
 - Flutter shader、Material Icons 和 `data/reelnest.png` 目前没有足够证据证明是重复文件。它们可能分别服务于 Flutter 渲染、Material 组件和原生窗口图标，暂不删除。
 - macOS 通用包的主要体积来自双架构原生二进制。单架构 ZIP 已经完成，继续减少体积需要改分发策略或重编译原生媒体库，不能通过白名单清理安全获得。
 
-因此 O1-SIZE 已完成品牌图、Windows 压缩和 macOS 分架构产物优化，不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。当前清单中的旧体积仅作为变更前基线。
+因此 O1-SIZE 已完成品牌图、Windows 压缩和 macOS 分架构产物优化。正式发布不包含 macOS 通用包，也不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。当前清单中的旧体积仅作为变更前基线。
 
 ## 原生媒体运行库深度审计（2026-12-22）
 
@@ -105,11 +105,11 @@ Windows Release 解压后 332,622,392 bytes。主要体积集中在以下运行�
 
 当前通用包解压后约 130.3 MB，主要原生二进制均同时包含 arm64 和 x86_64。最新 CI 单架构发布结果为 arm64 ZIP 27.96 MB、x86_64 ZIP 29.28 MB，已经证明按架构分发可以把下载体积降低约 46%–49%，同时保留完整运行库和功能。继续保留一个通用包不会有同等安全的文件级裁剪空间。
 
-macOS 的 `App.framework`、`FlutterMacOS.framework`、`Avcodec.framework`、`Harfbuzz.framework` 和 `Mpv.framework` 均属于运行时或媒体能力。`Harfbuzz` 与字幕/字体渲染相关，`Avcodec` 与 `Mpv` 不能按“最大文件”直接删除。现阶段最稳妥的发布策略是同时提供 arm64 与 x86_64 包，通用包作为兼容性选项保留。真正减少通用包解压体积需要重编译原生媒体框架，风险高于按架构分发。
+macOS 的 `App.framework`、`FlutterMacOS.framework`、`Avcodec.framework`、`Harfbuzz.framework` 和 `Mpv.framework` 均属于运行时或媒体能力。`Harfbuzz` 与字幕/字体渲染相关，`Avcodec` 与 `Mpv` 不能按“最大文件”直接删除。现阶段发布策略固定为只提供 arm64 与 x86_64 包，通用包仅用于 CI 内部验证，不进入发布目录。真正减少通用包解压体积需要重编译原生媒体框架，风险高于按架构分发。
 
 ### 总体决策
 
-- 已完成且已验收：品牌资源缩放、Windows ZIP Deflate-9、发布包白名单和单架构 macOS ZIP。
+- 已完成且已验收：品牌资源缩放、Windows ZIP Deflate-9、发布包白名单和 macOS arm64/x86_64 分架构 ZIP。
 - 当前不做：删除 FFmpeg DLL、删除 libmpv、删除 Swift/Flutter 图形后备库、压缩二进制后直接覆盖、把 FFmpeg 改成首次联网下载。
 - 下一步若继续优化，优先做 macOS arm64/x86_64 分架构 CI 产物和发布说明。定制 libmpv/FFmpeg 属于独立原生构建项目，不与普通发布清理混做。
 

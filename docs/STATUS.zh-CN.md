@@ -64,7 +64,7 @@ ReelNest 已完成本地视频库、Emby 视频主流程、Plex/Jellyfin 接入�
 
 - 全量 Flutter fixture 回归 **1,609 项通过、48 项条件跳过、0 项失败**。条件跳过均依赖本机 mpv、FFmpeg、原生标签工具或外部设备，已有模拟路径和失败保护，不代表业务失败。
 - 全量回归覆盖本地媒体库、Emby、播放器、首页、资料维护设置、音乐、窗口生命周期、目录监控和平台变体。静态分析 `flutter analyze --no-pub lib test integration_test tool` 通过，未发现分析问题。
-- macOS Release 发布准备已完成一轮。双架构 129.6 MB 产物、ad hoc 签名、沙盒权限、7 秒隔离启动冒烟和 arm64/x86_64 ZIP 内容检查通过。构建指纹与正式发布缺口见[验收矩阵](VERIFICATION.zh-CN.md)。
+- macOS Release 发布准备已完成一轮。通用 App 仅作为 CI 内部验证，正式发布固定为 arm64 与 x86_64 两个 ZIP。两个分架构包的签名、沙盒权限、清单和架构检查通过，正式发布缺口见[验收矩阵](VERIFICATION.zh-CN.md)。 Linux 继续保留系统 libmpv/mpv、FFmpeg 和桌面运行库依赖，不改为自包含发布。
 - Windows/Linux 发布脚本已补齐独立产物校验。Windows 检查 PE x64、运行时白名单和用户数据隔离，Linux 检查 x86_64 ELF、可执行权限、路径安全和运行时白名单，CI 同时上传归档与 SHA-256 清单。最新 Platform builds run `50997261309` 的 Windows、Linux、macOS Release 均成功，Client checks 同轮成功。macOS 另生成 arm64/x86_64 分架构包。三端归档、文件级清单、SHA-256 和 7 秒 runner 启动冒烟均已记录，但仍不能替代真实目标机人工安装验收。
 - CI 记录已核对。最新 `Platform builds` run `50997261309` 和同轮 `Client checks` 均成功，提交为 `4196811`。Windows、Linux、macOS 的归档、清单、哈希和 macOS 分架构包报告已下载并同步到体积与验收文档。
 - Windows/Linux 归档启动冒烟已接入 CI。Windows 复用 `windows-smoke.ps1`，Linux 使用 Xvfb 解压启动 `linux-smoke.sh`。本轮 Windows 与 Linux 均观察 7 秒后正常退出、退出码为 0，JSON 报告已作为验收证据核对。
