@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import plistlib
@@ -19,7 +20,8 @@ from size_manifest import manifest
 
 ROOT = SCRIPTS.parent
 CLIENT = ROOT / "apps/client"
-FLUTTER = ROOT / ".fvm/flutter_sdk/bin/flutter"
+FLUTTER_SDK = Path(os.environ.get("FLUTTER_ROOT", ROOT / ".fvm/flutter_sdk"))
+FLUTTER = FLUTTER_SDK / "bin/flutter"
 APP = CLIENT / "build/macos/Build/Products/Release/ReelNest.app"
 FRAMEWORK = Path("Contents/Frameworks/App.framework")
 BUNDLE = "io.github.user829304.reelnest"
