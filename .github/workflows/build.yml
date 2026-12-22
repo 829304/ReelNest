@@ -71,7 +71,7 @@ jobs:
         run: ../../scripts/package-windows-installer.ps1
       - if: matrix.target == 'windows'
         shell: pwsh
-        run: ../../scripts/windows-installer-smoke.ps1 -PackagePath build/reelnest-windows-x64.zip
+        run: ../../scripts/windows-installer-smoke.ps1 -PackagePath build/reelnest-windows-x64.zip -PayloadRoot build/windows-installer-payload
       - if: matrix.target == 'windows'
         shell: pwsh
         run: ../../scripts/windows-smoke.ps1 -ObservationSeconds 7

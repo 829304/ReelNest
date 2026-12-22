@@ -40,12 +40,12 @@
 
 ## 发布包形式
 
-Windows CI 在 Release ZIP 生成后，额外生成 `reelnest-windows-installer-x64.zip`。该安装器包包含以下内容。
+Windows CI 在 Release ZIP 生成后，额外生成 `reelnest-windows-installer-x64.zip`。该安装器包直接包含已校验的 Windows 运行时文件和引导脚本。
 
 - `ReelNestSetup.cmd`
 - `ReelNestSetup.ps1`
-- `reelnest-windows-x64.zip`
-- `安装说明.txt`
+- `reelnest.exe`、DLL 和 `data/`
+- `INSTALL.txt`
 
 正式发布时同时保留便携 ZIP，方便用户选择直接解压运行。安装器 ZIP 仍需在正式发布阶段接入 Windows Authenticode 签名和干净系统安装验收。`stage-release.py` 会在 CI artifact 含有安装器 ZIP 时自动把它放入候选发布目录。
 

@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$PackagePath,
+    [string]$PayloadRoot,
     [string]$Installer = (Join-Path $PSScriptRoot 'windows-installer.ps1'),
     [string]$ReportPath = (Join-Path $PSScriptRoot '..\apps\client\build\smoke\installer.json')
 )
@@ -12,14 +13,14 @@ $sentinel = Join-Path $target 'userdata\installer-smoke.txt'
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ReelNest'
 try {
     New-Item -ItemType Directory -Path $root -Force | Out-Null
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $PackagePath -InstallDirectory $target
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $PackagePath -PayloadRoot $PayloadRoot -InstallDirectory $target
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $target 'reelnest.exe')) -or
         -not (Test-Path -LiteralPath (Join-Path $target 'data\app.so'))) {
         throw 'Fresh installer smoke failed.'
     }
     New-Item -ItemType Directory -Path (Split-Path -Parent $sentinel) -Force | Out-Null
     Set-Content -LiteralPath $sentinel -Value 'keep-me' -Encoding ascii
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $PackagePath -InstallDirectory $target
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $PackagePath -PayloadRoot $PayloadRoot -InstallDirectory $target
     if ($LASTEXITCODE -ne 0 -or (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne 'keep-me') {
         throw 'Upgrade did not preserve userdata.'
     }

@@ -11,6 +11,7 @@ shell APIs so the installer itself does not add a second runtime dependency.
 [CmdletBinding()]
 param(
     [string]$PackagePath = (Join-Path $PSScriptRoot '..\build\reelnest-windows-x64.zip'),
+    [string]$PayloadRoot,
     [string]$InstallDirectory = (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'ReelNest'),
     [switch]$NoGui,
     [switch]$SkipLaunch,
@@ -57,7 +58,7 @@ function Assert-Package([string]$Path) {
     }
 }
 
-function Assert-ExtractedPayload([string]$Root) {
+function Assert-RuntimePayload([string]$Root) {
     $topLevel = @(Get-ChildItem -LiteralPath $Root -Force)
     foreach ($entry in $topLevel) {
         $allowed = ($entry.PSIsContainer -and $entry.Name -eq 'data') -or
@@ -74,6 +75,22 @@ function Assert-ExtractedPayload([string]$Root) {
         $relative = $entry.FullName.Substring($Root.Length + 1).Replace('\', '/')
         if ($relative.StartsWith('/') -or $relative.Contains('../') -or $relative.Contains('/..') -or $relative.Contains(':')) {
             throw "安装包包含不安全路径：$relative"
+        }
+    }
+}
+
+function Assert-PayloadRoot([string]$Root) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $script:ExecutableName) -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $Root 'data\app.so') -PathType Leaf)) {
+        throw '安装器包缺少必要的运行时文件。'
+    }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $Root -Recurse -Force)) {
+        $relative = $entry.FullName.Substring($Root.Length + 1).Replace('\', '/')
+        $top = $relative.Split('/')[0].ToLowerInvariant()
+        $allowed = $top -eq 'data' -or $top -eq 'reelnest.exe' -or $top.EndsWith('.dll') -or
+            $top -in @('reelnestsetup.ps1', 'reelnestsetup.cmd', 'install.txt')
+        if (-not $allowed -or $relative.StartsWith('/') -or $relative.Contains('../') -or $relative.Contains('/..') -or $relative.Contains(':')) {
+            throw "安装器包包含不安全或未允许的文件：$relative"
         }
     }
 }
@@ -127,21 +144,32 @@ function Copy-PreservedData([string]$Backup, [string]$Destination) {
     }
 }
 
-function Install-Payload([string]$Package, [string]$Destination, [scriptblock]$Progress) {
-    Assert-Package $Package
+function Install-Payload([string]$Package, [string]$Destination, [scriptblock]$Progress, [string]$SourceRoot) {
+    if ($SourceRoot) { $SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path } else { Assert-Package $Package }
     $Destination = Test-InstallPath $Destination
     $parent = Split-Path -Parent $Destination
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
     $stage = Join-Path $parent ('.reelnest-stage-' + [guid]::NewGuid().ToString('N'))
     $backup = Join-Path $parent ('.reelnest-backup-' + [guid]::NewGuid().ToString('N'))
-    $archiveCopy = Join-Path $parent ('.reelnest-archive-' + [guid]::NewGuid().ToString('N') + '.zip')
+    $archiveCopy = $null
     $moved = $false
     try {
         New-Item -ItemType Directory -Path $stage -Force | Out-Null
         & $Progress '正在解压安装文件' 35
-        Copy-Item -LiteralPath $Package -Destination $archiveCopy -Force
-        Expand-Archive -LiteralPath $archiveCopy -DestinationPath $stage -Force
-        Assert-ExtractedPayload $stage
+        if ($SourceRoot) {
+            Assert-PayloadRoot $SourceRoot
+            foreach ($item in @(Get-ChildItem -LiteralPath $SourceRoot | Where-Object {
+                ($_.PSIsContainer -and $_.Name -eq 'data') -or
+                (-not $_.PSIsContainer -and ($_.Name -eq $script:ExecutableName -or $_.Extension.ToLowerInvariant() -eq '.dll'))
+            })) {
+                Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $stage $item.Name) -Recurse -Force
+            }
+        } else {
+            $archiveCopy = Join-Path $parent ('.reelnest-archive-' + [guid]::NewGuid().ToString('N') + '.zip')
+            Copy-Item -LiteralPath $Package -Destination $archiveCopy -Force
+            Expand-Archive -LiteralPath $archiveCopy -DestinationPath $stage -Force
+        }
+        Assert-RuntimePayload $stage
         & $Progress '正在准备安装目录' 55
         if (Test-Path -LiteralPath $Destination) {
             Rename-Item -LiteralPath $Destination -NewName (Split-Path -Leaf $backup) -ErrorAction Stop
@@ -182,7 +210,7 @@ function Install-Payload([string]$Package, [string]$Destination, [scriptblock]$P
         throw
     }
     finally {
-        if (Test-Path -LiteralPath $archiveCopy) { Remove-Item -LiteralPath $archiveCopy -Force -ErrorAction SilentlyContinue }
+        if ($archiveCopy -and (Test-Path -LiteralPath $archiveCopy)) { Remove-Item -LiteralPath $archiveCopy -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -246,7 +274,7 @@ function Show-Installer {
             $install.Enabled = $false; $browse.Enabled = $false; $cancel.Enabled = $false
             $target = Test-InstallPath $pathBox.Text
             $progressCallback = { param($message, $value) $status.Text = $message; $progress.Value = [Math]::Min(100, [Math]::Max(0, $value)); [Windows.Forms.Application]::DoEvents() }
-            Install-Payload $PackagePath $target $progressCallback
+            Install-Payload $PackagePath $target $progressCallback $PayloadRoot
             $status.Text = '安装完成'
             $progress.Value = 100
             $result = [Windows.Forms.MessageBox]::Show($form, 'ReelNest 已安装完成。现在启动应用吗？', '安装完成', 'YesNo', 'Information')
@@ -262,7 +290,7 @@ function Show-Installer {
 try {
     if ($NoGui) {
         $callback = { param($message, $value) Write-Progress -Activity '安装 ReelNest' -Status $message -PercentComplete $value }
-        Install-Payload $PackagePath $InstallDirectory $callback
+        Install-Payload $PackagePath $InstallDirectory $callback $PayloadRoot
         if (-not $SkipLaunch) { Start-Process -FilePath (Join-Path (Test-InstallPath $InstallDirectory) $script:ExecutableName) -WorkingDirectory (Test-InstallPath $InstallDirectory) }
     }
     elseif (Show-Installer) {
