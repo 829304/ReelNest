@@ -75,6 +75,22 @@ jobs:
         run: python3 ../../scripts/size_manifest.py --archive build/reelnest-linux-x64.tar.gz --output build/reelnest-linux-x64.manifest.json
       - if: matrix.target == 'linux'
         run: sudo apt-get install -y xvfb && bash ../../scripts/linux-smoke.sh build/reelnest-linux-x64.tar.gz 7 build/linux-smoke.json
+      - if: matrix.target == 'linux'
+        run: |
+          cat > build/reelnest-linux-runtime-policy.json <<'JSON'
+          {
+            "platform": "linux-x86_64",
+            "selfContained": false,
+            "runtimeDependencies": [
+              "libmpv/mpv",
+              "FFmpeg",
+              "GTK 3",
+              "libsecret",
+              "standard C++ runtime"
+            ],
+            "note": "The Linux archive intentionally keeps system runtime dependencies."
+          }
+          JSON
       - if: matrix.target == 'macos'
         run: |
           python3 ../../scripts/verify-macos-release.py build/macos/Build/Products/Release/ReelNest.app --json build/reelnest-macos.verification.json
@@ -83,9 +99,10 @@ jobs:
           python3 ../../scripts/size_manifest.py --archive build/reelnest-macos.tar.gz --output build/reelnest-macos.manifest.json
       - if: matrix.target == 'macos'
         run: python3 ../../scripts/macos-release.py --package-existing --package arm64 x86_64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - if: matrix.target != 'macos'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: reelnest-${{ matrix.target }}-${{ github.sha }}
+          name: reelnest-${{ matrix.target }}-release-${{ github.sha }}
           path: |
             ${{ matrix.artifact }}
             ${{ matrix.artifact }}.sha256
@@ -95,10 +112,28 @@ jobs:
       - if: matrix.target == 'macos'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: reelnest-macos-architectures-${{ github.sha }}
+          name: reelnest-macos-ci-internal-${{ github.sha }}
+          path: |
+            ${{ matrix.artifact }}
+            ${{ matrix.artifact }}.sha256
+            ${{ matrix.manifest }}
+            apps/client/build/reelnest-macos.verification.json
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.target == 'macos'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelnest-macos-release-${{ github.sha }}
           path: |
             apps/client/build/macos/packages/*.zip
             apps/client/build/macos/packages/*.manifest.json
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.target == 'linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelnest-linux-runtime-policy-${{ github.sha }}
+          path: apps/client/build/reelnest-linux-runtime-policy.json
           if-no-files-found: error
           retention-days: 7
       - if: matrix.target == 'windows'
