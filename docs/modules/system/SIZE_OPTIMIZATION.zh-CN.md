@@ -17,8 +17,8 @@
 | 平台 | 产物 | 归档大小 | 解压大小 | 架构 | 证据状态 |
 |---|---|---:|---:|---|---|
 | macOS | 通用 `ReelNest.app` | — | 129.70 MB | arm64 + x86_64 | 当前提交已生成清单，另有签名和隔离启动历史记录 |
-| macOS | arm64 ZIP | 28.56 MB | 66,226,642 bytes | arm64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
-| macOS | x86_64 ZIP | 30.27 MB | 68,232,370 bytes | x86_64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
+| macOS | arm64 ZIP（CI） | 27,958,991 bytes（约 26.66 MiB） | 65,752,946 bytes | arm64 | CI 架构清单、签名和发布包校验通过 |
+| macOS | x86_64 ZIP（CI） | 29,280,403 bytes（约 27.92 MiB） | 67,321,506 bytes | x86_64 | CI 架构清单、签名和发布包校验通过 |
 | Windows | CI 便携 ZIP（Deflate-9） | 133,158,254 bytes（约 127.01 MiB） | 332,622,392 bytes（解压） | x86_64 | 相比品牌图基线减少 10,186,117 bytes，白名单、SHA-256、7 秒启动冒烟通过 |
 | Linux | CI Release tar.gz | 16,880,177 bytes（约 16.10 MiB） | 39,399,575 bytes（解压） | x86_64 | 白名单、SHA-256、Xvfb 7 秒启动冒烟通过 |
 | macOS | CI Release tar.gz | 54,500,868 bytes（约 51.98 MiB） | 130,261,807 bytes（解压） | universal arm64+x86_64 | 白名单、签名/架构检查、7 秒启动冒烟通过 |
@@ -62,9 +62,9 @@ Windows ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f
 
 ## CI Release 文件级清单
 
-本轮 GitHub Actions `Platform builds` run `50987912242` 产物来自提交 `e11b870`，`Client checks` 同轮成功。Windows 最新清单为 [`windows-ci-2026-12-22-deflate9.json`](size-manifests/windows-ci-2026-12-22-deflate9.json)，品牌图基线清单为 [`windows-ci-2026-12-21-logo512.json`](size-manifests/windows-ci-2026-12-21-logo512.json)。
+本轮 GitHub Actions `Platform builds` run `50997261309` 产物来自提交 `4196811`，Windows、Linux 和 macOS job 均成功。Windows 最新清单为 [`windows-ci-2026-12-22-deflate9.json`](size-manifests/windows-ci-2026-12-22-deflate9.json)，macOS 分架构清单为 [`macos-ci-arm64-2026-12-22.json`](size-manifests/macos-ci-arm64-2026-12-22.json) 和 [`macos-ci-x86_64-2026-12-22.json`](size-manifests/macos-ci-x86_64-2026-12-22.json)。
 
-Windows 共 50 个文件，归档 133,158,254 bytes，解压后 332,622,392 bytes，最大文件是 `libmpv-2.dll`（103,630,336 bytes），其次是 `data/tools/avcodec-62.dll`（93,527,552 bytes）和 `data/tools/avfilter-11.dll`（32,129,536 bytes）。Linux 共 30 个文件，解压后 39,399,575 bytes，最大文件是 `lib/libflutter_linux_gtk.so`（17,218,152 bytes）和 `lib/libapp.so`（16,499,592 bytes）。macOS 共 105 个文件，解压后 130,261,807 bytes，最大文件是 `App.framework/App`（32,434,768 bytes）和 `FlutterMacOS.framework/FlutterMacOS`（30,121,120 bytes）。
+Windows 共 50 个文件，归档 133,158,254 bytes，解压后 332,622,392 bytes，最大文件是 `libmpv-2.dll`（103,630,336 bytes），其次是 `data/tools/avcodec-62.dll`（93,527,552 bytes）和 `data/tools/avfilter-11.dll`（32,129,536 bytes）。Linux 共 30 个文件，解压后 39,399,575 bytes，最大文件是 `lib/libflutter_linux_gtk.so`（17,218,152 bytes）和 `lib/libapp.so`（16,499,592 bytes）。macOS 通用包共 105 个文件，解压后 130,261,807 bytes，最大文件是 `App.framework/App`（32,434,768 bytes）和 `FlutterMacOS.framework/FlutterMacOS`（30,121,120 bytes）。CI 分架构包分别为 arm64 65,752,946 bytes 和 x86_64 67,321,506 bytes。
 
 Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退出，退出码为 0。Deflate-9 没有改变文件数量和核心运行库，仅改变 ZIP 压缩方式。Linux runner 通过 Xvfb 解压启动，观察 7 秒后正常退出，退出码为 0。macOS verification 报告确认 25 个 Mach-O 均包含 arm64 和 x86_64，签名检查和发布包白名单通过。上述是 CI runner 证据，不能替代真实 Windows/Linux/macOS 目标机的人工安装、升级和硬件兼容性验收。
 
@@ -79,7 +79,7 @@ Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退�
 - Flutter shader、Material Icons 和 `data/reelnest.png` 目前没有足够证据证明是重复文件。它们可能分别服务于 Flutter 渲染、Material 组件和原生窗口图标，暂不删除。
 - macOS 通用包的主要体积来自双架构原生二进制。单架构 ZIP 已经完成，继续减少体积需要改分发策略或重编译原生媒体库，不能通过白名单清理安全获得。
 
-因此 O1-SIZE 下一步只评估品牌 PNG 的无损重导出和按架构分发，不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。当前清单中的旧体积仅作为变更前基线。
+因此 O1-SIZE 已完成品牌图、Windows 压缩和 macOS 分架构产物优化，不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。当前清单中的旧体积仅作为变更前基线。
 
 ## 原生媒体运行库深度审计（2026-12-22）
 
@@ -103,7 +103,7 @@ Windows Release 解压后 332,622,392 bytes。主要体积集中在以下运行�
 
 ### macOS
 
-当前通用包解压后约 130.3 MB，主要原生二进制均同时包含 arm64 和 x86_64。现有单架构发布结果为 arm64 ZIP 28.6 MB、x86_64 ZIP 30.3 MB，已经证明按架构分发可以把下载体积降低约 45%–48%，同时保留完整运行库和功能。继续保留一个通用包不会有同等安全的文件级裁剪空间。
+当前通用包解压后约 130.3 MB，主要原生二进制均同时包含 arm64 和 x86_64。最新 CI 单架构发布结果为 arm64 ZIP 27.96 MB、x86_64 ZIP 29.28 MB，已经证明按架构分发可以把下载体积降低约 46%–49%，同时保留完整运行库和功能。继续保留一个通用包不会有同等安全的文件级裁剪空间。
 
 macOS 的 `App.framework`、`FlutterMacOS.framework`、`Avcodec.framework`、`Harfbuzz.framework` 和 `Mpv.framework` 均属于运行时或媒体能力。`Harfbuzz` 与字幕/字体渲染相关，`Avcodec` 与 `Mpv` 不能按“最大文件”直接删除。现阶段最稳妥的发布策略是同时提供 arm64 与 x86_64 包，通用包作为兼容性选项保留。真正减少通用包解压体积需要重编译原生媒体框架，风险高于按架构分发。
 

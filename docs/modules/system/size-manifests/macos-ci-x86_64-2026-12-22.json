@@ -1,0 +1,686 @@
+{
+  "input": "ReelNest.app (x86_64)",
+  "fileCount": 105,
+  "totalBytes": 67321506,
+  "categoryBytes": {
+    "assets": 768647,
+    "native": 62974238,
+    "other": 3431595,
+    "runtime-data": 147026
+  },
+  "architectures": [
+    "x86_64"
+  ],
+  "largest": [
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/App",
+      "bytes": 16460208,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS",
+      "bytes": 15399840,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avcodec.framework/Versions/A/Avcodec",
+      "bytes": 7857488,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Harfbuzz.framework/Versions/A/Harfbuzz",
+      "bytes": 6728416,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Mpv.framework/Versions/A/Mpv",
+      "bytes": 3773312,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Resources/Assets.car",
+      "bytes": 2375368,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/Xml2.framework/Versions/A/Xml2",
+      "bytes": 1798864,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3",
+      "bytes": 1681184,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avformat.framework/Versions/A/Avformat",
+      "bytes": 1550560,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Freetype.framework/Versions/A/Freetype",
+      "bytes": 1297152,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedcrypto.framework/Versions/A/Mbedcrypto",
+      "bytes": 926704,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/MacOS/ReelNest",
+      "bytes": 901792,
+      "category": "other",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/FlutterMacOS.framework/Versions/A/Resources/icudtl.dat",
+      "bytes": 864880,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Dav1d.framework/Versions/A/Dav1d",
+      "bytes": 833536,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avutil.framework/Versions/A/Avutil",
+      "bytes": 495728,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avfilter.framework/Versions/A/Avfilter",
+      "bytes": 490880,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Swscale.framework/Versions/A/Swscale",
+      "bytes": 422848,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Png16.framework/Versions/A/Png16",
+      "bytes": 386016,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/media_kit/assets/web/hls1.4.10.js",
+      "bytes": 374690,
+      "category": "assets"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedtls.framework/Versions/A/Mbedtls",
+      "bytes": 354592,
+      "category": "native",
+      "architecture": "x86_64"
+    }
+  ],
+  "files": [
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/App",
+      "bytes": 16460208,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS",
+      "bytes": 15399840,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avcodec.framework/Versions/A/Avcodec",
+      "bytes": 7857488,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Harfbuzz.framework/Versions/A/Harfbuzz",
+      "bytes": 6728416,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Mpv.framework/Versions/A/Mpv",
+      "bytes": 3773312,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Resources/Assets.car",
+      "bytes": 2375368,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/Xml2.framework/Versions/A/Xml2",
+      "bytes": 1798864,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/sqlite3.framework/Versions/A/sqlite3",
+      "bytes": 1681184,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avformat.framework/Versions/A/Avformat",
+      "bytes": 1550560,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Freetype.framework/Versions/A/Freetype",
+      "bytes": 1297152,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedcrypto.framework/Versions/A/Mbedcrypto",
+      "bytes": 926704,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/MacOS/ReelNest",
+      "bytes": 901792,
+      "category": "other",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/FlutterMacOS.framework/Versions/A/Resources/icudtl.dat",
+      "bytes": 864880,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Dav1d.framework/Versions/A/Dav1d",
+      "bytes": 833536,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avutil.framework/Versions/A/Avutil",
+      "bytes": 495728,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Avfilter.framework/Versions/A/Avfilter",
+      "bytes": 490880,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Swscale.framework/Versions/A/Swscale",
+      "bytes": 422848,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Png16.framework/Versions/A/Png16",
+      "bytes": 386016,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/media_kit/assets/web/hls1.4.10.js",
+      "bytes": 374690,
+      "category": "assets"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedtls.framework/Versions/A/Mbedtls",
+      "bytes": 354592,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/branding/reelnest_logo.png",
+      "bytes": 317678,
+      "category": "assets"
+    },
+    {
+      "path": "Contents/Frameworks/Ass.framework/Versions/A/Ass",
+      "bytes": 314416,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Uchardet.framework/Versions/A/Uchardet",
+      "bytes": 296128,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/media_kit_video.framework/Versions/A/media_kit_video",
+      "bytes": 256768,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Fribidi.framework/Versions/A/Fribidi",
+      "bytes": 203680,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/objective_c.framework/Versions/A/objective_c",
+      "bytes": 186656,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedx509.framework/Versions/A/Mbedx509",
+      "bytes": 151536,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Resources/AppIcon.icns",
+      "bytes": 113004,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/NOTICES.Z",
+      "bytes": 110779,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/Frameworks/Swresample.framework/Versions/A/Swresample",
+      "bytes": 106240,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/media_kit_libs_macos_video.framework/Versions/A/media_kit_libs_macos_video",
+      "bytes": 62208,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/fonts/MaterialIcons-Regular.otf",
+      "bytes": 44764,
+      "category": "assets"
+    },
+    {
+      "path": "Contents/Resources/Base.lproj/MainMenu.nib",
+      "bytes": 16212,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/brands/plex.png",
+      "bytes": 15398,
+      "category": "assets"
+    },
+    {
+      "path": "Contents/_CodeSignature/CodeResources",
+      "bytes": 15202,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/wakelock_plus/assets/no_sleep.js",
+      "bytes": 13669,
+      "category": "assets"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/packages/material_ui/shaders/ink_sparkle.frag",
+      "bytes": 11992,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/shaders/ink_sparkle.frag",
+      "bytes": 11992,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/shaders/stretch_effect.frag",
+      "bytes": 10192,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 6480,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/FlutterMacOS.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2916,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Ass.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Avcodec.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Avformat.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Avutil.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Dav1d.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Freetype.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Fribidi.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Harfbuzz.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedcrypto.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedtls.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedx509.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Mpv.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Png16.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Swresample.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Swscale.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Uchardet.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Xml2.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2514,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Info.plist",
+      "bytes": 2474,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/brands/emby.png",
+      "bytes": 2448,
+      "category": "assets"
+    },
+    {
+      "path": "Contents/Frameworks/Avfilter.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2442,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/media_kit_libs_macos_video.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2442,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/media_kit_video.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2442,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/objective_c.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2442,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/sqlite3.framework/Versions/A/_CodeSignature/CodeResources",
+      "bytes": 2442,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/media_kit_libs_macos_video.framework/Versions/A/Resources/Info.plist",
+      "bytes": 1387,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/media_kit_video.framework/Versions/A/Resources/Info.plist",
+      "bytes": 1354,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Resources/flutter_secure_storage_darwin_flutter_secure_storage_darwin.bundle/Contents/Info.plist",
+      "bytes": 1216,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Resources/file_selector_macos_file_selector_macos.bundle/Contents/Info.plist",
+      "bytes": 1178,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Resources/package_info_plus_package_info_plus.bundle/Contents/Info.plist",
+      "bytes": 1169,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Resources/wakelock_plus_wakelock_plus.bundle/Contents/Info.plist",
+      "bytes": 1152,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Resources/desktop_drop_desktop_drop.bundle/Contents/Info.plist",
+      "bytes": 1148,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/pubspec.yaml",
+      "bytes": 1026,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/Frameworks/FlutterMacOS.framework/Versions/A/Resources/Info.plist",
+      "bytes": 850,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/objective_c.framework/Versions/A/Resources/Info.plist",
+      "bytes": 739,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/sqlite3.framework/Versions/A/Resources/Info.plist",
+      "bytes": 727,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/Info.plist",
+      "bytes": 666,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/AssetManifest.bin",
+      "bytes": 541,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/NativeAssetsManifest.json",
+      "bytes": 422,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/Resources/flutter_secure_storage_darwin_flutter_secure_storage_darwin.bundle/Contents/Resources/PrivacyInfo.xcprivacy",
+      "bytes": 372,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/FlutterMacOS.framework/Versions/A/Resources/PrivacyInfo.xcprivacy",
+      "bytes": 325,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Resources/desktop_drop_desktop_drop.bundle/Contents/Resources/PrivacyInfo.xcprivacy",
+      "bytes": 325,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Resources/file_selector_macos_file_selector_macos.bundle/Contents/Resources/PrivacyInfo.xcprivacy",
+      "bytes": 325,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Resources/package_info_plus_package_info_plus.bundle/Contents/Resources/PrivacyInfo.xcprivacy",
+      "bytes": 325,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Resources/wakelock_plus_wakelock_plus.bundle/Contents/Resources/PrivacyInfo.xcprivacy",
+      "bytes": 325,
+      "category": "other"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedcrypto.framework/Versions/A/Resources/Info.plist",
+      "bytes": 229,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Swresample.framework/Versions/A/Resources/Info.plist",
+      "bytes": 229,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Avfilter.framework/Versions/A/Resources/Info.plist",
+      "bytes": 225,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Avformat.framework/Versions/A/Resources/Info.plist",
+      "bytes": 225,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Freetype.framework/Versions/A/Resources/Info.plist",
+      "bytes": 225,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Harfbuzz.framework/Versions/A/Resources/Info.plist",
+      "bytes": 225,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedx509.framework/Versions/A/Resources/Info.plist",
+      "bytes": 225,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Uchardet.framework/Versions/A/Resources/Info.plist",
+      "bytes": 225,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Avcodec.framework/Versions/A/Resources/Info.plist",
+      "bytes": 223,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Fribidi.framework/Versions/A/Resources/Info.plist",
+      "bytes": 223,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Mbedtls.framework/Versions/A/Resources/Info.plist",
+      "bytes": 223,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Swscale.framework/Versions/A/Resources/Info.plist",
+      "bytes": 223,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Avutil.framework/Versions/A/Resources/Info.plist",
+      "bytes": 221,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Dav1d.framework/Versions/A/Resources/Info.plist",
+      "bytes": 219,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Png16.framework/Versions/A/Resources/Info.plist",
+      "bytes": 219,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Xml2.framework/Versions/A/Resources/Info.plist",
+      "bytes": 217,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Ass.framework/Versions/A/Resources/Info.plist",
+      "bytes": 215,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/Mpv.framework/Versions/A/Resources/Info.plist",
+      "bytes": 215,
+      "category": "native"
+    },
+    {
+      "path": "Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/FontManifest.json",
+      "bytes": 82,
+      "category": "runtime-data"
+    },
+    {
+      "path": "Contents/PkgInfo",
+      "bytes": 8,
+      "category": "other"
+    }
+  ],
+  "archiveBytes": 29280403
+}
