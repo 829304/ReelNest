@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ReleaseZip = (Join-Path $PSScriptRoot '..\apps\client\build\reelnest-windows-x64.zip'),
     [string]$Destination = (Join-Path $PSScriptRoot '..\apps\client\build\reelnest-windows-installer-x64.zip')
 )

@@ -1,4 +1,4 @@
-<#
+﻿<#
 ReelNest Windows installer.
 
 The installer keeps the application portable after installation. The executable
