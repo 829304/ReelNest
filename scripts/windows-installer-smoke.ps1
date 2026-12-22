@@ -26,12 +26,12 @@ try {
     }
     $invalid = Join-Path $root 'invalid.zip'
     Set-Content -LiteralPath $invalid -Value 'not-a-zip' -Encoding ascii
-    $failed = $false
-    try {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $invalid -InstallDirectory $target
-        if ($LASTEXITCODE -eq 0) { throw 'Invalid package unexpectedly installed.' }
-        $failed = $true
-    } catch { $failed = $true }
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $invalid -InstallDirectory $target 2>$null
+    $invalidExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $previousErrorAction
+    $failed = $invalidExitCode -ne 0
     if (-not $failed -or -not (Test-Path -LiteralPath $sentinel)) {
         throw 'Invalid package was not rejected safely.'
     }
