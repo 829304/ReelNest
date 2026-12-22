@@ -1,6 +1,6 @@
 param(
-    [string]$ReleaseZip = (Join-Path $PSScriptRoot '..\build\reelnest-windows-x64.zip'),
-    [string]$Destination = (Join-Path $PSScriptRoot '..\build\reelnest-windows-installer-x64.zip')
+    [string]$ReleaseZip = (Join-Path $PSScriptRoot '..\apps\client\build\reelnest-windows-x64.zip'),
+    [string]$Destination = (Join-Path $PSScriptRoot '..\apps\client\build\reelnest-windows-installer-x64.zip')
 )
 
 $ErrorActionPreference = 'Stop'
