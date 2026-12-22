@@ -674,6 +674,41 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     return widget.request.subtitle;
   }
 
+  /// The next queue item only when this is an episode queue or an ordered
+  /// multi-part movie; single movies keep `queue.items == [current]`.
+  IndexedMedia? _nextItem(PlaybackSession? session) {
+    final current = session?.item;
+    if (session == null || current == null) return null;
+    final items = session.queue.items;
+    if (items.length < 2) return null;
+    final next = items[1];
+    return next.identity == current.identity ? null : next;
+  }
+
+  String _nextActionLabel(PlaybackSession? session) =>
+      session?.item?.type == 'episode' || _nextItem(session)?.type == 'episode'
+      ? '下一集'
+      : '下一部';
+
+  String? _nextActionDetail(IndexedMedia next) => next.type == 'episode'
+      ? next.episodeLabel
+      : parseIosMoviePartTitle(next.title)?.label;
+
+  Future<void> _playNext() async {
+    final session = _session;
+    if (_locked || _closing || !_ready(session)) return;
+    final next = _nextItem(session);
+    if (next == null) return;
+    final label = _nextActionLabel(session);
+    _hideTimer?.cancel();
+    await session!.adjacent(1);
+    if (!mounted || !identical(_session, session)) return;
+    if (_session?.item?.identity == next.identity) {
+      _showHud(label, detail: _nextActionDetail(next));
+    }
+    _showControls();
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = _session;
@@ -689,6 +724,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
             loading);
     final title = _displayTitle(session);
     final subtitle = _displaySubtitle(session);
+    final nextItem = _nextItem(session);
     final remoteMedia =
         session?.item?.remote != null || (session?.httpStream ?? false);
     final localFile = session?.filePath != null;
@@ -794,6 +830,17 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
               ),
             ),
             const SizedBox(width: 12),
+            if (nextItem != null) ...[
+              glassButton(
+                key: const ValueKey('ios-player-next'),
+                icon: CupertinoIcons.forward_end,
+                label: _nextActionLabel(session),
+                onPressed: _closing || !_ready(session)
+                    ? null
+                    : () => unawaited(_playNext()),
+              ),
+              const SizedBox(width: 8),
+            ],
             glassButton(
               key: const ValueKey('ios-player-lock'),
               icon: CupertinoIcons.lock_open,
@@ -1027,6 +1074,14 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                           onTap: () => unawaited(
                             _openPanel(IosPlayerPanelKind.subtitles),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        _IosPlayerPanelButton(
+                          key: const ValueKey('ios-player-speed'),
+                          icon: CupertinoIcons.speedometer,
+                          label: '倍速',
+                          onTap: () =>
+                              unawaited(_openPanel(IosPlayerPanelKind.speed)),
                         ),
                         if (session.qualityOptions.length > 1) ...[
                           const SizedBox(width: 8),

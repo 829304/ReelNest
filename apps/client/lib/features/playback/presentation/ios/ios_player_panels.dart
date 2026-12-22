@@ -9,7 +9,30 @@ import '../../../../player/video_engine.dart';
 import '../../../../player/video_playback_stats.dart';
 import '../../application/playback_session.dart';
 
-enum IosPlayerPanelKind { audio, subtitles, quality, stats }
+enum IosPlayerPanelKind { audio, subtitles, speed, quality, stats }
+
+/// Playback speed presets shared with the desktop control (0.5x–3.0x).
+const iosPlayerPlaybackRatePresets = <double>[
+  .5,
+  .75,
+  1,
+  1.25,
+  1.5,
+  1.75,
+  2,
+  2.5,
+  3,
+];
+
+/// Formats a playback rate as `0.5x` / `0.75x` / `1.25x` / `1.0x`.
+String formatIosPlaybackRate(double rate) {
+  final value = rate.isFinite ? rate.clamp(.5, 3.0).toDouble() : 1.0;
+  final hundredths = (value * 100).round();
+  final text = hundredths % 10 == 0
+      ? (hundredths / 100).toStringAsFixed(1)
+      : (hundredths / 100).toStringAsFixed(2);
+  return '${text}x';
+}
 
 Future<void> showIosPlayerPanel(
   BuildContext context, {
@@ -24,6 +47,7 @@ Future<void> showIosPlayerPanel(
 String _panelTitle(IosPlayerPanelKind kind) => switch (kind) {
   IosPlayerPanelKind.audio => '音轨',
   IosPlayerPanelKind.subtitles => '字幕',
+  IosPlayerPanelKind.speed => '倍速',
   IosPlayerPanelKind.quality => '清晰度',
   IosPlayerPanelKind.stats => '播放统计',
 };
@@ -44,7 +68,8 @@ class _IosPlayerPanelSheetState extends State<_IosPlayerPanelSheet> {
   @override
   void initState() {
     super.initState();
-    if (widget.kind != IosPlayerPanelKind.stats) {
+    if (widget.kind != IosPlayerPanelKind.stats &&
+        widget.kind != IosPlayerPanelKind.speed) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         unawaited(session.refreshTracks());
@@ -123,7 +148,11 @@ class _IosPlayerPanelSheetState extends State<_IosPlayerPanelSheet> {
                     session: session,
                   ),
                   _ => AnimatedBuilder(
-                    animation: Listenable.merge([session, session.tracks]),
+                    animation: Listenable.merge([
+                      session,
+                      session.tracks,
+                      session.playbackRate,
+                    ]),
                     builder: (context, _) => SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
                       child: Column(
@@ -131,6 +160,7 @@ class _IosPlayerPanelSheetState extends State<_IosPlayerPanelSheet> {
                         children: switch (widget.kind) {
                           IosPlayerPanelKind.audio => _audio(context),
                           IosPlayerPanelKind.subtitles => _subtitles(context),
+                          IosPlayerPanelKind.speed => _speed(context),
                           _ => _quality(context),
                         },
                       ),
@@ -317,6 +347,68 @@ class _IosPlayerPanelSheetState extends State<_IosPlayerPanelSheet> {
           session.serverSubtitles.isEmpty &&
           session.loading)
         _IosPanelHint('正在读取字幕…'),
+    ];
+  }
+
+  List<Widget> _speed(BuildContext context) {
+    final rate = session.playbackRate.value;
+    return [
+      Container(
+        key: const ValueKey('ios-player-speed-current'),
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: const Color(0x12FFFFFF),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    '当前倍速',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '调整后立即生效',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: .58),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              formatIosPlaybackRate(rate),
+              key: const ValueKey('ios-player-speed-current-value'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+      const _IosPanelSection('速度预设'),
+      for (final preset in iosPlayerPlaybackRatePresets)
+        _IosPanelRow(
+          key: ValueKey('ios-player-speed-${preset.toString()}'),
+          title: formatIosPlaybackRate(preset),
+          subtitle: preset == 1.0 ? '正常速度' : null,
+          selected: (rate - preset).abs() < .001,
+          onTap: () => unawaited(session.rate(preset)),
+        ),
     ];
   }
 

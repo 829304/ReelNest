@@ -377,6 +377,26 @@
 - 截图（`apps/client/build/ios-home-preview-v3/`）：`real-player-playing.png`、`real-player-stats.png`、`real-player-audio.png`、`real-player-audio-selected.png`、`real-player-subtitles.png`、`real-player-subtitle-server.png`、`real-player-pip.png`、`real-player-restored.png`。
 - 未验证/后续：转码与清晰度真实切换（当前测试账号无转码权限）；同目录外挂字幕（远程影片无本地同目录字幕）；真实 Jellyfin/Plex；真机 iPhone 16 Pro、真实系统后台音频/锁屏 Now Playing/远程控制；系统级跨 App 画中画；真实网络速率 `--`/`0` 状态；iOS 模拟器 mpv 暂不返回 `hwdec-current`/`avsync`/`vo-passes` 的底层补全；音轨初始自动选择在面板中的高亮与当前实际播放默认轨的一致性。
 
+### iOS 播放器收口：倍速与下一集/下一部（2026-12-22）
+
+- 范围：补齐 [SCOPE.zh-CN.md](SCOPE.zh-CN.md) 首期播放与 [UI_GUIDELINES.zh-CN.md](UI_GUIDELINES.zh-CN.md) 控制层明确要求、此前 iOS 播放页缺失的“倍速”和“下一集”；复用共享 `PlaybackSession`，不复制播放/队列逻辑，桌面端行为不变。
+- 倍速面板（`ios_player_panels.dart`、`ios_player_page.dart`）：
+  - 新增 `IosPlayerPanelKind.speed`；底部控制栏新增“倍速”按钮（`ios-player-speed`，`CupertinoIcons.speedometer`），打开暗色玻璃底部面板 `ios-player-panel-speed`。
+  - 面板顶部显示当前倍速卡片（键 `ios-player-speed-current` / `ios-player-speed-current-value`，如 `1.0x`）与“调整后立即生效”；下方列出与桌面一致的 9 个预设：`0.5x / 0.75x / 1.0x / 1.25x / 1.5x / 1.75x / 2.0x / 2.5x / 3.0x`（键 `ios-player-speed-<rate>`，`1.0x` 带“正常速度”副标题），勾选当前速率。
+  - 点击预设调用共享 `PlaybackSession.rate(preset)`（范围 clamp 0.5–3.0，沿用按条目的倍速偏好记忆），播放中实时生效；`session.playbackRate` 驱动面板刷新；`formatIosPlaybackRate` 统一显示 `0.5x`/`0.75x`/`1.25x`/`1.0x` 等格式（非法/NaN 回退 `1.0x`，越界钳制）。
+  - 音频自动选择核对：真实 Emby 验证中初始 `audioId=null` 是 mpv `aid=auto` 的正常语义；桌面轨道面板与 iOS 面板沿用同一规则，在未显式选择时高亮“自动选择”，选择具体音轨后高亮对应轨道。本次核对后未改动共享引擎/面板规则，继续按“自动选择”语义记录。
+- 下一集/下一部（`ios_player_page.dart`）：
+  - 顶部控制栏在 `session.queue.items.length > 1` 且下一项不是当前项时显示 `ios-player-next`（`CupertinoIcons.forward_end`）；下一项为剧集（当前或下一项 `type == 'episode'`）时语义标签为“下一集”，多分卷电影为“下一部”；单电影、队列仅当前项或最后一集时不显示（无死按钮）；锁定控制栏时随控制层隐藏，加载/未就绪时禁用。
+  - 点击调用共享 `session.adjacent(1)`：保存当前进度（含服务端上报队列）、按队列打开下一项（剧集共享库队列/多分卷有序队列）、释放旧引擎并复用同一 `PlaybackSession`；成功后显示居中 HUD（标题“下一集/下一部”，副标签如 `S01E02` 或分卷 `CD2`），顶部副标题随新条目更新；失败保持共享 `transitionMessage` 语义，不自行改路由。
+  - 未新增第二套队列或请求；剧集详情仍传系列标题 + 当前集上下文，多分卷电影仍传作品标题 + 当前分卷 label。
+- 测试与验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 12 项全部通过（原 9 项 + 新增 3 项：倍速标签/预设格式；倍速面板显示当前值 `1.0x` → 选择 `1.5x` 实时应用到引擎并更新为 `1.5x` → 恢复 `1.0x` 且继续播放；下一集/多分卷下一部场景分别验证按钮在队列两项时出现、点击后旧引擎释放、新文件打开、HUD 文案与详情 `S01E02`/`CD2`、切换到最后一项后按钮隐藏）。原测试引擎工厂扩展为可多次创建以支持队列切换；未改变已有断言。
+  - iOS 相关四文件（`ios_player_test.dart`、`ios_playback_backend_test.dart`、`ios_shell_test.dart`、`ios_home_test.dart`）共 50 项通过。
+  - 全量 `flutter test`：1661 通过、48 跳过、0 失败（桌面端无回退）。
+  - 模拟器（iPhone 18 Pro / iOS 27.2）：`integration_test/ios_player_preview_test.dart` 扩展倍速面板步骤并通过：打开倍速面板显示 `1.0x`、选择 `1.5x` 后引擎速率更新且面板显示 `1.5x`，并断言单电影预览不显示下一集按钮；截图 `apps/client/build/ios-home-preview-v3/ios-player-speed.png`、`ios-player-speed-selected.png`。预览仍使用 `FakeVideoEngine`，不是真实流。
+- 未处理/后续：真实 Emby/Jellyfin/Plex 服务器上的倍速音频听感/音画同步与真实下一集/下一分卷流畅切换及进度写回尚未实机复验；真机 iPhone 16 Pro；真实转码/清晰度切换仍需有转码权限的账号；系统级跨 App 画中画、锁屏 Now Playing/控制中心与真机后台音频。
+
 ## 记录模板
 
 ```text

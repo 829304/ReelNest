@@ -176,6 +176,7 @@ void main() {
     );
     expect(find.text('星际穿越'), findsOneWidget);
     expect(find.text('第1季 · 第2集'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-player-next')), findsNothing);
     await shot('ios-player-controls');
 
     await tester.pump(const Duration(seconds: 4));
@@ -236,6 +237,46 @@ void main() {
     await shot('ios-player-locked', holdMs: 600);
     await tester.tap(find.byKey(const ValueKey('ios-player-unlock')));
     await tester.pump(const Duration(milliseconds: 280));
+
+    // Playback speed panel: presets apply live to the player.
+    final speedButton = find.byKey(const ValueKey('ios-player-speed'));
+    await tester.ensureVisible(speedButton);
+    await tester.pump();
+    await tester.tap(speedButton);
+    await settle(450);
+    expect(
+      find.byKey(const ValueKey('ios-player-panel-speed')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('ios-player-speed-current-value')),
+          )
+          .data,
+      '1.0x',
+    );
+    await shot('ios-player-speed');
+    final fastOption = find.byKey(const ValueKey('ios-player-speed-1.5'));
+    await tester.ensureVisible(fastOption);
+    await tester.pump();
+    await tester.tap(fastOption);
+    await settle(350);
+    await waitFor(
+      'speed applied',
+      () => (engine.clock.rate - 1.5).abs() < .001,
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('ios-player-speed-current-value')),
+          )
+          .data,
+      '1.5x',
+    );
+    await shot('ios-player-speed-selected', holdMs: 600);
+    await tester.tap(find.byKey(const ValueKey('ios-player-panel-close')));
+    await settle(450);
 
     await tester.tap(find.byKey(const ValueKey('ios-player-back')));
     await tester.pump();

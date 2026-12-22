@@ -14,8 +14,10 @@ import 'package:reelnest/features/playback/data/online_subtitle_service.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/domain/online_subtitle.dart';
+import 'package:reelnest/features/playback/domain/video_queue.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_pip_overlay.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_player_page.dart';
+import 'package:reelnest/features/playback/presentation/ios/ios_player_panels.dart';
 import 'package:reelnest/player/video_playback_stats.dart';
 import 'package:reelnest/player/video_tracks.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
@@ -70,6 +72,7 @@ class _TestPlaybackSession extends PlaybackSession {
     super.onCheckpoint,
     super.onlineSubtitleSettings,
     super.onlineSubtitleService,
+    super.queueResolver,
   });
 
   List<EmbyVideoQuality> qualityOverride = const [];
@@ -143,6 +146,8 @@ void main() {
   late SourceRepository sources;
   late MediaIdentity film;
   late _StatsVideoEngine engine;
+  late List<_StatsVideoEngine> engines;
+  VideoQueue? queueOverride;
   late _TestPlaybackSession session;
   late _FakeCoordinator coordinator;
   var cleaned = false;
@@ -211,6 +216,9 @@ void main() {
     await sources.scan(source.id);
     film = (sourceId: source.id, localId: 'Film.mkv');
     engine = _StatsVideoEngine();
+    engines = [engine];
+    queueOverride = null;
+    var nextEngine = 0;
     late _FakeCoordinator created;
     session = _TestPlaybackSession(
       sources: sources,
@@ -220,7 +228,15 @@ void main() {
       ),
       onlineSubtitleService: _EmptySubtitleService(),
       onCheckpoint: (id) => created.emitCheckpoint(id),
-      createEngine: () => engine,
+      queueResolver: (selected) async =>
+          queueOverride ?? VideoQueue(sequence: [selected], items: [selected]),
+      createEngine: () {
+        if (nextEngine < engines.length) return engines[nextEngine++];
+        final created = _StatsVideoEngine();
+        engines.add(created);
+        nextEngine++;
+        return created;
+      },
     );
     created = coordinator = _FakeCoordinator(session);
   });
@@ -327,6 +343,131 @@ void main() {
     );
   }
 
+  Future<void> runNextQueueScenario(
+    WidgetTester tester, {
+    required String itemType,
+    required String firstTitle,
+    required String secondTitle,
+    required String requestTitle,
+    required String expectedLabel,
+    required String expectedDetail,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final secondId = (sourceId: film.sourceId, localId: 'Film2.mkv');
+    late IndexedMedia first;
+    late IndexedMedia second;
+    await tester.runAsync(() async {
+      await File(p.join(sandbox.path, 'Film2.mkv'))
+          .writeAsString('fake engine fixture 2');
+      await sources.scan(film.sourceId);
+      final rawFirst = await sources.media(film);
+      final rawSecond = await sources.media(secondId);
+      first = IndexedMedia(
+        identity: film,
+        title: firstTitle,
+        type: itemType,
+        bytes: rawFirst.bytes,
+        modified: rawFirst.modified,
+        parentId: itemType == 'episode' ? 'series-1' : null,
+        seasonNumber: itemType == 'episode' ? 1 : null,
+        episodeNumber: itemType == 'episode' ? 1 : null,
+        updatedAt: rawFirst.updatedAt,
+        remote: rawFirst.remote,
+      );
+      second = IndexedMedia(
+        identity: secondId,
+        title: secondTitle,
+        type: itemType,
+        bytes: rawSecond.bytes,
+        modified: rawSecond.modified,
+        parentId: itemType == 'episode' ? 'series-1' : null,
+        seasonNumber: itemType == 'episode' ? 1 : null,
+        episodeNumber: itemType == 'episode' ? 2 : null,
+        updatedAt: rawSecond.updatedAt,
+        remote: rawSecond.remote,
+      );
+    });
+    queueOverride = VideoQueue(
+      sequence: [first, second],
+      items: [first, second],
+    );
+    await tester.pumpWidget(
+      hostPage(
+        request: IosPlaybackRequest(identity: film, title: requestTitle),
+      ),
+    );
+    await waitUntil(
+      tester,
+      () =>
+          session.engine != null &&
+          !session.loading &&
+          find
+              .byKey(const ValueKey('ios-player-surface'))
+              .evaluate()
+              .isNotEmpty,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await ensureControls(tester);
+    expect(find.byKey(const ValueKey('ios-player-next')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-player-next')));
+    await tester.pump();
+    await waitUntil(
+      tester,
+      () =>
+          engines.length == 2 &&
+          session.item?.identity == secondId &&
+          !session.loading &&
+          session.error == null,
+      reason: 'Next queue item did not open',
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(engines[0].disposals, 1);
+    expect(engines[1].openedPath, endsWith('Film2.mkv'));
+    expect(engines[1].clock.playing, isTrue);
+    expect(find.byKey(const ValueKey('ios-player-next')), findsNothing);
+    expect(find.text(expectedLabel), findsOneWidget);
+    expect(find.text(expectedDetail), findsOneWidget);
+    await ensureControls(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-player-back')));
+    await tester.pump();
+    await waitUntil(
+      tester,
+      () => coordinator.closeCalls == 1 && session.isClosed,
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await cleanup(tester);
+  }
+
+  testWidgets(
+    'iOS next episode control switches queue item and hides on the last one',
+    (tester) async => runNextQueueScenario(
+      tester,
+      itemType: 'episode',
+      firstTitle: '第1集',
+      secondTitle: '第2集',
+      requestTitle: '测试剧集',
+      expectedLabel: '下一集',
+      expectedDetail: 'S01E02',
+    ),
+  );
+
+  testWidgets(
+    'iOS next part control labels multi-part movies and switches parts',
+    (tester) async => runNextQueueScenario(
+      tester,
+      itemType: 'movie',
+      firstTitle: '测试电影 - CD1',
+      secondTitle: '测试电影 - CD2',
+      requestTitle: '测试电影',
+      expectedLabel: '下一部',
+      expectedDetail: 'CD2',
+    ),
+  );
+
   test('iOS network speed formatting keeps zero and unknown distinct', () {
     expect(formatIosPlayerNetworkSpeed(null), '-- KB/s');
     expect(formatIosPlayerNetworkSpeed(0), '0 KB/s');
@@ -334,6 +475,20 @@ void main() {
     expect(formatIosPlayerNetworkSpeed(1536), '1.5 KB/s');
     expect(formatIosPlayerNetworkSpeed(20 * 1024), '20 KB/s');
     expect(formatIosPlayerNetworkSpeed(2 * 1024 * 1024), '2.0 MB/s');
+  });
+
+  test('iOS playback rate labels match the speed presets', () {
+    expect(iosPlayerPlaybackRatePresets.first, .5);
+    expect(iosPlayerPlaybackRatePresets.last, 3.0);
+    expect(formatIosPlaybackRate(.5), '0.5x');
+    expect(formatIosPlaybackRate(.75), '0.75x');
+    expect(formatIosPlaybackRate(1), '1.0x');
+    expect(formatIosPlaybackRate(1.25), '1.25x');
+    expect(formatIosPlaybackRate(1.5), '1.5x');
+    expect(formatIosPlaybackRate(2), '2.0x');
+    expect(formatIosPlaybackRate(3), '3.0x');
+    expect(formatIosPlaybackRate(double.nan), '1.0x');
+    expect(formatIosPlaybackRate(9), '3.0x');
   });
 
   test('iOS network speed HUD visibility follows remote playback rules', () {
@@ -391,6 +546,7 @@ void main() {
         find.byKey(const ValueKey('ios-player-play-pause')),
         findsOneWidget,
       );
+      expect(find.byKey(const ValueKey('ios-player-next')), findsNothing);
       expect(engine.clock.playing, isTrue);
 
       // Controls auto-hide while playing and come back on a surface tap.
@@ -732,6 +888,36 @@ void main() {
       await waitUntil(tester, () => engine.tracks.audioId == 2);
       await closePanel();
       expect(find.text('自动选择'), findsNothing);
+
+      // Speed panel: preset applies live and highlights the active rate.
+      await openPanel('ios-player-speed');
+      expect(
+        find.byKey(const ValueKey('ios-player-panel-speed')),
+        findsOneWidget,
+      );
+      Text speedValue() => tester.widget<Text>(
+        find.byKey(const ValueKey('ios-player-speed-current-value')),
+      );
+      expect(speedValue().data, '1.0x');
+      final fastOption = find.byKey(const ValueKey('ios-player-speed-1.5'));
+      await tester.ensureVisible(fastOption);
+      await tester.pump();
+      await tester.tap(fastOption);
+      await tester.pump();
+      await waitUntil(tester, () => (engine.clock.rate - 1.5).abs() < .001);
+      await tester.pump();
+      expect(speedValue().data, '1.5x');
+      expect(session.playbackRate.value, closeTo(1.5, .001));
+      expect(engine.clock.playing, isTrue);
+      final resetSpeed = find.byKey(const ValueKey('ios-player-speed-1.0'));
+      await tester.ensureVisible(resetSpeed);
+      await tester.pump();
+      await tester.tap(resetSpeed);
+      await tester.pump();
+      await waitUntil(tester, () => (engine.clock.rate - 1).abs() < .001);
+      await tester.pump();
+      expect(speedValue().data, '1.0x');
+      await closePanel();
 
       // Subtitles: select external track, adjust and reset the delay.
       await openPanel('ios-player-subtitles');
