@@ -39,7 +39,24 @@ $payload = @(Get-ChildItem -LiteralPath $ReleaseDirectory | Where-Object {
 $destinationParent = Split-Path -Parent ([IO.Path]::GetFullPath($Destination))
 New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
 if (Test-Path -LiteralPath $Destination) { throw 'Archive already exists; use a new destination.' }
-Compress-Archive -LiteralPath $payload -DestinationPath $Destination -CompressionLevel Optimal
+# 7-Zip's Deflate-9 produces a smaller ZIP while retaining Explorer-compatible
+# compression. Keep Compress-Archive as a local fallback when 7-Zip is absent.
+$sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+if ($null -ne $sevenZip) {
+    Push-Location $ReleaseDirectory
+    try {
+        & $sevenZip.Source a -tzip -mx=9 -mm=Deflate -mfb=258 -mpass=15 -bd $Destination `
+            'reelnest.exe' '*.dll' 'data' | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "7-Zip failed to create the Windows archive (exit code $LASTEXITCODE)."
+        }
+    }
+    finally {
+        Pop-Location
+    }
+} else {
+    Compress-Archive -LiteralPath $payload -DestinationPath $Destination -CompressionLevel Optimal
+}
 $verifyRoot = Join-Path ([IO.Path]::GetTempPath()) ('reelnest-package-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Path $verifyRoot -Force | Out-Null
