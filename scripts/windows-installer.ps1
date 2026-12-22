@@ -134,11 +134,13 @@ function Install-Payload([string]$Package, [string]$Destination, [scriptblock]$P
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
     $stage = Join-Path $parent ('.reelnest-stage-' + [guid]::NewGuid().ToString('N'))
     $backup = Join-Path $parent ('.reelnest-backup-' + [guid]::NewGuid().ToString('N'))
+    $archiveCopy = Join-Path $parent ('.reelnest-archive-' + [guid]::NewGuid().ToString('N') + '.zip')
     $moved = $false
     try {
         New-Item -ItemType Directory -Path $stage -Force | Out-Null
         & $Progress '正在解压安装文件' 35
-        Expand-Archive -LiteralPath $Package -DestinationPath $stage -Force
+        Copy-Item -LiteralPath $Package -Destination $archiveCopy -Force
+        Expand-Archive -LiteralPath $archiveCopy -DestinationPath $stage -Force
         Assert-ExtractedPayload $stage
         & $Progress '正在准备安装目录' 55
         if (Test-Path -LiteralPath $Destination) {
@@ -178,6 +180,9 @@ function Install-Payload([string]$Package, [string]$Destination, [scriptblock]$P
             Remove-Item -LiteralPath $Destination -Recurse -Force
         }
         throw
+    }
+    finally {
+        if (Test-Path -LiteralPath $archiveCopy) { Remove-Item -LiteralPath $archiveCopy -Force -ErrorAction SilentlyContinue }
     }
 }
 
