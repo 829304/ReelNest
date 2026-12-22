@@ -358,6 +358,25 @@
   - 预览：`integration_test/ios_player_preview_test.dart` 在 iPhone 18 Pro（iOS 27.2）模拟器重新运行通过（控制栏显示/自动隐藏、双击 +10s、音量、亮度、锁定截图步骤全部通过）；本批次未新增面板、统计、网络速率 HUD 与画中画小窗的模拟器截图，也未做真实 Emby/Jellyfin/Plex 流的轨道/清晰度/服务器字幕、真实网络速率读数、真实视频画中画渲染与真机后台音频验收。
 - 未处理/后续：系统级跨 App 画中画（需原生渲染路径）；锁屏/控制中心 Now Playing 与远程控制；真机后台音频、音频中断恢复；真实服务器流的音轨/字幕/清晰度/服务器字幕联调与真实网络速率读数；预览小窗默认右下位置可能与底部 Dock 局部重叠（可拖动，必要时调整默认位置）；真机 iPhone 16 Pro 侧载验证。
 
+### 真实 Emby 播放实机验证（2026-12-21）
+
+- 环境：iPhone 18 Pro（iOS 27.2）模拟器 + 真实 Emby 服务器“动画电影”库（868 部）；测试账号为普通用户（`EnableVideoPlaybackTranscoding=false`、`EnablePlaybackRemuxing=false`）。临时连接配置仅保存在 `/tmp`（600 权限），使用临时 `integration_test/_real_emby_playback_test.dart` 与 `--dart-define-from-file` 运行；完成后已删除临时脚本与配置、卸载模拟器测试应用，并清理/扫描所有含凭据字符串的编译缓存（仓库内 0 处残留）。测试影片“超级小怪兽：很久很久以前”（ID 2432，25:09，1920x1080 H264，MKV，约 1.16 GB，EAC3 音轨 2 条、内嵌字幕 35 条）通过搜索 → 详情 → 播放的真实流程进入播放页。
+- 真实播放与画面：
+  - 同步 868 部影片约 3 秒；索引元数据 `bitrate=6130591`、`resolution=1920x1080`、`codec=h264`。
+  - 播放页打开真实 HTTPS 直连流（`filePath=null`、`remote=true`），未走本地缓存；引擎报告时长 1509 秒（25:09）、画面宽高比 1.7778（16:9），播放时钟持续推进（打开后 2 秒内前进 > 0.8 秒）。PiP 小窗与恢复全屏截图中可见影片真实动画画面与字幕渲染；`real-player-playing.png` 截于 00:05 片头黑场，控制栏与速率 HUD 可见。
+- 网络速率 HUD：真实播放时出现 `9.0 MB/s`、`16.6 MB/s`、`7.6 MB/s` 等值（`clock.networkBytesPerSecond` 约 9.4–17.4 MB/s，来自 mpv `cache-speed` 估算），HUD 不透明度 1，与底部控制栏同时显示；本批次真实运行只观测到正值，`-- KB/s` / `0 KB/s` / 本地隐藏/锁定隐藏仍由单测覆盖。
+- 播放统计（真实面板值）：
+  - 输出 FPS（估算）`23.98 FPS（估算）`（引擎原始 23.976），约 1 秒后再次读取仍为 `23.98 FPS（估算）`；解码器丢帧 `0`；视频输出丢帧在一次采样中为 `6`（另序为 `35`/`49`，模拟器测试负载下少量波动）；前向缓存 `字节 46.6 MB · 时长 约 73.8 s`（各次运行 43.9–58.5 MB / 约 70.7–90.0 s）；状态标记“播放中”。
+  - 当前 mpv iOS 模拟器实现返回 `hwdec-current`、`avsync`、`vo-passes` 为未知（null/空），面板按约定显示实际解码 `--`、AV 同步偏差 `--`、VO 渲染 pass `-- · 当前 VO 未提供统计`；这只表示未知，不代表软解或硬解结论。
+- 音轨面板：mpv 回传 2 条真实音轨 `ENG · EAC3`（ID 1）与 `CHI · EAC3`（ID 2）；初始 `audioId` 未显式返回（面板“自动选择”高亮），选择 ID 1 后高亮 ENG·EAC3，`audioId=1`，继续播放且 `session.error=null`。未人工核听实际声音输出。
+- 字幕面板：mpv 内嵌字幕 35 条（含 ASS/SUBRIP），Emby 服务器字幕列表返回 35 条；字幕延迟 `+0.1 秒` 与重置 `0.0 秒` 生效；选择内嵌 ID 2（CHI · Simplified Chinese · SUBRIP）后 `subtitleId=2`；选择服务器字幕 `mediasource_2432:3`（Chinese Simplified 默认 ASS）成功下载并添加为外挂轨 `trackId=36`，无字幕错误且播放继续；恢复全屏截图可见字幕实际渲染。
+- 清晰度：真实账号不允许转码，`session.qualityOptions` 为空，底部控制栏正确隐藏清晰度入口（`LIVE_QUALITY_ENTRY_HIDDEN_BY_POLICY`）。真实转码/清晰度切换未能在该账号验证，需有转码权限的账号另行实机验收；清晰度面板选择与重开逻辑仍由 `test/ios_player_test.dart` 覆盖。
+- 后台生命周期回调：直接调用真实后端 `IosPlaybackBackend.didChangeAppLifecycleState(AppLifecycleState.paused)`（与系统观察者同一入口）后，播放未暂停、1.8 秒内继续前进，本地进度立即保存（保存值 30 秒）；`resumed` 后继续。未通过系统真实切到后台验证音频输出/锁屏控制，未人工核听后台声音。
+- 应用内画中画：点击画中画后播放页退出、顶层小窗显示真实视频画面并继续推进（36 秒 → 39 秒），`PlaybackSession` 实例保持同一、未关闭；拖动位置改变；点按小窗恢复全屏仍复用同一会话，关闭小窗/返回后会话关闭并释放引擎。仍为应用内 16:9 小窗，不是系统跨 App PiP。
+- 服务端进度写回：使用真实应用默认的 `RemoteTraceSyncMode.bidirectional` 时，关闭播放页后 Emby `UserData` 的 `PlaybackPositionTicks=427089990`（约 42.7 秒），与测试关闭时本地最终进度 42 秒一致；`PlayCount=0`、`Played=false`（未看完）。注意若连接选项显式设置 `remoteTraceSyncMode: disabled`，按仓库约定不会上报远程播放状态（测试首次运行时因此未写入，随后改为默认双向同步复测通过）。测试影片在测试账号中保留约 42 秒未看完进度，本次未执行服务端“标记未观看”清理。
+- 截图（`apps/client/build/ios-home-preview-v3/`）：`real-player-playing.png`、`real-player-stats.png`、`real-player-audio.png`、`real-player-audio-selected.png`、`real-player-subtitles.png`、`real-player-subtitle-server.png`、`real-player-pip.png`、`real-player-restored.png`。
+- 未验证/后续：转码与清晰度真实切换（当前测试账号无转码权限）；同目录外挂字幕（远程影片无本地同目录字幕）；真实 Jellyfin/Plex；真机 iPhone 16 Pro、真实系统后台音频/锁屏 Now Playing/远程控制；系统级跨 App 画中画；真实网络速率 `--`/`0` 状态；iOS 模拟器 mpv 暂不返回 `hwdec-current`/`avsync`/`vo-passes` 的底层补全；音轨初始自动选择在面板中的高亮与当前实际播放默认轨的一致性。
+
 ## 记录模板
 
 ```text
