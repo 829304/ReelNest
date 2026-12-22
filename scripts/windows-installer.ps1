@@ -43,17 +43,6 @@ function Test-InstallPath([string]$Path) {
     return $full.TrimEnd('\')
 }
 
-function Get-PackageEntries([string]$Path) {
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = [IO.Compression.ZipFile]::OpenRead($Path)
-    try {
-        return @($archive.Entries | ForEach-Object { $_.FullName })
-    }
-    finally {
-        $archive.Dispose()
-    }
-}
-
 function Assert-Package([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "找不到 Windows 安装包：$Path"
@@ -66,22 +55,26 @@ function Assert-Package([string]$Path) {
             throw '安装包校验失败，请重新下载后再试。'
         }
     }
-    $entries = Get-PackageEntries $Path
-    if ($entries.Count -eq 0) { throw '安装包为空。' }
-    foreach ($entry in $entries) {
-        $normal = $entry.Replace('\', '/')
-        if ($normal.StartsWith('/') -or $normal.Contains('../') -or $normal.Contains('/..') -or $normal.Contains(':')) {
-            throw "安装包包含不安全路径：$entry"
-        }
-        $top = $normal.Split('/')[0].ToLowerInvariant()
-        $allowed = $top -eq 'data' -or $top -eq 'reelnest.exe' -or $top.EndsWith('.dll')
-        if (-not $allowed) { throw "安装包包含未允许的顶层文件：$entry" }
+}
+
+function Assert-ExtractedPayload([string]$Root) {
+    $topLevel = @(Get-ChildItem -LiteralPath $Root -Force)
+    foreach ($entry in $topLevel) {
+        $allowed = ($entry.PSIsContainer -and $entry.Name -eq 'data') -or
+            (-not $entry.PSIsContainer -and ($entry.Name -eq $script:ExecutableName -or $entry.Extension.ToLowerInvariant() -eq '.dll'))
+        if (-not $allowed) { throw "安装包包含未允许的顶层文件：$($entry.Name)" }
     }
-    if (-not ($entries | Where-Object { $_.Replace('\', '/') -eq 'reelnest.exe' })) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $script:ExecutableName) -PathType Leaf)) {
         throw '安装包缺少 reelnest.exe。'
     }
-    if (-not ($entries | Where-Object { $_.Replace('\', '/') -eq 'data/app.so' })) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'data\app.so') -PathType Leaf)) {
         throw '安装包缺少 data/app.so。'
+    }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $Root -Recurse -Force)) {
+        $relative = $entry.FullName.Substring($Root.Length + 1).Replace('\', '/')
+        if ($relative.StartsWith('/') -or $relative.Contains('../') -or $relative.Contains('/..') -or $relative.Contains(':')) {
+            throw "安装包包含不安全路径：$relative"
+        }
     }
 }
 
@@ -146,10 +139,7 @@ function Install-Payload([string]$Package, [string]$Destination, [scriptblock]$P
         New-Item -ItemType Directory -Path $stage -Force | Out-Null
         & $Progress '正在解压安装文件' 35
         Expand-Archive -LiteralPath $Package -DestinationPath $stage -Force
-        if (-not (Test-Path -LiteralPath (Join-Path $stage $script:ExecutableName)) -or
-            -not (Test-Path -LiteralPath (Join-Path $stage 'data\app.so'))) {
-            throw '安装包解压后缺少必要文件。'
-        }
+        Assert-ExtractedPayload $stage
         & $Progress '正在准备安装目录' 55
         if (Test-Path -LiteralPath $Destination) {
             Rename-Item -LiteralPath $Destination -NewName (Split-Path -Leaf $backup) -ErrorAction Stop
