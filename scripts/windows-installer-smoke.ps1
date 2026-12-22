@@ -75,3 +75,5 @@ finally {
     Remove-Item -LiteralPath $registry -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
+
+exit 0
