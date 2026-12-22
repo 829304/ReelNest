@@ -19,11 +19,11 @@
 | macOS | 通用 `ReelNest.app` | — | 129.70 MB | arm64 + x86_64 | 当前提交已生成清单，另有签名和隔离启动历史记录 |
 | macOS | arm64 ZIP | 28.56 MB | 66,226,642 bytes | arm64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
 | macOS | x86_64 ZIP | 30.27 MB | 68,232,370 bytes | x86_64 | 已解压、验签和架构检查，SHA-256 见验收矩阵 |
-| Windows | CI 便携 ZIP（512px 品牌图） | 142,433,865 bytes（约 135.91 MiB） | 332,622,392 bytes（解压） | x86_64 | 相比旧包减少 910,506 bytes，白名单、SHA-256、7 秒启动冒烟通过 |
+| Windows | CI 便携 ZIP（Deflate-9） | 133,158,254 bytes（约 127.01 MiB） | 332,622,392 bytes（解压） | x86_64 | 相比品牌图基线减少 10,186,117 bytes，白名单、SHA-256、7 秒启动冒烟通过 |
 | Linux | CI Release tar.gz | 16,880,177 bytes（约 16.10 MiB） | 39,399,575 bytes（解压） | x86_64 | 白名单、SHA-256、Xvfb 7 秒启动冒烟通过 |
 | macOS | CI Release tar.gz | 54,500,868 bytes（约 51.98 MiB） | 130,261,807 bytes（解压） | universal arm64+x86_64 | 白名单、签名/架构检查、7 秒启动冒烟通过 |
 
-Windows ZIP SHA-256 为 `e0ca9963ba7a257f68e5fe229583a6992a1ada82192ebd5772e02dc9d2876806`。旧包 SHA-256 为 `a6cd7690be67e2b6765db2f8ce277b1add6177d61f6b867c7e0eae5d5713c6d9`，用于计算本轮减量。Linux tar.gz SHA-256 为 `42733f5ec3addf56c8562e3489c4e0743f2a0cade4d4f4e0ac6e968e11ea23b6`。macOS tar.gz SHA-256 为 `89772c19dbf4ed34548b39dbadc255f73f49027ed6058ad5d7380cf0549c7b09`。Windows 和 Linux 的解压大小来自清单的 `totalBytes`，macOS 的解压大小同样来自 CI 清单。历史本机单架构 ZIP 仍保留在下方，不能与本轮通用 CI 归档混用。
+Windows ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f4f0b22452`。Deflate-9 相比 512px 品牌图基线再减少 9,275,611 bytes，相比原始基线共减少 10,186,117 bytes。Linux tar.gz SHA-256 为 `42733f5ec3addf56c8562e3489c4e0743f2a0cade4d4f4e0ac6e968e11ea23b6`。macOS tar.gz SHA-256 为 `89772c19dbf4ed34548b39dbadc255f73f49027ed6058ad5d7380cf0549c7b09`。Windows 和 Linux 的解压大小来自清单的 `totalBytes`，macOS 的解压大小同样来自 CI 清单。历史本机单架构 ZIP 仍保留在下方，不能与本轮通用 CI 归档混用。
 
 ## 当前提交的 macOS Release 清单
 
@@ -62,11 +62,11 @@ Windows ZIP SHA-256 为 `e0ca9963ba7a257f68e5fe229583a6992a1ada82192ebd5772e02dc
 
 ## CI Release 文件级清单
 
-本轮 GitHub Actions `Platform builds` run `50796951922` 产物来自提交 `3109405`，`Client checks` run `50796951830` 同样成功。品牌图变更对应的 Windows 清单为 [`windows-ci-2026-12-21-logo512.json`](size-manifests/windows-ci-2026-12-21-logo512.json)，基线清单仍保留为 [`windows-ci-2026-12-21.json`](size-manifests/windows-ci-2026-12-21.json)。Linux 和 macOS 清单沿用同一轮构建结果。
+本轮 GitHub Actions `Platform builds` run `50987912242` 产物来自提交 `e11b870`，`Client checks` 同轮成功。Windows 最新清单为 [`windows-ci-2026-12-22-deflate9.json`](size-manifests/windows-ci-2026-12-22-deflate9.json)，品牌图基线清单为 [`windows-ci-2026-12-21-logo512.json`](size-manifests/windows-ci-2026-12-21-logo512.json)。
 
-Windows 共 50 个文件，解压后 332,622,392 bytes，最大文件是 `libmpv-2.dll`（103,630,336 bytes），其次是 `data/tools/avcodec-62.dll`（93,527,552 bytes）和 `data/tools/avfilter-11.dll`（32,129,536 bytes）。Linux 共 30 个文件，解压后 39,399,575 bytes，最大文件是 `lib/libflutter_linux_gtk.so`（17,218,152 bytes）和 `lib/libapp.so`（16,499,592 bytes）。macOS 共 105 个文件，解压后 130,261,807 bytes，最大文件是 `App.framework/App`（32,434,768 bytes）和 `FlutterMacOS.framework/FlutterMacOS`（30,121,120 bytes）。
+Windows 共 50 个文件，归档 133,158,254 bytes，解压后 332,622,392 bytes，最大文件是 `libmpv-2.dll`（103,630,336 bytes），其次是 `data/tools/avcodec-62.dll`（93,527,552 bytes）和 `data/tools/avfilter-11.dll`（32,129,536 bytes）。Linux 共 30 个文件，解压后 39,399,575 bytes，最大文件是 `lib/libflutter_linux_gtk.so`（17,218,152 bytes）和 `lib/libapp.so`（16,499,592 bytes）。macOS 共 105 个文件，解压后 130,261,807 bytes，最大文件是 `App.framework/App`（32,434,768 bytes）和 `FlutterMacOS.framework/FlutterMacOS`（30,121,120 bytes）。
 
-Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退出，退出码为 0。品牌图变更没有改变文件数量和核心运行库，实际压缩包减少 910,506 bytes。Linux runner 通过 Xvfb 解压启动，观察 7 秒后正常退出，退出码为 0。macOS verification 报告确认 25 个 Mach-O 均包含 arm64 和 x86_64，签名检查和发布包白名单通过。上述是 CI runner 证据，不能替代真实 Windows/Linux/macOS 目标机的人工安装、升级和硬件兼容性验收。
+Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退出，退出码为 0。Deflate-9 没有改变文件数量和核心运行库，仅改变 ZIP 压缩方式。Linux runner 通过 Xvfb 解压启动，观察 7 秒后正常退出，退出码为 0。macOS verification 报告确认 25 个 Mach-O 均包含 arm64 和 x86_64，签名检查和发布包白名单通过。上述是 CI runner 证据，不能替代真实 Windows/Linux/macOS 目标机的人工安装、升级和硬件兼容性验收。
 
 ## 低风险裁剪候选初筛（2026-12-21）
 

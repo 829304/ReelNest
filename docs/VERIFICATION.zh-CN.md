@@ -58,11 +58,11 @@
 
 ### O1-SIZE 三平台体积基线（2026-12-21）
 
-- 已记录 macOS 通用 `.app` 129.70 MB（129,698,258 bytes）、arm64 ZIP 28.56 MB、x86_64 ZIP 30.27 MB。本轮 CI 同一提交还生成 Windows ZIP 142,433,865 bytes、Linux tar.gz 16,880,177 bytes 和 macOS tar.gz 54,500,868 bytes。Windows 相比品牌图变更前减少 910,506 bytes，三端文件级清单与 SHA-256 已归档。
+- 已记录 macOS 通用 `.app` 129.70 MB（129,698,258 bytes）、arm64 ZIP 28.56 MB、x86_64 ZIP 30.27 MB。本轮 CI 同一提交还生成 Windows ZIP 133,158,254 bytes、Linux tar.gz 16,880,177 bytes 和 macOS tar.gz 54,500,868 bytes。Windows 相比品牌图变更前再减少 9,275,611 bytes，三端文件级清单与 SHA-256 已归档。
 - 当前工作区重新生成的 macOS Release 有 105 个普通文件，Mach-O universal 包含 arm64 和 x86_64。最大文件是 `App.framework/App`，32,325,712 bytes，其次是 `FlutterMacOS.framework/FlutterMacOS`，30,035,744 bytes。完整清单保存在[`macos-release-2026-12-21.json`](modules/system/size-manifests/macos-release-2026-12-21.json)。
 - `scripts/size_manifest.py` 可对 Release 目录、ZIP 和 tar.gz 输出相对路径、字节数、解压总大小、归档大小、架构、类别和最大文件列表，目录模式排除构建中间物。当前源码工程清单为 840 个文件、10,564,912 bytes，不能当作发布包大小。
 - 本阶段只完成清单盘点，没有修改资源、依赖、FFmpeg、libmpv 或归档规则。Windows、Linux、macOS 的同一提交 Release 归档已通过 runner 级白名单和启动冒烟，下一步才进入三平台低风险清理评估。
-- O1-SIZE 第一批已完成 macOS 单架构发布。当前提交的 arm64 ZIP 为 28,575,330 bytes，x86_64 ZIP 为 30,287,642 bytes，两个包均含 105 个普通文件并通过架构、签名/权限和发布包白名单检查。白名单拒绝用户数据、缓存、凭据、调试文件、构建中间物和越界符号链接。随后 CI run `50796951922` 为同一提交生成 Windows、Linux、macOS Release，三端清单、SHA-256 和 runner 启动冒烟均通过。
+- O1-SIZE 第一批已完成 macOS 单架构发布。当前提交的 arm64 ZIP 为 28,575,330 bytes，x86_64 ZIP 为 30,287,642 bytes，两个包均含 105 个普通文件并通过架构、签名/权限和发布包白名单检查。白名单拒绝用户数据、缓存、凭据、调试文件、构建中间物和越界符号链接。随后 CI run `50987912242` 为同一提交生成 Windows、Linux、macOS Release，三端清单、SHA-256 和 runner 启动冒烟均通过。
 
 ### 第 8 阶段 macOS Release 发布准备（2026-12-20）
 
@@ -82,8 +82,8 @@
 
 ### 第 8 阶段 CI 运行记录核对（2026-12-21）
 
-- 最新 [Platform builds run 50796951922](https://github.com/829304/ReelNest/actions/runs/50796951922) 和 [Client checks run 50796951830](https://github.com/829304/ReelNest/actions/runs/50796951830) 均成功，提交为 `3109405`。
-- Windows Release 归档为 142,433,865 bytes，解压后 332,622,392 bytes、50 个文件，架构为 x86_64，ZIP SHA-256 为 `e0ca9963ba7a257f68e5fe229583a6992a1ada82192ebd5772e02dc9d2876806`。相较旧清单，品牌图缩放带来 910,506 bytes 的压缩包减量。最大文件仍为 `libmpv-2.dll`，103,630,336 bytes。runner 隐藏窗口观察 7 秒后正常退出，退出码为 0。
+- 最新 [Platform builds run 50987912242](https://github.com/829304/ReelNest/actions/runs/50987912242) 和同轮 Client checks 均成功，提交为 `e11b870`。
+- Windows Release 归档为 133,158,254 bytes，解压后 332,622,392 bytes、50 个文件，架构为 x86_64，ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f4f0b22452`。相比 512px 品牌图基线再减少 9,275,611 bytes，文件内容和运行库数量不变。最大文件仍为 `libmpv-2.dll`，103,630,336 bytes。runner 隐藏窗口观察 7 秒后正常退出，退出码为 0。
 - Linux Release 归档解压后 39,399,575 bytes、30 个文件，架构为 x86_64，tar.gz SHA-256 为 `42733f5ec3addf56c8562e3489c4e0743f2a0cade4d4f4e0ac6e968e11ea23b6`。最大文件为 `lib/libflutter_linux_gtk.so`，17,218,152 bytes。runner 通过 Xvfb 观察 7 秒后正常退出，退出码为 0。
 - macOS Release tar.gz 为 54,500,868 bytes，解压后 130,261,807 bytes、105 个文件，SHA-256 为 `89772c19dbf4ed34548b39dbadc255f73f49027ed6058ad5d7380cf0549c7b09`。25 个 Mach-O 均包含 arm64 和 x86_64，签名检查和发布包白名单通过。
 - 这些结果属于 GitHub Actions runner 级构建、归档和启动证据。它们不能替代真实 Windows/Linux/macOS 目标机的人工安装、干净环境首次运行、升级回滚、硬件兼容性，以及正式签名、公证和分发验收.
