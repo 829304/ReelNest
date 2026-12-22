@@ -30,6 +30,7 @@ try {
         $details = Read-SmokeLog $freshLog
         throw "Fresh installer smoke failed. $details"
     }
+    Write-Host 'Fresh installer smoke passed.'
     New-Item -ItemType Directory -Path (Split-Path -Parent $sentinel) -Force | Out-Null
     Set-Content -LiteralPath $sentinel -Value 'keep-me' -Encoding ascii
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $PackagePath -PayloadRoot $PayloadRoot -InstallDirectory $target *> $upgradeLog
@@ -37,6 +38,7 @@ try {
         $details = Read-SmokeLog $upgradeLog
         throw "Upgrade did not preserve userdata. $details"
     }
+    Write-Host 'Upgrade userdata preservation passed.'
     $invalid = Join-Path $root 'invalid.zip'
     Set-Content -LiteralPath $invalid -Value 'not-a-zip' -Encoding ascii
     $previousErrorAction = $ErrorActionPreference
@@ -49,6 +51,7 @@ try {
     if (-not $failed -or -not (Test-Path -LiteralPath $sentinel)) {
         throw 'Invalid package was not rejected safely.'
     }
+    Write-Host 'Invalid package rejection passed.'
     $parent = Split-Path -Parent $ReportPath
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
     @{
@@ -62,6 +65,7 @@ try {
             invalidPackage = Read-SmokeLog $invalidLog
         }
     } | ConvertTo-Json | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+    Write-Host "Installer smoke report written to $ReportPath"
 }
 catch {
     Write-Error ("Windows installer smoke failed: " + $_.Exception.ToString())
