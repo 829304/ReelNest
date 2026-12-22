@@ -102,7 +102,9 @@
 
 ### 安装器阶段基线
 
-- Windows 安装器脚本已接入工作区，覆盖安装前校验、目录选择、快捷方式、升级备份、失败回滚和卸载时保留用户数据。当前属于代码和静态流程完成，尚未在 Windows runner 生成安装器包并运行干净环境安装验收。
+- Windows 安装器已在 CI run `51113435363` 完成 runner 级验收。正式 artifact `reelnest-windows-release-b6c3b49c1062dbf58d089975055f7cec967bff01` 含便携 ZIP、安装器 ZIP 及各自校验文件。安装器 ZIP 为 **142,439,710 bytes**，SHA-256 为 `718c160e6df505bccf3f7fee70ddbee6ad831bb7aaa37aaf02f99a953f6d8a74`。
+- `reelnest-windows-smoke-b6c3b49c1062dbf58d089975055f7cec967bff01` 报告确认首次安装、覆盖升级保留 `userdata`、无效包拒绝均通过，Release EXE 隐藏窗口观察 7 秒后正常退出且退出码为 0。安装器包顶层仅含 `ReelNestSetup.cmd`、`ReelNestSetup.ps1`、`INSTALL.txt`、`reelnest.exe`、DLL 和 `data/`，未包含用户数据、缓存、日志或临时目录。
+- 该结果属于 GitHub Actions Windows runner 的自动化证据，不能替代真实干净 Windows 系统的可见界面安装、正式 Authenticode 签名、升级回滚人工验收。macOS DMG 和 Linux 图形化安装引导尚未实现。
 - macOS DMG 和 Linux 图形化安装引导尚未实现，不计入当前平台发布完成度。
 
 ## 当前总览

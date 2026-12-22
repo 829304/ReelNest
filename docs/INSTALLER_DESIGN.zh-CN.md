@@ -1,6 +1,6 @@
 # ReelNest 安装器设计与实现
 
-状态：I1 已完成，Windows 安装器进入实现阶段
+状态：I1 已完成，Windows 安装器已通过 CI 安装器冒烟
 
 更新：2026-12-22
 
@@ -47,7 +47,9 @@ Windows CI 在 Release ZIP 生成后，额外生成 `reelnest-windows-installer-
 - `reelnest.exe`、DLL 和 `data/`
 - `INSTALL.txt`
 
-正式发布时同时保留便携 ZIP，方便用户选择直接解压运行。安装器 ZIP 仍需在正式发布阶段接入 Windows Authenticode 签名和干净系统安装验收。`stage-release.py` 会在 CI artifact 含有安装器 ZIP 时自动把它放入候选发布目录。
+正式发布时同时保留便携 ZIP，方便用户选择直接解压运行。Windows CI 已在 run `51113435363` 中完成安装器包生成、首次安装、覆盖升级、用户数据保留、无效包拒绝和 Release 启动冒烟。安装器 ZIP 仍需在正式发布阶段接入 Windows Authenticode 签名和干净系统人工安装验收。`stage-release.py` 会在 CI artifact 含有安装器 ZIP 时自动把它放入候选发布目录。
+
+本轮生成的安装器包为 `142,439,710` bytes，SHA-256 为 `718c160e6df505bccf3f7fee70ddbee6ad831bb7aaa37aaf02f99a953f6d8a74`。该大小包含完整 Windows 运行时和安装引导脚本，用户数据、缓存、日志和临时目录不在包内。
 
 ## 后续平台接入
 

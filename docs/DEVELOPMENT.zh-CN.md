@@ -202,7 +202,7 @@ Linux 正式发布继续采用系统依赖方案。目标机需要提供对应�
 - CI 发布任务会在归档生成后执行 `scripts/windows-smoke.ps1` 和 `scripts/linux-smoke.sh`。Linux 无显示器时使用 `xvfb-run`，解压归档后启动 7 秒、请求正常退出并上传 JSON 报告。两项冒烟只覆盖启动、存活和退出，不覆盖可见 UI、媒体解码或真实来源。
 - 当前工作流不构建 iOS/Android，也不执行正式分发签名、公证、商店上传或正式发布。
 
-Windows 安装器设计和当前实现见[安装器设计](INSTALLER_DESIGN.zh-CN.md)。`scripts/windows-installer.ps1` 提供深色向导界面、ZIP 校验、目录选择、快捷方式、升级备份和失败回滚。`scripts/package-windows-installer.ps1` 将安装器和 Windows Release ZIP 组装成 `reelnest-windows-installer-x64.zip`。该安装器包仍需正式 Authenticode 签名和干净 Windows 环境验收。
+Windows 安装器设计和当前实现见[安装器设计](INSTALLER_DESIGN.zh-CN.md)。`scripts/windows-installer.ps1` 提供深色向导界面、ZIP 校验、目录选择、快捷方式、升级备份和失败回滚。`scripts/package-windows-installer.ps1` 组装自包含的 `reelnest-windows-installer-x64.zip`。CI run `51113435363` 已完成首次安装、覆盖升级保留用户数据、无效包拒绝和启动冒烟。该安装器包仍需正式 Authenticode 签名和干净 Windows 环境人工验收。
 
 ### 整理发布候选包
 
