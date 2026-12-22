@@ -77,7 +77,7 @@ O0 基线记录见[核心优化 O0 基线](OPTIMIZATION_BASELINE.zh-CN.md)。当
 
 O1-HTTP 第一轮已完成，O2-HTTP 阶段已完成。内容包括受控诊断入口、进程内网络观测、Emby/Plex API 观测接入、GitHub 与音乐资料公开 GET 的 ETag/304 条件请求、Emby 幂等 GET 的瞬态断线重试，以及真实 Emby HTTPS 连接复用与 TLS 采样。Emby 服务端没有提供 HTTP ETag/Last-Modified。Emby GET 的本地断线、连接超时、TLS 失败、取消、POST 不重试和连续重试耗尽边界已通过，遥测快照已核对请求/响应、retry、取消、超时、传输失败和 5xx 状态分布，HTTP 5xx 保持显式失败，真实服务端断线仍待专门注入环境，详见[HTTPS 请求优化记录](modules/system/HTTPS_OPTIMIZATION.zh-CN.md)。
 
-O1-SIZE 已完成三平台 CI Release 文件级盘点。Windows、Linux、macOS 已取得同一提交的归档、SHA-256、清单和 runner 启动冒烟结果，下一步进入低风险资源/发布包白名单复核，不先裁剪编解码器、字幕、HDR 或外部来源能力。
+O1-SIZE 已完成三平台 CI Release 文件级盘点。Windows、Linux、macOS 已取得同一提交的归档、SHA-256、清单和 runner 启动冒烟结果，下一步进入低风险资源/发布包白名单复核，不先裁剪编解码器、字幕、HDR 或外部来源能力。 原生媒体运行库审计已完成，Windows FFmpeg/libmpv 暂无安全删除项，macOS 优先推进按架构分发。定制原生媒体构建另列独立项目。
 
 O1-SIZE 第一批已完成单架构分发和发布包白名单。macOS 当前提交的 arm64 与 x86_64 ZIP 已通过架构、签名/权限和用户数据排除检查。最新 CI run `50987912242` 的 Windows、Linux、macOS Release 也已通过白名单、清单和 7 秒 runner 启动冒烟。Windows ZIP 已通过品牌图缩放和 Deflate-9 从原始基线减少 10,186,117 bytes，真实目标机人工安装和正式签名公证仍保留在发布缺口。
 

@@ -174,6 +174,8 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Launch an isolated copy")
     parser.add_argument("--package", nargs="+", choices=("arm64", "x86_64"),
                         help="Export verified single-architecture ZIPs from the universal build")
+    parser.add_argument("--package-existing", action="store_true",
+                        help="Package an already-built universal App without rebuilding it")
     parser.add_argument("--repair-adhoc", action="store_true",
                         help="Repair only a stale local App.framework seal")
     args = parser.parse_args()
@@ -182,9 +184,10 @@ def main():
     version = json.loads(run(FLUTTER, "--version", "--machine", stdout=subprocess.PIPE).stdout)
     if version["frameworkVersion"] != json.loads((ROOT / ".fvmrc").read_text())["flutter"]:
         raise SystemExit("Flutter SDK does not match .fvmrc")
-    run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if args.offline else []))
-    run("ruby", "macos/test/media_kit_viewport_test.rb")
-    run(FLUTTER, "build", "macos", "--release", "--no-pub")
+    if not args.package_existing:
+        run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if args.offline else []))
+        run("ruby", "macos/test/media_kit_viewport_test.rb")
+        run(FLUTTER, "build", "macos", "--release", "--no-pub")
     validate_payload(APP)
     info = plistlib.loads((APP / "Contents/Info.plist").read_bytes())
     if info["CFBundleIdentifier"] != BUNDLE:

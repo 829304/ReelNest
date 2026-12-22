@@ -81,6 +81,38 @@ Windows runner 启动报告确认隐藏窗口响应、观察 7 秒后正常退�
 
 因此 O1-SIZE 下一步只评估品牌 PNG 的无损重导出和按架构分发，不裁剪 FFmpeg、libmpv、字幕、HDR、HLS 或图形后备能力。任何资源变更都需要三平台重新生成清单、哈希和启动冒烟后才能接受。当前清单中的旧体积仅作为变更前基线。
 
+## 原生媒体运行库深度审计（2026-12-22）
+
+### Windows
+
+Windows Release 解压后 332,622,392 bytes。主要体积集中在以下运行时：
+
+| 组件 | 大小 | 结论 |
+|---|---:|---|
+| `libmpv-2.dll` | 103,630,336 bytes | 播放器核心，当前为固定哈希的 LGPL 预编译 DLL，已移除 media_kit 包中的重复 DLL、头文件和导入库 |
+| `avcodec-62.dll` | 93,527,552 bytes | FFmpeg 编解码器，播放器和音乐标签写回需要 |
+| `avfilter-11.dll` | 32,129,536 bytes | 播放器滤镜、字幕/画面处理和音乐标签写回需要 |
+| `avformat-62.dll` | 19,948,032 bytes | 视频、音频和封装格式读写需要 |
+| `swscale-9.dll` | 12,972,032 bytes | 视频色彩/缩放路径需要 |
+| `avdevice-62.dll` | 4,950,016 bytes | 被随附 `ffmpeg.exe` 的 PE 导入表直接引用，不能只从发布包删除 |
+| `avutil-60.dll`、`swresample-6.dll`、`ffmpeg.exe` | 4,053,456 bytes | FFmpeg 基础库、音频重采样和标签写回命令入口 |
+
+对 CI Release 中的 `ffmpeg.exe` PE 导入表做了静态检查，它直接导入 `avcodec-62.dll`、`avdevice-62.dll`、`avfilter-11.dll`、`avformat-62.dll`、`avutil-60.dll`、`swresample-6.dll` 和 `swscale-9.dll`。因此当前不能用白名单删除其中任何一个 DLL。`ffmpeg_runtime.cmake` 已只解包这 8 个文件和许可文件，没有把 FFmpeg 开发头文件、静态库或文档带进包。
+
+`libmpv-2.dll` 的构建替换保留了 SHA-256 校验，当前固定文件约 103.6 MB。对现有 DLL 做压缩、剥离或替换都会改变校验，且可能破坏硬解、HDR、字幕、滤镜或纹理路径。安全的进一步缩减只能作为独立的原生媒体构建项目，使用与当前格式矩阵一致的定制 mpv/FFmpeg 配置，完成全量视频、音乐、字幕、HDR、截图和多窗口回归后再替换。
+
+### macOS
+
+当前通用包解压后约 130.3 MB，主要原生二进制均同时包含 arm64 和 x86_64。现有单架构发布结果为 arm64 ZIP 28.6 MB、x86_64 ZIP 30.3 MB，已经证明按架构分发可以把下载体积降低约 45%–48%，同时保留完整运行库和功能。继续保留一个通用包不会有同等安全的文件级裁剪空间。
+
+macOS 的 `App.framework`、`FlutterMacOS.framework`、`Avcodec.framework`、`Harfbuzz.framework` 和 `Mpv.framework` 均属于运行时或媒体能力。`Harfbuzz` 与字幕/字体渲染相关，`Avcodec` 与 `Mpv` 不能按“最大文件”直接删除。现阶段最稳妥的发布策略是同时提供 arm64 与 x86_64 包，通用包作为兼容性选项保留。真正减少通用包解压体积需要重编译原生媒体框架，风险高于按架构分发。
+
+### 总体决策
+
+- 已完成且已验收：品牌资源缩放、Windows ZIP Deflate-9、发布包白名单和单架构 macOS ZIP。
+- 当前不做：删除 FFmpeg DLL、删除 libmpv、删除 Swift/Flutter 图形后备库、压缩二进制后直接覆盖、把 FFmpeg 改成首次联网下载。
+- 下一步若继续优化，优先做 macOS arm64/x86_64 分架构 CI 产物和发布说明。定制 libmpv/FFmpeg 属于独立原生构建项目，不与普通发布清理混做。
+
 ## 当前工作区源文件清单
 
 | 范围 | 文件数 | 字节数 | 说明 |

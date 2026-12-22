@@ -81,6 +81,8 @@ jobs:
           tar -czf build/reelnest-macos.tar.gz -C build/macos/Build/Products/Release ReelNest.app
           shasum -a 256 build/reelnest-macos.tar.gz | sed 's#build/##' > build/reelnest-macos.tar.gz.sha256
           python3 ../../scripts/size_manifest.py --archive build/reelnest-macos.tar.gz --output build/reelnest-macos.manifest.json
+      - if: matrix.target == 'macos'
+        run: python3 ../../scripts/macos-release.py --package-existing --package arm64 x86_64
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: reelnest-${{ matrix.target }}-${{ github.sha }}
@@ -88,6 +90,15 @@ jobs:
             ${{ matrix.artifact }}
             ${{ matrix.artifact }}.sha256
             ${{ matrix.manifest }}
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.target == 'macos'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelnest-macos-architectures-${{ github.sha }}
+          path: |
+            apps/client/build/macos/packages/*.zip
+            apps/client/build/macos/packages/*.manifest.json
           if-no-files-found: error
           retention-days: 7
       - if: matrix.target == 'windows'
