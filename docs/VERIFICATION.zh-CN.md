@@ -2,7 +2,7 @@
 
 - 状态：Active
 - 负责人：项目文档维护者
-- 最后更新：2026-12-20
+- 最后更新：2026-12-22
 - 适用范围：Windows、macOS、Linux 第一阶段
 - 权威范围：平台实现与验证证据汇总
 - 代码范围：macOS 基于 `6c43713` 及本轮 CocoaPods 工程配置、`Podfile.lock` 和主窗口引擎启动顺序修复。12 月 13 日复核的产物还包含目录授权工作区改动。其他模块保留各自批次的验证记录。
@@ -62,7 +62,7 @@
 - 当前工作区重新生成的 macOS Release 有 105 个普通文件，Mach-O universal 包含 arm64 和 x86_64。最大文件是 `App.framework/App`，32,325,712 bytes，其次是 `FlutterMacOS.framework/FlutterMacOS`，30,035,744 bytes。完整清单保存在[`macos-release-2026-12-21.json`](modules/system/size-manifests/macos-release-2026-12-21.json)。
 - `scripts/size_manifest.py` 可对 Release 目录、ZIP 和 tar.gz 输出相对路径、字节数、解压总大小、归档大小、架构、类别和最大文件列表，目录模式排除构建中间物。当前源码工程清单为 840 个文件、10,564,912 bytes，不能当作发布包大小。
 - 本阶段只完成清单盘点，没有修改资源、依赖、FFmpeg、libmpv 或归档规则。Windows、Linux、macOS 的同一提交 Release 归档已通过 runner 级白名单和启动冒烟，下一步才进入三平台低风险清理评估。
-- O1-SIZE 第一批已完成 macOS 单架构发布。当前提交的 arm64 ZIP 为 28,575,330 bytes，x86_64 ZIP 为 30,287,642 bytes，两个包均含 105 个普通文件并通过架构、签名/权限和发布包白名单检查。白名单拒绝用户数据、缓存、凭据、调试文件、构建中间物和越界符号链接。随后 CI run `50997261309` 为同一提交生成 Windows、Linux、macOS Release，分架构 macOS 包、三端清单、SHA-256 和 runner 启动冒烟均通过。
+- O1-SIZE 第一批已完成 macOS 单架构发布。当前提交的 arm64 ZIP 为 28,575,330 bytes，x86_64 ZIP 为 30,287,642 bytes，两个包均含 105 个普通文件并通过架构、签名/权限和发布包白名单检查。白名单拒绝用户数据、缓存、凭据、调试文件、构建中间物和越界符号链接。随后 CI run `50997261309` 为同一提交生成 Windows、Linux、macOS Release，分架构 macOS 包、三端清单、归档校验和 Windows/Linux 启动冒烟均通过。
 
 ### 第 8 阶段 macOS Release 发布准备（2026-12-20）
 
@@ -82,11 +82,28 @@
 
 ### 第 8 阶段 CI 运行记录核对（2026-12-21）
 
-- 最新 [Platform builds run 50997261309](https://github.com/829304/ReelNest/actions/runs/50997261309) 和同轮 Client checks 均成功，提交为 `4196811`。
+- [Platform builds run 50997261309](https://github.com/829304/ReelNest/actions/runs/50997261309) 和同轮 Client checks 均成功，提交为 `4196811`。
 - Windows Release 归档为 133,158,254 bytes，解压后 332,622,392 bytes、50 个文件，架构为 x86_64，ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f4f0b22452`。文件内容和运行库数量不变，runner 隐藏窗口观察 7 秒后正常退出，退出码为 0。
 - Linux Release 归档解压后 39,399,575 bytes、30 个文件，架构为 x86_64，runner 通过 Xvfb 观察 7 秒后正常退出，退出码为 0。
 - macOS 通用 Release tar.gz 为 54,500,868 bytes。新增 arm64 ZIP 为 27,958,991 bytes，SHA-256 为 `a1f683927eddeb95825a66ac3cdf104f97da111888d072f09908b25362f0b849`，解压后 65,752,946 bytes。新增 x86_64 ZIP 为 29,280,403 bytes，SHA-256 为 `0ac95dc281568ca2f97d634e9fc355830cb95e18841a82ca780c95d47e41cc7b`，解压后 67,321,506 bytes。两个包各含 105 个文件，清单只包含对应架构，签名和发布包校验通过。
-- 这些结果属于 GitHub Actions runner 级构建、归档和启动证据。它们不能替代真实 Windows/Linux/macOS 目标机的人工安装、干净环境首次运行、升级回滚、硬件兼容性，以及正式签名、公证和分发验收.
+- 这些结果属于 GitHub Actions runner 级构建、归档和启动证据。它们不能替代真实 Windows/Linux/macOS 目标机的人工安装、干净环境首次运行、升级回滚、硬件兼容性，以及正式签名、公证和分发验收。
+
+### 第 8 阶段最终发布流程核对（2026-12-22）
+
+- [Platform builds run 51003335659](https://github.com/829304/ReelNest/actions/runs/51003335659) 的 Windows、macOS、Linux 三个 job 均成功，提交为 `94a20f0`。本次核对直接下载并解压全部正式 artifact，四个压缩文件均通过 `unzip -t`。
+- 整理所需的 4 项 artifact 为 `reelnest-windows-release-94a20f0...`、`reelnest-macos-release-94a20f0...`、`reelnest-linux-release-94a20f0...` 和 `reelnest-linux-runtime-policy-94a20f0...`。macOS 正式 artifact 只有 `ReelNest-macos-arm64.zip`、`ReelNest-macos-x86_64.zip` 及对应 manifest，没有 universal 包。
+- macOS arm64 ZIP 为 **27,958,986 bytes**，SHA-256 为 `61ce9c6210da954372986a64e0870d7c090e48539b7233f87f53d64f6fabb800`，解压后 65,752,946 bytes、105 个文件。macOS x86_64 ZIP 为 **29,280,398 bytes**，SHA-256 为 `a1c32f4e6fed3073ed21ec9a4cbd4184ec57609918de273d328ed02a536cf5c1`，解压后 67,321,506 bytes、105 个文件。两个 manifest 均只声明各自单一架构。
+- Windows x86_64 ZIP 为 **133,158,266 bytes**，SHA-256 为 `6cc9bf82eabc8b5b48b49e4e61fb79fd106f340400b403e28703d37a1f382485`，解压后 332,622,392 bytes、50 个文件。Linux x86_64 tar.gz 为 **15,967,438 bytes**，SHA-256 为 `bf53b3fb95762dda028301769c47719bdd3e237b1801eec89f56161ee51303c9`，解压后 38,427,866 bytes、30 个文件。
+- `reelnest-linux-runtime-policy-94a20f0...` 明确记录 `selfContained: false`，运行时依赖为系统 `libmpv/mpv`、FFmpeg、GTK 3、libsecret 和标准 C++ 运行库。Linux tar.gz 不宣称完全自包含。
+- 共核对 8 项产物。除上述 4 项外，`reelnest-macos-ci-internal-*` 单独保留通用 tar.gz、校验值、报告和清单。另下载 Windows smoke、Linux smoke、macOS verification 三份报告。
+- Windows runner 启动 Release 目录下的 EXE，隐藏窗口响应正常。Linux runner 通过 Xvfb 启动解压后的程序。两端观察 7 秒后正常退出，退出码均为 0。macOS 报告确认通用 App 的 25 个 Mach-O 均含两种架构，签名和白名单检查通过。分架构 ZIP 另经打包脚本解压验签并检查权限和架构。本轮 CI 未运行 macOS 启动冒烟。
+- 使用 `scripts/stage-release.py 51003335659` 整理后得到 4 个候选包、`SHA256SUMS` 和 `RELEASE-NOTES.md`。逐包核对普通文件数和解压字节数，均与清单一致。两个 macOS ZIP 在本机解压后均通过 `codesign --verify --deep --strict`，各 25 个 Mach-O 均仅含目标架构。
+- Windows 和 Linux 的 SHA-256 与随包校验文件一致。macOS 单架构 ZIP 未附独立校验文件，上列哈希由下载后本地计算。仍待真实目标机安装、正式签名、公证及升级回滚验收。
+
+### 安装器阶段基线
+
+- Windows 安装器脚本已接入工作区，覆盖安装前校验、目录选择、快捷方式、升级备份、失败回滚和卸载时保留用户数据。当前属于代码和静态流程完成，尚未在 Windows runner 生成安装器包并运行干净环境安装验收。
+- macOS DMG 和 Linux 图形化安装引导尚未实现，不计入当前平台发布完成度。
 
 ## 当前总览
 

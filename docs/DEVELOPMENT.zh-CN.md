@@ -1,6 +1,6 @@
 # ReelNest 开发指南
 
-更新：2026-12-14。
+更新：2026-12-22。
 
 ReelNest 是独立的 MediaLib Flutter 重构项目。正常应用直接管理本地来源并连接 Emby 等服务器，不要求运行或修改旧 MediaLib 服务端。第一阶段只开发和验收 Windows、macOS、Linux；iOS/Android 工程暂时保留。
 
@@ -196,13 +196,27 @@ Linux 正式发布继续采用系统依赖方案。目标机需要提供对应�
 ## CI
 
 - `.github/workflows/check.yml`：在 PR、`main`、`codex/**` 提交或手动触发时执行锁文件解析、格式检查、静态分析和测试。
-- `.github/workflows/build.yml`：在 `main` 提交或手动触发时构建 Windows、macOS、Linux Release。
-- Windows 上传便携 ZIP；macOS 正式发布使用 arm64 与 x86_64 两个 ZIP，通用 tar.gz 仅作为 CI 内部验证产物；Linux 上传依赖系统运行库的 tar.gz。产物保留 7 天。
+- `.github/workflows/build.yml`：在 `main`、`codex/**` 提交或手动触发时构建 Windows、macOS、Linux Release。
+- Windows 上传便携 ZIP；macOS 正式发布使用 arm64 与 x86_64 两个 ZIP，通用 tar.gz 仅作为 `reelnest-macos-ci-internal-*` CI 内部验证 artifact；Linux 上传依赖系统运行库的 tar.gz，并额外上传 `reelnest-linux-runtime-policy-*` 依赖说明。正式 artifact 不携带用户数据。产物保留 7 天。
 - Windows 打包脚本会检查 PE x64 头、`reelnest.exe` 与 `data/app.so`，拒绝用户数据、凭据、缓存、日志、SQLite、PDB 和临时目录，并生成同名 `.sha256` 清单。Linux 使用 `scripts/package-linux.py` 检查 64 位 little-endian ELF、可执行权限、`lib/libapp.so`、路径逃逸和用户数据后生成 tar.gz 及 `.sha256` 清单。CI 上传归档和校验清单，但仍不等于目标系统上的人工安装验收。
 - CI 发布任务会在归档生成后执行 `scripts/windows-smoke.ps1` 和 `scripts/linux-smoke.sh`。Linux 无显示器时使用 `xvfb-run`，解压归档后启动 7 秒、请求正常退出并上传 JSON 报告。两项冒烟只覆盖启动、存活和退出，不覆盖可见 UI、媒体解码或真实来源。
-- 当前工作流不构建 iOS/Android，也不执行签名、公证、商店上传或正式发布。
+- 当前工作流不构建 iOS/Android，也不执行正式分发签名、公证、商店上传或正式发布。
 
-CI 配置存在不代表远程任务已经成功运行；具体结果以对应工作流记录为准。
+Windows 安装器设计和当前实现见[安装器设计](INSTALLER_DESIGN.zh-CN.md)。`scripts/windows-installer.ps1` 提供深色向导界面、ZIP 校验、目录选择、快捷方式、升级备份和失败回滚。`scripts/package-windows-installer.ps1` 将安装器和 Windows Release ZIP 组装成 `reelnest-windows-installer-x64.zip`。该安装器包仍需正式 Authenticode 签名和干净 Windows 环境验收。
+
+### 整理发布候选包
+
+在仓库根目录使用 Python 3 和已登录的 GitHub CLI 运行[发布整理脚本](../scripts/stage-release.py)。将示例编号换成目标提交成功的 `Platform builds` 运行编号。产物过期后须重新构建。
+
+```sh
+python3 scripts/stage-release.py 51003335659
+cd build/release-51003335659
+shasum -a 256 -c SHA256SUMS
+```
+
+脚本按运行编号和完整提交 SHA 选取三组 release 产物与 Linux 依赖说明，核对四个归档的架构清单、字节数及 Windows/Linux 的 SHA-256。macOS 两个 ZIP 的哈希在本地计算。依赖说明缺失、校验失败或目标目录已存在时停止。
+
+发版时用 `RELEASE-NOTES.md` 作为发布正文，保留 Apple Silicon、Intel 选包说明和 Linux 系统依赖。附件选 Windows x64 ZIP、Windows 安装器 ZIP、macOS arm64 和 x86_64 两个 ZIP、Linux x64 tar.gz 与 `SHA256SUMS`。通用包、文件清单和验证报告留在 CI。旧 run 没有安装器 artifact 时脚本会继续整理便携包，新的 run 会自动加入安装器 ZIP。正式签名及公证后若包内容发生变化，须重新验包并生成校验值。
 
 ## 验证记录的写法
 

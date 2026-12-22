@@ -77,9 +77,9 @@ O0 基线记录见[核心优化 O0 基线](OPTIMIZATION_BASELINE.zh-CN.md)。当
 
 O1-HTTP 第一轮已完成，O2-HTTP 阶段已完成。内容包括受控诊断入口、进程内网络观测、Emby/Plex API 观测接入、GitHub 与音乐资料公开 GET 的 ETag/304 条件请求、Emby 幂等 GET 的瞬态断线重试，以及真实 Emby HTTPS 连接复用与 TLS 采样。Emby 服务端没有提供 HTTP ETag/Last-Modified。Emby GET 的本地断线、连接超时、TLS 失败、取消、POST 不重试和连续重试耗尽边界已通过，遥测快照已核对请求/响应、retry、取消、超时、传输失败和 5xx 状态分布，HTTP 5xx 保持显式失败，真实服务端断线仍待专门注入环境，详见[HTTPS 请求优化记录](modules/system/HTTPS_OPTIMIZATION.zh-CN.md)。
 
-O1-SIZE 已完成三平台 CI Release 文件级盘点。Windows、Linux、macOS 已取得同一提交的归档、SHA-256、清单和 runner 启动冒烟结果，下一步进入低风险资源/发布包白名单复核，不先裁剪编解码器、字幕、HDR 或外部来源能力。 原生媒体运行库审计已完成，Windows FFmpeg/libmpv 暂无安全删除项，macOS 优先推进按架构分发。定制原生媒体构建另列独立项目。
+O1-SIZE 已完成三平台清单、白名单和分架构发布准备。macOS 仅分发 arm64、x86_64 两个 ZIP，Linux 沿用系统依赖方案。Windows 保留 FFmpeg 和 libmpv。暂不继续压缩。详见[体积记录](modules/system/SIZE_OPTIMIZATION.zh-CN.md)。
 
-O1-SIZE 第一批已完成单架构分发和发布包白名单。macOS 当前提交的 arm64 与 x86_64 ZIP 已通过架构、签名/权限和用户数据排除检查。最新 CI run `50997261309` 的 Windows、Linux、macOS Release 也已通过白名单、清单和 7 秒 runner 启动冒烟。Windows ZIP 已通过品牌图缩放和 Deflate-9 从原始基线减少 10,186,117 bytes，macOS 已生成 arm64/x86_64 分架构包，真实目标机人工安装和正式签名公证仍保留在发布缺口。
+安装器阶段已启动。优先完成 Windows 安装向导和安装包冒烟，再接入 macOS 分架构 DMG 与 Linux 系统依赖引导。设计和当前实现见[安装器设计](INSTALLER_DESIGN.zh-CN.md)。
 
 1. M3-1 已完成 Finder 冷启动与应用运行中打开视频的事件闭环。按原版每次打开请求取首个文件，保留多次请求的顺序，Flutter 侧串行消费、透传安全书签并复用独立播放器。Release 已实测 Finder 冷启动、换片和恢复读取后重开。系统投递后失去权限的提示、恢复读取后自动前置原播放器均已复验。
 2. M3-2 已完成本地目录、SMB/NAS、失效恢复和目录监控的开发与模拟验收。M3-2 定向回归 33 项通过、1 项条件跳过，45 秒连续变更和根目录丢失恢复耐久验收通过。真实 NAS 服务器端事件、网络抖动、实体移动盘和长时间连接仍待具备条件后验收。
@@ -119,10 +119,9 @@ O1-SIZE 第一批已完成单架构分发和发布包白名单。macOS 当前提
 - 全量 Flutter fixture 回归完成：**1,609 项通过、48 项条件跳过、0 项失败**。条件跳过均来自本机 mpv、FFmpeg、原生标签工具、外部播放器或设备依赖，未形成业务失败。
 - 全量回归覆盖本地媒体库、远程来源、播放器、首页、资料维护设置、音乐、窗口生命周期、目录监控及平台变体。`flutter analyze --no-pub lib test integration_test tool` 通过。
 - macOS 发布准备已完成一轮。当前工作区生成双架构 Release、通过沙盒与 ad hoc 签名检查、隔离启动冒烟和 arm64/x86_64 ZIP 内容校验，并记录 SHA-256。正式分发签名、公证、干净环境安装和升级回滚仍需专用发布凭据与环境。
-- Windows/Linux 的 CI 发布脚本已进入可复用校验路径。Windows 检查 PE x64 和白名单，Linux 检查 x86_64 ELF、路径逃逸和用户数据隔离，三端归档都上传 SHA-256 清单。run `50997261309` 已完成三端构建、清单、macOS 分架构包和 runner 启动冒烟，矩阵仍将真实目标机安装、升级回滚和正式签名公证单独保留。
-- 已核对 CI。最新 `Platform builds` run `50997261309` 和同轮 `Client checks` 均成功，提交为 `4196811`，三端归档、校验清单、macOS 分架构包和启动报告已同步文档。
-- Windows/Linux 安装包冒烟已接入发布工作流。Windows 使用窗口响应检查，Linux 使用归档解压、Xvfb 启动和正常退出检查。本轮实际 JSON 报告均已核对，观察 7 秒后正常退出。
-- 当前阶段只把模拟和静态检查结论写入基线。真实音乐输出、NAS 事件、TMDB 公服、Emby 转码与服务端独立进度回读、Linux 原生运行、分发签名公证、干净环境安装及完整视觉对照继续按矩阵推进。
+- 提交 `94a20f0` 的 `Platform builds` 运行 `51003335659` 已通过。Windows/Linux 完成 7 秒启动冒烟，macOS 完成签名、架构和白名单验证。按[发布指南](DEVELOPMENT.zh-CN.md#整理发布候选包)收集同一运行的四个包和 Linux 依赖信息。真实目标机安装、升级回滚、正式签名和公证仍待验收。
+
+- 模拟、静态检查和 CI 证据按验证环境分别记录。真实音乐输出、NAS 事件、TMDB 公服、Emby 转码与服务端独立进度回读、Linux 原生运行、分发签名公证、干净环境安装及完整视觉对照继续按矩阵推进。
 
 ## R1–R8 首轮结果（2026-12-14）
 

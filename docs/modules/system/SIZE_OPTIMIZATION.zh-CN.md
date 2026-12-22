@@ -2,7 +2,7 @@
 
 状态：O1-SIZE 三平台 Release 清单、发布包白名单和 runner 启动冒烟已完成；真实目标机安装验收仍待后续
 
-采集时间：2026-12-21
+采集时间：2026-12-21 至 2026-12-22
 
 ## 盘点口径
 
@@ -12,20 +12,20 @@
 - 目录模式默认排除 `build`、`.dart_tool`、`Pods`、`ephemeral`、`DerivedData` 和 `xcuserdata`，避免把 SDK、CocoaPods 和构建中间物计入产品基线。
 - Windows、Linux 和 macOS 已取得同一 CI 提交的 Release 归档。归档级结果、文件清单和启动报告分别记录在本文件及验收矩阵中。
 
-## 三平台包大小
+## 三平台发布候选包（2026-12-22）
 
-| 平台 | 产物 | 归档大小 | 解压大小 | 架构 | 证据状态 |
-|---|---|---:|---:|---|---|
-| macOS | 通用 `ReelNest.app`（CI 内部验证） | — | 129.70 MB | arm64 + x86_64 | 不作为发布包，仅用于构建和兼容性验证 |
-| macOS | arm64 ZIP（CI） | 27,958,991 bytes（约 26.66 MiB） | 65,752,946 bytes | arm64 | CI 架构清单、签名和发布包校验通过 |
-| macOS | x86_64 ZIP（CI） | 29,280,403 bytes（约 27.92 MiB） | 67,321,506 bytes | x86_64 | CI 架构清单、签名和发布包校验通过 |
-| Windows | CI 便携 ZIP（Deflate-9） | 133,158,254 bytes（约 127.01 MiB） | 332,622,392 bytes（解压） | x86_64 | 相比品牌图基线减少 10,186,117 bytes，白名单、SHA-256、7 秒启动冒烟通过 |
-| Linux | CI Release tar.gz | 16,880,177 bytes（约 16.10 MiB） | 39,399,575 bytes（解压） | x86_64 | 白名单、SHA-256、Xvfb 7 秒启动冒烟通过 |
-| macOS | CI Release tar.gz（内部验证） | 54,500,868 bytes（约 51.98 MiB） | 130,261,807 bytes（解压） | universal arm64+x86_64 | 仅用于 CI 验证，不作为发布包 |
+[Platform builds 51003335659](https://github.com/829304/ReelNest/actions/runs/51003335659) 对应提交 `94a20f0`。归档大小按下载后取出的包本体计，解压大小只累计普通文件。四个包的文件数和解压大小均已与 manifest 核对。
 
-Windows ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f4f0b22452`。Deflate-9 相比 512px 品牌图基线再减少 9,275,611 bytes，相比原始基线共减少 10,186,117 bytes。Linux tar.gz SHA-256 为 `42733f5ec3addf56c8562e3489c4e0743f2a0cade4d4f4e0ac6e968e11ea23b6`。macOS tar.gz SHA-256 为 `89772c19dbf4ed34548b39dbadc255f73f49027ed6058ad5d7380cf0549c7b09`。Windows 和 Linux 的解压大小来自清单的 `totalBytes`，macOS 的解压大小同样来自 CI 清单。历史本机单架构 ZIP 仍保留在下方，不能与本轮通用 CI 归档混用。
+| 文件 | 归档字节数 | 解压字节数 | 文件数 | 架构 |
+|---|---:|---:|---:|---|
+| `ReelNest-macos-arm64.zip` | 27,958,986 | 65,752,946 | 105 | arm64 |
+| `ReelNest-macos-x86_64.zip` | 29,280,398 | 67,321,506 | 105 | x86_64 |
+| `reelnest-windows-x64.zip` | 133,158,266 | 332,622,392 | 50 | x86_64 |
+| `reelnest-linux-x64.tar.gz` | 15,967,438 | 38,427,866 | 30 | x86_64 |
 
-## 当前提交的 macOS Release 清单
+[发布整理脚本](../../../scripts/stage-release.py)只取上表四个归档，另生成 `SHA256SUMS` 和 `RELEASE-NOTES.md`。macOS 通用包保留在 `reelnest-macos-ci-internal-*`。Linux 系统依赖说明取自 `reelnest-linux-runtime-policy-*`。校验值和验证范围见[验收矩阵](../../VERIFICATION.zh-CN.md#第-8-阶段最终发布流程核对2026-12-22)。
+
+## 本机 macOS Release 历史基线
 
 本机使用 Flutter 3.47.6 生成当前工作区的 macOS Release。`ReelNest.app` 的文件级清单已保存为[`macos-release-2026-12-21.json`](size-manifests/macos-release-2026-12-21.json)。目录清单默认只统计普通文件，不重复计算符号链接。
 
@@ -42,7 +42,7 @@ Windows ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f
 
 本机另生成了一个临时 tar.gz 作为压缩参考，归档大小 54,088,554 bytes，归档内普通文件解压合计 129,752,537 bytes。它不是 CI 正式包，不能替代发布脚本产生的 macOS 归档。
 
-## 当前提交的单架构分发结果
+## 本机单架构分发历史基线
 
 `scripts/macos-release.py --offline --repair-adhoc --package arm64 x86_64` 已完成当前提交的单架构打包。每个 ZIP 都经过架构检查、签名/权限检查、发布包白名单检查，并输出对应 JSON 清单。
 
@@ -58,11 +58,11 @@ Windows ZIP SHA-256 为 `1b44ca9eada3a5d80006151020642a9765c2422e132119708a4ca2f
 - macOS 打包前后均检查 `userdata`、`credentials`、`cache`、`temp`、`log`、`.dart_tool`、`Pods`、`ephemeral`、`DerivedData`、`xcuserdata`、SQLite sidecar、PDB 和其他调试文件。
 - macOS 拒绝指向应用包外的符号链接，确保 ZIP 不携带路径逃逸内容。
 - Windows 继续使用 `package-windows.ps1` 的 `reelnest.exe`、DLL 和 `data/` 白名单，并排除用户数据、缓存、凭据、调试文件和构建中间物。
-- Linux 继续使用 `package-linux.py` 的 `reelnest`、`data/app.so` 和路径安全检查，并排除用户数据、缓存、凭据、调试文件和构建中间物。
+- Linux 继续使用 `package-linux.py` 的 `reelnest`、`lib/libapp.so` 和路径安全检查，并排除用户数据、缓存、凭据、调试文件和构建中间物。
 
-## CI Release 文件级清单
+## 历史 CI 文件级清单（50997261309）
 
-本轮 GitHub Actions `Platform builds` run `50997261309` 产物来自提交 `4196811`，Windows、Linux 和 macOS job 均成功。Windows 最新清单为 [`windows-ci-2026-12-22-deflate9.json`](size-manifests/windows-ci-2026-12-22-deflate9.json)，macOS 分架构清单为 [`macos-ci-arm64-2026-12-22.json`](size-manifests/macos-ci-arm64-2026-12-22.json) 和 [`macos-ci-x86_64-2026-12-22.json`](size-manifests/macos-ci-x86_64-2026-12-22.json)。
+GitHub Actions `Platform builds` run `50997261309` 产物来自提交 `4196811`，Windows、Linux 和 macOS job 均成功。该轮 Windows 清单为 [`windows-ci-2026-12-22-deflate9.json`](size-manifests/windows-ci-2026-12-22-deflate9.json)，macOS 分架构清单为 [`macos-ci-arm64-2026-12-22.json`](size-manifests/macos-ci-arm64-2026-12-22.json) 和 [`macos-ci-x86_64-2026-12-22.json`](size-manifests/macos-ci-x86_64-2026-12-22.json)。
 
 Windows 共 50 个文件，归档 133,158,254 bytes，解压后 332,622,392 bytes，最大文件是 `libmpv-2.dll`（103,630,336 bytes），其次是 `data/tools/avcodec-62.dll`（93,527,552 bytes）和 `data/tools/avfilter-11.dll`（32,129,536 bytes）。Linux 共 30 个文件，解压后 39,399,575 bytes，最大文件是 `lib/libflutter_linux_gtk.so`（17,218,152 bytes）和 `lib/libapp.so`（16,499,592 bytes）。macOS 通用包共 105 个文件，解压后 130,261,807 bytes，最大文件是 `App.framework/App`（32,434,768 bytes）和 `FlutterMacOS.framework/FlutterMacOS`（30,121,120 bytes）。CI 分架构包分别为 arm64 65,752,946 bytes 和 x86_64 67,321,506 bytes。
 
@@ -111,7 +111,7 @@ macOS 的 `App.framework`、`FlutterMacOS.framework`、`Avcodec.framework`、`Ha
 
 - 已完成且已验收：品牌资源缩放、Windows ZIP Deflate-9、发布包白名单和 macOS arm64/x86_64 分架构 ZIP。
 - 当前不做：删除 FFmpeg DLL、删除 libmpv、删除 Swift/Flutter 图形后备库、压缩二进制后直接覆盖、把 FFmpeg 改成首次联网下载。
-- 下一步若继续优化，优先做 macOS arm64/x86_64 分架构 CI 产物和发布说明。定制 libmpv/FFmpeg 属于独立原生构建项目，不与普通发布清理混做。
+- macOS 分架构产物与 Linux 系统依赖说明已接入发布准备流程。定制 libmpv/FFmpeg 属于独立原生构建项目，不与普通发布清理混做。 Windows 安装器 ZIP 会在下一次 Platform builds run 中随 Windows release artifact 生成，安装器本身不改变应用运行包体积。
 
 ## 当前工作区源文件清单
 

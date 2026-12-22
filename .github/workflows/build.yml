@@ -68,6 +68,12 @@ jobs:
         run: python ../../scripts/size_manifest.py --archive build/reelnest-windows-x64.zip --output build/reelnest-windows-x64.manifest.json
       - if: matrix.target == 'windows'
         shell: pwsh
+        run: ../../scripts/package-windows-installer.ps1
+      - if: matrix.target == 'windows'
+        shell: pwsh
+        run: ../../scripts/windows-installer-smoke.ps1 -PackagePath build/reelnest-windows-x64.zip
+      - if: matrix.target == 'windows'
+        shell: pwsh
         run: ../../scripts/windows-smoke.ps1 -ObservationSeconds 7
       - if: matrix.target == 'linux'
         run: python3 ../../scripts/package-linux.py
@@ -99,7 +105,19 @@ jobs:
           python3 ../../scripts/size_manifest.py --archive build/reelnest-macos.tar.gz --output build/reelnest-macos.manifest.json
       - if: matrix.target == 'macos'
         run: python3 ../../scripts/macos-release.py --package-existing --package arm64 x86_64
-      - if: matrix.target != 'macos'
+      - if: matrix.target == 'windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reelnest-${{ matrix.target }}-release-${{ github.sha }}
+          path: |
+            ${{ matrix.artifact }}
+            ${{ matrix.artifact }}.sha256
+            ${{ matrix.manifest }}
+            apps/client/build/reelnest-windows-installer-x64.zip
+            apps/client/build/reelnest-windows-installer-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.target == 'linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: reelnest-${{ matrix.target }}-release-${{ github.sha }}
@@ -140,7 +158,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: reelnest-${{ matrix.target }}-smoke-${{ github.sha }}
-          path: apps/client/build/smoke/release-startup.json
+          path: |
+            apps/client/build/smoke/release-startup.json
+            apps/client/build/smoke/installer.json
           if-no-files-found: error
           retention-days: 7
       - if: matrix.target == 'linux'

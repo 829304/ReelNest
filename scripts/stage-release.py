@@ -1,0 +1,102 @@
+"""Collect release candidates from one successful Platform builds run. Never publish."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def collect(download, output, sha):
+    def artifact(name):
+        return download / f"reelnest-{name}-{sha}"
+
+    policy = artifact("linux-runtime-policy") / "reelnest-linux-runtime-policy.json"
+    info = json.loads(policy.read_text(encoding="utf-8"))
+    deps = info["runtimeDependencies"]
+    required = {"libmpv/mpv", "FFmpeg", "GTK 3", "libsecret", "standard C++ runtime"}
+    if (info["platform"] != "linux-x86_64" or info["selfContained"] is not False
+            or not isinstance(deps, list) or not required.issubset(deps)):
+        raise SystemExit("Invalid Linux runtime policy")
+
+    checksums = []
+    for platform, name, arch in (
+        ("windows", "reelnest-windows-x64.zip", "x86_64"),
+        ("linux", "reelnest-linux-x64.tar.gz", "x86_64"),
+        ("macos", "ReelNest-macos-arm64.zip", "arm64"),
+        ("macos", "ReelNest-macos-x86_64.zip", "x86_64"),
+    ):
+        package = artifact(f"{platform}-release") / name
+        stem = name if platform == "macos" else name.split(".")[0]
+        manifest = package.with_name(stem + ".manifest.json")
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if (package.is_symlink() or not package.is_file()
+                or data["architectures"] != [arch]
+                or data["archiveBytes"] != package.stat().st_size):
+            raise SystemExit(f"Package does not match manifest: {name}")
+        checksum = digest(package)
+        if platform != "macos":
+            sidecar = package.with_name(name + ".sha256")
+            if sidecar.read_text(encoding="utf-8-sig").split() != [checksum, name]:
+                raise SystemExit(f"Checksum mismatch: {name}")
+        checksums.append(f"{checksum}  {name}\n")
+        package.rename(output / name)
+
+    installer = artifact("windows-release") / "reelnest-windows-installer-x64.zip"
+    installer_sidecar = installer.with_name(installer.name + ".sha256")
+    if installer.exists():
+        if not installer_sidecar.is_file():
+            raise SystemExit("Windows installer bundle is missing its SHA-256 sidecar")
+        checksum = digest(installer)
+        if installer_sidecar.read_text(encoding="utf-8-sig").split() != [checksum, installer.name]:
+            raise SystemExit("Checksum mismatch: Windows installer bundle")
+        installer.rename(output / installer.name)
+        checksums.append(f"{checksum}  {installer.name}\n")
+
+    (output / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8")
+    (output / "RELEASE-NOTES.md").write_text(
+        "macOS 用户请按芯片选择 ZIP。Apple Silicon 选 arm64，Intel 选 x86_64。\n\n"
+        "Windows 用户可以选择便携 ZIP 或 ReelNest 安装器 ZIP。\n\n"
+        "Linux x86_64 的 tar.gz 依赖系统运行库。请在启动前安装 "
+        + "、".join(deps) + "。\n", encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_id", type=int)
+    args = parser.parse_args()
+    run = str(args.run_id)
+    info = json.loads(subprocess.check_output([
+        "gh", "run", "view", run, "--json", "workflowName,conclusion,headSha"
+    ]))
+    if info["workflowName"] != "Platform builds" or info["conclusion"] != "success":
+        raise SystemExit("Expected a successful Platform builds run")
+    sha = info["headSha"]
+    target = Path(__file__).resolve().parents[1] / "build" / f"release-{run}"
+    if target.exists():
+        raise SystemExit(f"Output already exists: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        download = Path(tmp)
+        command = ["gh", "run", "download", run, "--dir", tmp]
+        for name in ("windows-release", "linux-release", "macos-release", "linux-runtime-policy"):
+            command.extend(["--name", f"reelnest-{name}-{sha}"])
+        subprocess.run(command, check=True)
+        output = download / "candidate"
+        output.mkdir()
+        collect(download, output, sha)
+        output.rename(target)
+    print(f"{target} ({sha})")
+
+
+if __name__ == "__main__":
+    main()
