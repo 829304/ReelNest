@@ -44,7 +44,8 @@ try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -NoGui -SkipLaunch -NoDesktopShortcut -NoStartMenuShortcut -PackagePath $invalid -InstallDirectory $target *> $invalidLog
     $invalidExitCode = $LASTEXITCODE
     $ErrorActionPreference = $previousErrorAction
-    $failed = $invalidExitCode -ne 0
+    $invalidDetails = Read-SmokeLog $invalidLog
+    $failed = $invalidExitCode -ne 0 -or $invalidDetails.Length -gt 0
     if (-not $failed -or -not (Test-Path -LiteralPath $sentinel)) {
         throw 'Invalid package was not rejected safely.'
     }
@@ -61,6 +62,10 @@ try {
             invalidPackage = Read-SmokeLog $invalidLog
         }
     } | ConvertTo-Json | Set-Content -LiteralPath $ReportPath -Encoding UTF8
+}
+catch {
+    Write-Error ("Windows installer smoke failed: " + $_.Exception.ToString())
+    throw
 }
 finally {
     Remove-Item -LiteralPath $registry -Recurse -Force -ErrorAction SilentlyContinue
