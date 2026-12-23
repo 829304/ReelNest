@@ -11,6 +11,7 @@ import '../../../sources/application/source_providers.dart';
 import '../../../sources/presentation/ios/ios_source_actions.dart';
 import '../../../updates/application/update_provider.dart';
 import '../../application/appearance_controller.dart';
+import 'ios_playback_settings_page.dart';
 
 /// 我的 tab (iOS settings subset): appearance, remote server management entry
 /// and about.
@@ -41,7 +42,10 @@ class IosSettingsPage extends ConsumerWidget {
         ),
         slivers: [
           const SliverToBoxAdapter(
-            child: IosLargeTitleHeader(title: '我的', subtitle: '外观、评分、媒体服务器与关于'),
+            child: IosLargeTitleHeader(
+              title: '我的',
+              subtitle: '外观、播放、评分、媒体服务器与关于',
+            ),
           ),
           SliverPadding(
             padding: EdgeInsets.only(bottom: iosBottomContentPadding(context)),
@@ -74,6 +78,38 @@ class IosSettingsPage extends ConsumerWidget {
                           ),
                         ],
                       ),
+                    ),
+                  ],
+                ),
+                CupertinoListSection.insetGrouped(
+                  backgroundColor: p.background,
+                  decoration: sectionDecoration,
+                  separatorColor: p.separator.withValues(alpha: .6),
+                  header: Text('播放', style: IosText.caption(p)),
+                  children: [
+                    CupertinoListTile(
+                      key: const ValueKey('ios-settings-playback'),
+                      leading: Icon(
+                        CupertinoIcons.play_circle_fill,
+                        size: 22,
+                        color: p.accent,
+                      ),
+                      title: Text('播放设置', style: IosText.callout(p)),
+                      subtitle: Text(
+                        '播放行为、音频与字幕默认值',
+                        style: IosText.footnote(p),
+                      ),
+                      trailing: Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 16,
+                        color: p.tertiaryLabel,
+                      ),
+                      onTap: () =>
+                          Navigator.of(context, rootNavigator: true).push(
+                            CupertinoPageRoute<void>(
+                              builder: (_) => const IosPlaybackSettingsPage(),
+                            ),
+                          ),
                     ),
                   ],
                 ),

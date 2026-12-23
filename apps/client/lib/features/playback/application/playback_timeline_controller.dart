@@ -36,10 +36,17 @@ class PlaybackTimelineState {
 /// Internal session collaborator. All calls are serialized by PlaybackSession;
 /// the front end observes state and calls the session's public commands.
 class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
-  PlaybackTimelineController(this.repository, this.preferences)
-    : super(const PlaybackTimelineState());
+  PlaybackTimelineController(
+    this.repository,
+    this.preferences, {
+    this.persistSettings = true,
+  }) : super(const PlaybackTimelineState());
   final PlaybackMarkerRepository repository;
   final PlayerPreferencesRepository preferences;
+
+  /// iOS keeps skip/loop adjustments scoped to the active playback session;
+  /// desktop retains the original global persistence.
+  final bool persistSettings;
   VideoTimelineEngine? _engine;
   Duration _offset = Duration.zero;
   Duration _duration = Duration.zero;
@@ -204,7 +211,9 @@ class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
   }
 
   Future<void> setSkipBehavior(VideoMarkerSkipBehavior behavior) async {
-    await preferences.rememberMarkerSkipBehavior(behavior);
+    if (persistSettings) {
+      await preferences.rememberMarkerSkipBehavior(behavior);
+    }
     value = PlaybackTimelineState(
       identity: value.identity,
       supported: value.supported,
@@ -254,7 +263,9 @@ class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
     final previous = value.loop;
     try {
       await engine.setLoopCurrentItem(enabled);
-      await preferences.rememberLoopCurrentItem(enabled);
+      if (persistSettings) {
+        await preferences.rememberLoopCurrentItem(enabled);
+      }
     } catch (_) {
       await engine.setLoopCurrentItem(previous.loopCurrentItem);
       rethrow;

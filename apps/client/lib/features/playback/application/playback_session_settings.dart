@@ -6,6 +6,7 @@ mixin _PlaybackSessionSettings {
   VideoEngine? get engine;
   PlaybackTrace? get _trace;
   PlayerPreferencesRepository get preferences;
+  bool get persistPlaybackAdjustments;
   ValueNotifier<VideoTrackState> get tracks;
   Future<void> _controls(
     Future<void> Function() action, {
@@ -246,7 +247,9 @@ mixin _PlaybackSessionSettings {
       before,
       next,
       display.setDisplaySettings,
-      preferences.rememberDisplaySettings,
+      persistPlaybackAdjustments
+          ? preferences.rememberDisplaySettings
+          : (_) async {},
       refresh: () => displaySettings = display.displaySettings,
       rollbackScope: 'display',
       rollbackFailure: const VideoDisplayRollbackFailure(),
@@ -268,7 +271,9 @@ mixin _PlaybackSessionSettings {
       before,
       next,
       settings.setSubtitleStyle,
-      preferences.rememberSubtitleStyle,
+      persistPlaybackAdjustments
+          ? preferences.rememberSubtitleStyle
+          : (_) async {},
       refresh: () => _readSubtitleSettings(current),
       rollbackScope: 'subtitle',
       rollbackFailure: const SubtitleSettingsRollbackFailure(),
@@ -289,7 +294,9 @@ mixin _PlaybackSessionSettings {
       before,
       value,
       (next) => apply(current, next),
-      (next) => preferences.rememberNumber(key, next),
+      (next) => persistPlaybackAdjustments
+          ? preferences.rememberNumber(key, next)
+          : Future<void>.value(),
       refresh: () => _readSubtitleSettings(current),
       rollbackScope: 'subtitle',
       rollbackFailure: const SubtitleSettingsRollbackFailure(),

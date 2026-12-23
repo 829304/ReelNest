@@ -397,6 +397,178 @@
   - 模拟器（iPhone 18 Pro / iOS 27.2）：`integration_test/ios_player_preview_test.dart` 扩展倍速面板步骤并通过：打开倍速面板显示 `1.0x`、选择 `1.5x` 后引擎速率更新且面板显示 `1.5x`，并断言单电影预览不显示下一集按钮；截图 `apps/client/build/ios-home-preview-v3/ios-player-speed.png`、`ios-player-speed-selected.png`。预览仍使用 `FakeVideoEngine`，不是真实流。
 - 未处理/后续：真实 Emby/Jellyfin/Plex 服务器上的倍速音频听感/音画同步与真实下一集/下一分卷流畅切换及进度写回尚未实机复验；真机 iPhone 16 Pro；真实转码/清晰度切换仍需有转码权限的账号；系统级跨 App 画中画、锁屏 Now Playing/控制中心与真机后台音频。
 
+### iOS 播放器界面重构：紧凑浮动二级面板与横屏全屏（2026-12-22）
+
+- 调研（主流 iOS 播放器做法）：
+  - VidHub：App Store 更新记录显示已将字幕、音轨、章节菜单从底部大面板改为 **popover** 模式；倍速支持 0.25x–8x 自定义与手势锁定；控制条按钮可按需隐藏快进/快退与上一集/下一集。
+  - Infuse 8：重做播放控制，播放条只保留音频、字幕等少量快捷入口，倍速/音量增强为快捷设置（quick access），避免堆叠过多按钮与深层层级；社区反馈期望更紧凑的快捷倍速控制。
+  - Apple 系统播放器（AVPlayerViewController / `AVPlaybackSpeed`）：倍速以紧凑预设菜单呈现；nPlayer 用 `− / 当前倍率 / +` 的紧凑步进面板，点击当前倍率复位。
+  - 结论：二级控制不应是通栏、固定半屏以上的大面板；应改为贴近底部控制区的紧凑浮动玻璃卡片，按内容收缩并限制宽高，倍速使用预设网格/芯片，统计缩为指标卡片，长列表在卡片内滚动。参考来源：[VidHub App Store](https://apps.apple.com/us/app/vidhub-video-library-player/id1659622164)、[VidHub 开发更新](https://www.reddit.com/r/VidHubvideoplayer/comments/1ug2bfj/vidhub_development_update_ios_improvements/)、[Infuse 8 发布说明](https://community.firecore.com/t/infuse-8-now-available/51308/)、[Infuse 播放控制](https://support.firecore.com/hc/en-us/articles/215090987-Playback-Controls)、[nPlayer 倍速帮助](https://help.nplayer.tv/en/36-2/playing/playback-rate/)、[Apple WWDC22 视频播放体验](https://developer.apple.com/videos/play/wwdc2022/10147/)、[9to5Mac iOS 16 播放器](https://9to5mac.com/2022/06/23/ios-16-video-player/)。
+- 面板重构（`ios_player_panels.dart`）：
+  - 移除原全宽底部大面板（固定 `屏高 × 0.68`、520/560 高）。改为底部居中的浮动暗色玻璃卡片：`BackdropFilter` 模糊、圆角 22、宽 `min(屏宽 − 24, 380)`、底部安全区 + 10pt 间距、高度随内容收缩；竖屏最大高 420，横屏最大高 282；遮罩调浅。
+  - 倍速：改为“当前倍速 + 数值”一行，下方 3 列 × 3 行紧凑预设芯片（36pt 高、选中描边/勾选）；竖屏实测面板高约 220（原固定 520，约减半以上）。保留 `ios-player-speed-*`、`ios-player-speed-current-value` 键与 `1.5x` 实时切换行为。
+  - 播放统计：改为状态行 + 2×2 指标瓦片（FPS、解码器丢帧、视频输出丢帧、实际解码）+ 全宽行（VO 渲染 pass、前向缓存、AV 同步偏差）；保留全部 `ios-player-stats-*` 键、`--`/0/状态文案；竖屏高约 363（原固定 560），横屏在 282 内滚动。
+  - 音轨/字幕/清晰度：压缩行高（最小 44）、间距与字号，随内容自动收缩或在最大高度内滚动；字幕延迟、外挂/服务器字幕、清晰度选择关闭面板等交互与键不变。所有面板保留 `ios-player-panel-<kind>` 与统一关闭按钮。
+- 横屏全屏播放（`ios_player_page.dart`、`ios_orientation.dart`、`bootstrap.dart`）：
+  - 播放页为全屏 `surface()`；横屏时顶部栏/底部栏/锁定按钮/网络速率 HUD 使用 `MediaQuery.padding` 的左右与上下安全区，避免刘海/灵动岛与 Home Indicator 遮挡；横屏压缩底部控制栏顶部留白。
+  - 新增 `lib/platform/ios_orientation.dart`：应用启动（非桌面路径）锁定竖屏（Shell/详情/设置保持竖屏）；播放页进入时允许竖屏 + 左右横屏，退出时恢复竖屏锁定；不强制旋转，随设备旋转进入横屏全屏。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 13 项全部通过：新增“横屏全屏布局与紧凑面板”（852×393、左右安全区 62/底 21）验证返回/锁定按钮位于安全区内、速度/统计面板宽 ≤380 高 ≤282 且不越界、可操作且无布局异常；面板测试新增尺寸断言（音轨高 <300、倍速 <260、字幕 ≤420 且宽 ≤380、统计高 <380 且宽 ≤380）。
+  - iOS 相关四文件（播放器/后端/Shell/首页）共 51 项通过。
+  - 全量 `flutter test`：1662 通过、48 跳过、0 失败（桌面端无回退）。
+  - 模拟器（iPhone 18 Pro / iOS 27.2）：`integration_test/ios_player_preview_test.dart` 扩展并通过——模拟器窗口实际调用方向切换进入 `landscapeLeft` 再恢复竖屏；横屏下播放页 surface 与控制层正常，倍速与统计面板为紧凑浮动卡片；截图（`apps/client/build/ios-home-preview-v3/`）：`ios-player-speed.png`、`ios-player-speed-selected.png`、`ios-player-stats-compact.png`、`ios-player-landscape.png`、`ios-player-landscape-speed.png`、`ios-player-landscape-stats.png`。预览仍使用 `FakeVideoEngine`，不是真实流。
+  - 模拟器 `integration_test/ios_shell_smoke_test.dart` 重新运行通过：`bootstrap` 新增竖屏锁定后应用正常启动与切换页面。
+- 未处理/后续：真实 Emby/Jellyfin/Plex 横屏流播放与旋转过程持续播放尚未实机复验；真机 iPhone 16 Pro 横竖屏旋转、安全区与触控；横屏下超长音轨/字幕列表滚动与极端字号；系统级画中画、锁屏控制、真机后台音频未变。
+
+### 播放器视觉深化：玻璃控制甲板与主题强调色（2026-12-22）
+
+- 二次调研结论：
+  - Apple HIG《Playing video》与 WWDC22：内容优先、最少化的播放浮层、熟悉的传输控制与底部进度条；WWDC25 Liquid Glass 强调“悬浮玻璃层中的分组控件”，默认单色、只对关键状态使用强调色；系统播放器主操作（播放/暂停）使用高对比醒目按钮。
+  - 移动端播放器设计分析（mobileappdesign.io 对 2,622 款 iOS 应用的总结）：控制层自动隐藏、进度条贴近底部、字幕/画质等放在二级控制，触控目标要充足，避免控件遮挡视频主体。
+  - Infuse 8 / VidHub 社区反馈：Infuse 8 提供快速访问但被批控件“遮挡画面、过密”；VidHub 新版被反馈控件过靠近灵动岛、拖动目标偏小、底部操作应集中在拇指区。结论：保留底部拇指区单手操作，但把零散胶囊统一成单一玻璃控制甲板，减少视觉噪音，并用单一暖色强调进度与当前激活状态，而非多色堆叠。
+- 播放器视觉重构（`ios_player_page.dart`、`ios_player_panels.dart`）：
+  - 顶部：三段式更深顶部渐变 + 标题/副标题文字阴影；返回/下一集/锁定改为带真实 `BackdropFilter` 模糊的圆形玻璃按钮（42pt），位于横竖屏安全区内。
+  - 中央：播放/暂停改为 72pt 暖白实心圆 + 黑色图标 + 阴影（唯一高对比主操作），图标 160ms 淡入/缩放切换；±10 秒为 50pt 玻璃按钮，间距随横屏略增。
+  - 进度条：轨道 4pt，进度与微光改为应用暖金强调色 `#E3A84B`；拖动时滑块由 13pt 放大到 18pt，拖动预览时当前时间文字同步变为强调色；时间行使用等宽数字。
+  - 底部：移除零散的横向滚动文字胶囊；改为统一 **56pt 玻璃控制甲板**（圆角 28、`BackdropFilter` 模糊 24、宽上限 380、等宽分栏），包含音轨/字幕/倍速/清晰度（可用时）/统计/画中画，每项图标 + 10.5pt 标签；倍速非 1x 时标签实时显示当前倍率（如 `1.5x`）且图标/文字用暖金强调，清晰度非原画时同样高亮；横竖屏进度、时间与甲板统一收敛到 380pt 居中，修复横屏进度条被拉满全屏的问题。
+  - HUD 与面板：HUD 改为深色玻璃卡片 + 暖金进度；倍速当前值、选中芯片（暖金描边/底色/勾选）、音轨/字幕/清晰度选中行统一使用暖金强调，未选中保持中性灰白。
+  - 倍速变化通过 timeline 速率变化监听立即刷新甲板标签，无需等待下一秒钟或关闭面板。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题；`test/ios_player_test.dart` 13 项通过（新增断言：选择 `1.5x` 后控制甲板即时显示 `1.5x`，恢复 `1.0x` 后恢复“倍速”）；iOS 相关四文件 51 项通过；全量 `flutter test` 1662 通过、48 跳过、0 失败。
+  - 模拟器（最终代码在 iPhone 16 Pro / iOS 27.2 模拟器运行；此前 iPhone 18 Pro 模拟器已完成同一流程）`integration_test/ios_player_preview_test.dart` 重新通过，重新生成截图（`apps/client/build/ios-home-preview-v3/`）：`ios-player-controls.png`、`ios-player-controls-hidden.png`、`ios-player-seek-hud.png`、`ios-player-volume-hud.png`、`ios-player-brightness.png`、`ios-player-locked.png`、`ios-player-speed.png`、`ios-player-speed-selected.png`、`ios-player-stats-compact.png`、`ios-player-landscape.png`、`ios-player-landscape-speed.png`、`ios-player-landscape-stats.png`。横屏实际旋转并恢复竖屏，控制/进度/甲板/面板均位于安全区并保持紧凑；预览开始时会先强制竖屏，避免之前运行残留的横屏方向影响结果。
+  - 仍使用 `FakeVideoEngine`；真实 Emby 流在新视觉下的横竖屏播放与真机未重新实机验证。
+- 未处理/后续：真实 Emby/Jellyfin/Plex 横竖屏流播放与旋转持续播放复验；真机 iPhone 16 Pro 视觉/触控/安全区；极端字号与超长文案；系统级画中画、锁屏控制与真机后台音频未变。
+
+### 播放器分阶段重构（一）：顶部按钮、章节与显示模式弹层（2026-12-22）
+
+- 范围：按用户要求以 VidHub 横屏截图为参考，按从上到下的顺序分阶段实现；本轮只做最上层按钮及其弹层，底部控制区重排（分集目录、左右分组、字幕/音频/设置弹层等）留到下一阶段。
+- 顶部按钮（`ios_player_page.dart`）：
+  - 左上改为圆形 `×` 关闭（保留 `ios-player-back` 键与保存/退出逻辑）；标题 + 副标题改为顶部居中，保留文字阴影与 `ios-player-title`/`ios-player-subtitle` 键。
+  - 右上改为与 VidHub 对应的 3 个圆形玻璃按钮：**章节**（书本图标，`ios-player-chapters`）、**画面比例与显示模式**（矩形箭头图标，`ios-player-display`）、**画中画**（`ios-player-pip`，从底部甲板移入右上）；底部甲板暂移除画中画项。
+  - 锁定控制栏从右上移到左侧中部（与中央播放控制同一水平中线），锁定后的解锁按钮也在左侧中部。
+  - “下一集/下一部”从顶栏移到中央播放控制组右侧（队列有下一项时显示），保留 `ios-player-next` 键与 `session.adjacent(1)` 行为。
+- 锚定弹层框架（新增 `ios_player_popovers.dart`）：
+  - 使用 `showGeneralDialog` + 轻遮罩 `0x26000000`，点击外部关闭；170ms 淡入（Reduce Motion 关闭动画）。
+  - 通过触发按钮 `GlobalKey` 的 `RenderBox` 取得锚点：弹层宽 `min(屏宽 − 24, 352)`，在按钮下方 8pt 弹出并按安全区水平钳制，顶部绘制指向按钮的三角箭头；最大高度按锚点下方可用空间限制并内部滚动；暖暗玻璃卡片（圆角 24、BackdropFilter 模糊 26、细白边、居中标题、分隔线、44pt 行高、当前项勾选）。
+- 章节弹层（`showIosChaptersPopover`）：
+  - 打开时调用共享 `session.refreshTimeline()`；监听 `session` / `precision` / `timeline`，读取 `session.precision.value.chapters`；显示章节标题与 `mm:ss - mm:ss` 时间范围，当前章节勾选高亮；点击后关闭弹层并调用共享 `session.seekPlaybackMarker(id)`；无章节显示“当前媒体没有章节信息”。
+- 画面比例与显示模式弹层（`showIosDisplayModePopover`）：
+  - 检测当前引擎是否实现 `VideoDisplayEngine`；不支持时显示“当前播放后端不支持画面调整”。
+  - 实际调用共享 `session.updateDisplaySettings(...)`，分组列出全部共享显示设置：**画面比例**（跟随片源 / 1:1 / 4:3 / 16:9 / 16:10 / 21:9 / 2.39:1）、**缩放裁切**（关闭 / 轻微 / 平衡 / 填满）、**旋转**（跟随源文件 / 顺时针 90 / 180 / 逆时针 90）、**翻转**（关闭 / 水平 / 垂直 / 双向）、**去隔行**（关闭 / 自动 / 开启）；选项实时生效、保持弹层打开并勾选当前值，沿用共享偏好的持久化。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 14 项通过：新增“顶部按钮打开章节与显示模式弹层”——验证三个右上按钮存在、锁定按钮位于左侧、章节弹层标题/时间范围/点击“正片”跳到 30 秒并关闭弹层；显示模式弹层实际将 `aspectOverride` 设为 `16:9`、`cropMode` 设为“填满”，中途保持打开，点击外部关闭。
+  - iOS 相关四文件（播放器/后端/Shell/首页）共 52 项通过；全量 `flutter test` 1663 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）`integration_test/ios_player_preview_test.dart` 扩展通过：预览引擎补充 `VideoDisplayEngine` 与两章章节数据，验证章节弹层/显示模式弹层在竖屏与横屏下的锚定位置、尺寸、边界与可点击；截图（`apps/client/build/ios-home-preview-v3/`）：`ios-player-controls.png`、`ios-player-chapters.png`、`ios-player-display.png`、`ios-player-landscape.png`、`ios-player-landscape-display.png`（其余原有截图同步更新）。预览仍使用 Fake/预览引擎，不是真实视频流。
+- 未处理/后续（下一阶段）：底部控制区按 VidHub 重排（左下分集目录 + 倍速、中央传输组、右下字幕/音频/设置）；字幕/音频/设置改为锚定 popover 与分集目录条；右侧中部旋转按钮；“跳过片头片尾/按钮开关”等 VidHub 新设置项未决定加入；真实 Emby 流与真机未复验。
+
+### 播放器分阶段重构（二）：底部左下角分集目录（2026-12-22）
+
+- 范围：底部控制区重排第一步——实现 VidHub 左下角第一按钮“分集目录”及其横向分集卡片条；其余底部重排（倍速按钮移到左下并改锚定弹层、中央传输组移到底部、右下字幕/音频/设置）留待后续。
+- 目录数据（新增 `ios_player_episode_rail.dart`）：
+  - `iosEpisodeDirectoryItems(session)` 从 `session.queue.sequence` 计算：剧集取同一 `parentId` 的兄弟剧集；多分卷电影按 `parseIosMoviePartTitle` 的归一化基础片名取同组分卷；单部电影或仅一项时返回空，不显示入口。
+  - `iosDirectoryPrimaryLabel`/`iosDirectorySecondaryLabel`：剧集主标签 `第 N 集`，副标签为真实剧集标题（无标题时回退 `第S季, 第E集`）；多分卷主标签为 `CD1`/`Pt1`/上/下等分卷 label，副标签为分卷标题。
+- 左下角按钮与底部布局（`ios_player_page.dart`）：
+  - 底部进度/时间区域最大宽由 380 调整为 680（横屏保持居中宽版、竖屏自适应满宽），为底部分组布局做准备。
+  - 存在分集目录时，底部操作行左侧显示列表图标按钮（`ios-player-episodes`，`CupertinoIcons.list_bullet`，48pt 触控）并高亮当前打开状态，右侧保留现有控制甲板；无目录（单部电影）时不显示按钮。
+  - 点击打开“分集卡片条”：打开期间隐藏顶部/中央/底部控制层与计时器，仅显示底部渐变与横向卡片；点击视频空白区域、系统返回键或选择当前集后关闭并恢复控制层并重新开始自动隐藏计时。
+- 分集卡片条：
+  - 底部深色渐变上横向 `ListView`，16:9 缩略图卡片（横屏 152pt、竖屏约 156pt 宽），卡片间距 12，按安全区留出左右与底部间距。
+  - 缩略图复用 `LocalMediaArtwork`（远程/本地来源），无图时显示深色渐变 + 剧集/影片图标占位；当前集金色描边 + 左下角波形角标；通过 `playbackRecordProvider` 显示观看进度线或已看勾选。
+  - 自动滚动到当前集；点击其他集调用共享 `session.open(identity)`（保存当前进度、复用同一 `PlaybackSession` 与新引擎），成功后显示 HUD（主标签 + 副标签），关闭卡片条并恢复控制层。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 15 项通过：新增“底部左下角分集目录列出剧集并切换”——验证列表按钮、打开卡片条、当前集/其他集卡片与标签、打开时控制层隐藏、点击第2集切换引擎并更新当前条目、HUD 显示“第 2 集”、点击空白关闭卡片条并恢复控制层，最后正常返回关闭会话。
+  - iOS 相关四文件共 53 项通过；全量 `flutter test` 1664 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：`integration_test/ios_player_preview_test.dart` 补充分集队列并通过（验证竖屏/横屏打开分集卡片条与点击外部关闭）；新增临时聚焦预览确认竖屏与横屏卡片条外观后已删除临时测试。截图（`apps/client/build/ios-home-preview-v3/`）：`ios-player-episodes.png`、`ios-player-landscape-episodes.png`（竖屏可见当前集金色描边/波形角标与第 1–3 集，横屏可见 5 张卡片排布）。预览为 Fake 引擎与合成条目，缩略图为占位图。
+- 未处理/后续：底部下一步（左下倍速按钮与新倍速 popover、中央传输组移到底部、右下字幕/音频/设置锚定弹层）；真实 Emby 剧集缩略图加载与切集后实际流播放、真机未复验；右侧中部旋转按钮未做。
+
+### 播放器分阶段重构（三）：左下倍速按钮与锚定倍速弹层（2026-12-22）
+
+- 范围：底部重排第二步——按 VidHub 截图实现左下角第二个 `1x` 倍速按钮，并将旧版底部大卡片倍速面板替换为按钮上方弹出的 VidHub 风格“播放速度”锚定弹层；其余右下分组与中央传输仍留待后续。
+- 倍速按钮（`ios_player_page.dart`）：
+  - 底部左组顺序为 [分集目录（有目录时）] + [倍速]；无目录时倍速仍位于左下。倍速按钮 `ios-player-speed` 显示紧凑倍率（`1x`、`1.5x`、`0.75x` 等，48pt 触控区），非 1x 时金色强调。
+  - 原底部控制甲板移除倍速项，保留音轨/字幕/清晰度（可用时）/统计，宽度按项数自动收缩。
+  - 点击打开 `showIosSpeedPopover`，锚定在倍速按钮上方（箭头向下指向按钮），打开时保持控制层可见但暂停自动隐藏计时。
+- 锚定弹层框架增强（`ios_player_popovers.dart`）：
+  - `_showAnchoredPopover` 增加 `above/below` 定位；上方弹层以按钮上沿为锚点向上展开，箭头绘制在底部并向下指，最大高度按按钮上方安全空间钳制，左右按安全区居中并保持箭头指向按钮。
+- 播放速度弹层（`showIosSpeedPopover`）：
+  - 宽上限 276、高上限 380，暖暗毛玻璃卡片、居中标题“播放速度”、点击外部关闭。
+  - 自定义倍速：`slider_horizontal_3` 图标 + “自定义”行，下方 44pt 圆角胶囊滑杆（0.5x–3.0x，步进 0.05x，暖白填充比例、左侧手型图标深浅自适应、右侧两位小数读数如 `1.00x`、`1.50x`，键 `ios-player-speed-slider` / `ios-player-speed-current-value`）；拖动期间 `session.rate(value, remember: false)` 实时生效，松手或点按 `remember: true` 写入偏好；带 slider 语义。
+  - 预设列表：`0.50x / 0.75x / 1.00x / 1.25x / 1.50x / 1.75x / 2.00x / 2.50x / 3.00x`，46pt 行高、细分隔线、当前项左侧勾选；点击调用 `session.rate(preset)` 并保持弹层打开；键沿用 `ios-player-speed-<preset>`。
+  - 移除 `ios_player_panels.dart` 中的旧 `IosPlayerPanelKind.speed` / 倍速 3×3 芯片面板；`formatIosPlaybackRate` 与预设数组继续复用。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 15 项通过：更新倍速段验证上方锚定弹层（宽 ≤276、高 ≤380）、初始 `1.00x` → 选择 1.50x 后读数 `1.50x` 且左下按钮变 `1.5x` → 恢复 1.00x 按钮变 `1x`；自定义滑杆在 60% 位置点按后速率 >1.5x；点击外部关闭弹层；横屏测试验证弹层宽 ≤276、高 ≤310、不越界，预设 2.00x 生效并读数 `2.00x`。
+  - iOS 相关四文件共 53 项通过；全量 `flutter test` 1664 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）`integration_test/ios_player_preview_test.dart` 更新并通过，截图（`apps/client/build/ios-home-preview-v3/`）：`ios-player-speed.png`（竖屏自定义滑杆 1.00x 与预设列表）、`ios-player-speed-selected.png`（1.50x 勾选、左下按钮金色 1.5x）、`ios-player-landscape-speed.png`（横屏左上锚定弹层）。预览为 Fake 引擎，未验证真实服务器倍速音频/同步。
+- 未处理/后续：右下字幕/音频/设置按钮与对应锚定弹层、中央传输组移到底部、右侧中部旋转按钮；“跳过片头片尾/按钮开关”等 VidHub 新设置项未决定加入；真实 Emby 流倍速听感与真机未复验。
+
+### 二级弹层视觉收敛：更小更轻的 VidHub 风格玻璃（2026-12-23）
+
+- 依据反馈“二级菜单傻大黑粗、对比 VidHub 不够小巧精致”，对全部二级浮层做统一收敛：
+  - **材质**：卡片从接近纯黑的不透明深色改为暖灰半透玻璃（`#4A4445`、约 88% 不透明 + `BackdropFilter` 模糊 30），边框 `#FFFFFF` 20% 细线；圆角从 24/22 收到 20；分隔线减为 0.5pt 低对比；箭头缩小到约 7.4pt 半宽。
+  - **标题与留白**：弹层标题从 16.5/17pt 降到 15pt、padding 收紧为上下 9/8；内容区顶部/底部留白缩小。
+  - **章节弹层**：宽上限 304→292、高上限 320→300；行高 44→36、横向 13/竖向 4、勾选 13pt；两章卡片高度约 125pt。
+  - **画面比例与显示模式**：宽 352→284，高 440→340；从 22 行纵向列表改为 **5 组四列紧凑芯片**（27pt 高、圆角 9、11.5pt 文本 + `FittedBox` 防溢出）：画面比例 2 行、缩放裁切/旋转/翻转/去隔行各 1 行，选中态沿用暖金描边/底色；全部 5 组可直接看到，明显减轻纵向体量。
+  - **播放速度**：宽 276→228、高 380→276；自定义行图标 14pt/文字 12pt、滑杆高 36pt；预设行高 46→36、文字 15→13pt；“浏览 4–5 行预设”与 VidHub 的小体量浮层接近。
+  - **现有底部面板（音轨/字幕/清晰度/统计）**：统一同一暖灰玻璃 token；宽 320/352→304，最大高 340/240（竖/横）；标题 15pt、关闭按钮 34pt、行高 38→36、标题 13→12.5pt、副标题 11pt；字幕延迟卡片与统计瓦片/行同步压缩字号和留白。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 15 项通过（更新后的尺寸/交互断言全部通过）；iOS 相关四文件 53 项通过；全量 `flutter test` 1664 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）`integration_test/ios_player_preview_test.dart` 通过，刷新截图（`apps/client/build/ios-home-preview-v3/`）：`ios-player-speed.png`、`ios-player-speed-selected.png`、`ios-player-chapters.png`、`ios-player-display.png`、`ios-player-stats-compact.png`、`ios-player-landscape-speed.png`、`ios-player-landscape-display.png` 等。竖屏下倍速卡片约 228×276、章节约 292×125、显示模式约 284×330、统计宽 304，均比上一版明显轻量、通透。
+- 未处理/后续：底部右侧字幕/音频/设置按钮及其锚定弹层、中央传输组移到底部；真实视频亮背景下的毛玻璃观感与真机尚未核验；真实 Emby 流未复验。
+- 居中修正（用户反馈播放键偏左）：中央传输 Row 在存在 `ios-player-next` 时总宽右侧多出 52pt（42pt 按钮 + 10pt 间距），整行居中导致播放键左偏 26pt。已在 Row 左侧加入 `nextItem != null` 时的 52pt 对称占位，播放键回到屏幕正中，下一集按钮向外延伸；`test/ios_player_test.dart` 的下一集/多分卷场景新增 `play-pause` 中心 `dx == 屏宽/2` 断言（容差 0.5pt）并通过。
+
+### 播放器分阶段重构（四）：右下字幕/音频/设置按钮与锚定弹层（2026-12-23）
+
+- 范围：按 VidHub 布局完成底部右侧重构——移除旧底部图标甲板（音轨/字幕/清晰度/统计）与旧底部弹出面板，改为右下三个纯图标按钮 `字幕 / 音频 / 设置`；原有音轨、字幕、清晰度、统计能力全部迁入各自锚定弹层。
+- 底部右侧按钮（`ios_player_page.dart`）：
+  - `ios-player-subtitles`（气泡 `chat_bubble_text`）、`ios-player-audio`（波形 `waveform`）、`ios-player-settings`（齿轮 `gear_alt`）；48pt 触控、24pt 白色图标、无文字标签，位于底部右侧并保留 6pt 间距；左侧保持 [分集目录]+[倍速]。
+  - 移除 `_iosControlDeck` / `_IosPlayerDeckButton` / `_openPanel` 以及 `ios_player_panels.dart` 中的旧 BottomSheet 面板实现；该文件只保留 `iosPlayerAccent`、倍速预设与 `formatIosPlaybackRate`。新增 `ios_player_media_popovers.dart`。
+- 锚定弹层组件复用（`ios_player_popovers.dart`）：
+  - 公开 `showIosAnchoredPopover`、`IosPopoverPlacement`、`IosPopoverRow`、`IosPopoverSectionTitle`、`IosPopoverHint`；音频/字幕/设置弹层复用同一暖灰玻璃、紧凑行与箭头规则，全部从右下按钮上方弹出、箭头向下指向按钮。
+- 音频弹层（`showIosAudioPopover`）：
+  - 标题“音频”，宽 ≤268、高 ≤320；打开时刷新轨道；包含“自动选择” + 轨道列表（标题/语言/编码、副标题 ID、当前项勾选），空列表显示加载/暂无回传提示；选择调用共享 `selectAudio`，弹层保持打开并实时更新勾选。
+- 字幕弹层（`showIosSubtitlesPopover`）：
+  - 标题“字幕”，宽 ≤292、高 ≤360；“主 / 副”分段切换主或副字幕选择（副字幕复用共享 `selectSecondarySubtitle`）。
+  - `关闭字幕`；折叠区 `内封字幕 (N)`；`服务器字幕 (N)`（仅远程媒体，显示错误提示与“刷新服务器字幕”行，展开选择共享 `selectServerSubtitle`，选择后切回主字幕）；已加载外挂字幕与同目录字幕直接列出。
+  - `字幕设置` 折叠区：`延迟`（±0.1 秒 / 重置，`subtitleDelay`）、`字号`（±0.05x / 重置，0.75–1.50x，`subtitleScale`）、`位置`（±5% / 重置，70–100%，`subtitlePosition`），实时显示并写入共享设置。延迟键沿用 `ios-player-subtitle-delay-*`，新增 `ios-player-subtitle-scale-*`、`ios-player-subtitle-position-*` 与折叠切换键。
+- 更多设置弹层（`showIosSettingsPopover`）：
+  - 标题“更多设置”，宽 ≤284、高 ≤400；`清晰度`（仅 `qualityOptions.length > 1`，右侧显示当前值，展开后列出选项并调用 `selectQuality`）与 `播放统计` 为折叠区。
+  - 播放统计仅在展开时创建采样器（约 1Hz、只读、换引擎/媒体重绑）；收起或关闭弹层即 dispose 停止采样；保留全部统计键、`--`/0/状态规则。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_player_test.dart` 15 项通过；重写右下面板测试覆盖音频轨选择、主/副字幕分段与副轨选择、内封折叠展开、外挂字幕选择、延迟/字号/位置调整与重置、弹层尺寸；更多设置中验证清晰度折叠选择、统计展开前不采样（reads=0）、展开后约 1Hz、关闭弹层后停止采样、未知值 `--`、点外部关闭；横屏验证设置弹层与展开统计尺寸/边界（宽 ≤284、高 ≤310、不越界）。
+  - iOS 相关四文件 53 项通过；全量 `flutter test` 1664 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）`integration_test/ios_player_preview_test.dart` 更新并通过：注入合成音轨/字幕轨道，验证右下 3 图标、音频弹层轨道勾选、字幕弹层主/副/关闭/内封折叠/字幕设置、设置弹层与展开统计、横屏设置+统计尺寸与外部点击关闭；截图（`apps/client/build/ios-home-preview-v3/`）：`ios-player-controls.png`（左下分集+1x、右下字幕/音频/齿轮、中间播放居中）、`ios-player-audio.png`、`ios-player-subtitles.png`、`ios-player-settings.png`、`ios-player-stats-compact.png`、`ios-player-landscape-stats.png`。本地预览无远程转码选项故设置弹层只显示“播放统计”，清晰度折叠行由单测覆盖。
+- 未处理/后续：中央传输组从画面中部移到底部、右侧中部旋转按钮；“跳过片头片尾/按钮开关”等 VidHub 新设置未决定加入；真实 Emby 服务器字幕/外挂轨与真机未复验。
+
+### 全局设置页与本次播放设置（2026-12-23）
+
+- 范围：将播放偏好拆为两层——“我的”中的全局默认值，以及播放界面里仅作用于本次播放的临时调整；共享设置模型、偏好仓库与桌面默认行为不变。
+- 全局播放设置页（`ios_playback_settings_page.dart`）：
+  - “我的”新增“播放”分组与“播放设置”入口（`ios-settings-playback`，根导航推入，隐藏底部 Dock），返回键 `ios-playback-settings-back`；读取/保存失败显示错误与重新读取，保存失败不更新界面状态。
+  - 播放行为：播放结束（自动下一集/停在结尾）、自动标记已看、已看判定（70/80/90/95%）、记住播放进度、默认倍速（0.5x–3.0x 预设）、记住倍速、循环当前视频、片头片尾跳过（关闭/显示按钮/自动跳过）；音频：音调校正；字幕：颜色（白/黄/青/绿/橙）、加粗、描边（±0.5）、背景不透明度（±5%）、默认字幕语言（简中/繁中/英/日/韩）。
+  - 通过 `PlayerPreferencesRepository` 的 `rememberOptions`（默认倍速、记得续播、自动已看、记住倍速、音调校正）、`rememberWatchedThreshold`、`rememberEndAction`、`rememberLoopCurrentItem`、`rememberMarkerSkipBehavior`、`rememberSubtitleStyle`、`rememberSubtitleLanguage` 持久化；选项弹层使用 Cupertino 底部卡片，页面沿用暖色分组卡片。
+  - 底部提示明确全局默认与播放器本次调整的边界。
+- 会话隔离（`playback_session.dart`、`playback_session_settings.dart`、`playback_timeline_controller.dart`、`ios_playback_backend.dart`）：
+  - `PlaybackSession` 新增 `persistPlaybackAdjustments`（默认 `true`，桌面保持原持久化行为）；`IosPlaybackBackend` 创建会话时传 `false`。
+  - 会话内画面显示设置、字幕样式、音画延迟、字幕字号/位置、音量增强、片头片尾跳过行为、循环当前视频、播放结束行为只在内存生效并应用到当前引擎，不写回全局偏好；新会话打开时继续读取全局默认。
+  - 按媒体记录的音频/字幕轨偏好与按“记住倍速”策略保存的影片倍速仍按原规则生效。
+- 播放器本次设置（`ios_player_page.dart` 所用各弹层）：
+  - 清晰度、画面比例/缩放裁切/旋转/翻转/去隔行、主/副字幕与内封/服务器/外挂字幕、字幕延迟/字号/位置、音频轨选择/自动选择、音频延迟、音量增益、当前倍速、播放统计均在播放界面调整；不覆盖“我的”全局默认。
+  - 音频弹层新增“音频设置”折叠（`ios-player-audio-settings-toggle`）：音频延迟 `±0.1 秒` / 重置（`ios-player-audio-delay-*`）、音量增强 `±0.1x` / 重置（`ios-player-audio-boost-*`，1.00–2.00x）；实时更新数值与勾选，弹层保持打开。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - 新增 `test/ios_playback_session_scope_test.dart`（2 项）：验证 iOS 会话隔离时显示、字幕样式、延迟、音量增强、跳过行为、循环与结束行为实时应用但不改全局偏好；全局默认在新会话打开时生效；桌面默认持久化路径仍写回偏好。
+  - 新增 `test/ios_playback_settings_test.dart`：全局页默认值显示、每个开关/选择/步进控件保存并回读持久化结果；`test/ios_shell_test.dart` 新增入口测试验证“我的”→“播放设置”→修改→返回。
+  - `test/ios_player_test.dart` 15 项通过：扩展右下音频弹层测试覆盖音频延迟与音量增强、断言播放器内字幕/音频调整不写入偏好；显示模式测试断言不覆盖全局显示设置。
+  - 全量 `flutter test` 1668 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）实跑：`integration_test/ios_player_preview_test.dart` 通过并检查 `ios-player-audio-settings` 截图（音频轨道 + 折叠“音频设置”两行在 268×320 弹层内完整显示、箭头指向波形按钮）；`integration_test/ios_shell_smoke_test.dart` 通过并检查 `playback-settings-light` 截图（分组样式与亮色主题一致、无截断、返回后恢复“我的”页与底部 Dock）。
+- 未处理/后续：全局设置只在新打开播放会话时读取，不热更新当前正在播放或画中画中的会话；真机与真实 Emby 会话未针对本轮设置复验；字幕字体族选择与按钮显示开关未加入本轮范围。
+
 ## 记录模板
 
 ```text

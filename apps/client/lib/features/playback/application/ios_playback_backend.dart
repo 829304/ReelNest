@@ -116,6 +116,7 @@ class IosPlaybackBackend
       remoteReportInterval: remoteReportInterval,
       queueResolver: _queueForSelected,
       diagnostics: diagnostics,
+      persistPlaybackAdjustments: false,
     );
     _diagnostics[created] = diagnostics;
     created.addListener(_handleSessionChanged);

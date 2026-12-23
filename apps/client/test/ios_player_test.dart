@@ -14,11 +14,14 @@ import 'package:reelnest/features/playback/data/online_subtitle_service.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/domain/online_subtitle.dart';
+import 'package:reelnest/features/playback/domain/video_display_settings.dart';
 import 'package:reelnest/features/playback/domain/video_queue.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_pip_overlay.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_player_page.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_player_panels.dart';
+import 'package:reelnest/player/video_display_settings_engine.dart';
 import 'package:reelnest/player/video_playback_stats.dart';
+import 'package:reelnest/player/video_timeline.dart';
 import 'package:reelnest/player/video_tracks.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
@@ -37,7 +40,19 @@ class _EmptySubtitleService extends OnlineSubtitleService {
   ) async => const OnlineSubtitleSearch([], []);
 }
 
-class _StatsVideoEngine extends FakeVideoEngine implements VideoStatsEngine {
+class _StatsVideoEngine extends FakeVideoEngine
+    implements VideoStatsEngine, VideoDisplayEngine {
+  @override
+  VideoDisplaySettings displaySettings = const VideoDisplaySettings();
+  final List<VideoDisplaySettings> displayHistory = [];
+
+  @override
+  Future<void> setDisplaySettings(VideoDisplaySettings value) async {
+    if (failControl) throw StateError('display command failed');
+    displaySettings = value;
+    displayHistory.add(value);
+  }
+
   int reads = 0;
   VideoPlaybackStats stats = const VideoPlaybackStats(
     estimatedFps: 24,
@@ -73,6 +88,7 @@ class _TestPlaybackSession extends PlaybackSession {
     super.onlineSubtitleSettings,
     super.onlineSubtitleService,
     super.queueResolver,
+    super.persistPlaybackAdjustments,
   });
 
   List<EmbyVideoQuality> qualityOverride = const [];
@@ -227,6 +243,7 @@ void main() {
         PlayerPreferencesRepository(sources.database),
       ),
       onlineSubtitleService: _EmptySubtitleService(),
+      persistPlaybackAdjustments: false,
       onCheckpoint: (id) => created.emitCheckpoint(id),
       queueResolver: (selected) async =>
           queueOverride ?? VideoQueue(sequence: [selected], items: [selected]),
@@ -412,6 +429,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await ensureControls(tester);
     expect(find.byKey(const ValueKey('ios-player-next')), findsOneWidget);
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('ios-player-play-pause'))).dx,
+      closeTo(393 / 2, .5),
+    );
     await tester.tap(find.byKey(const ValueKey('ios-player-next')));
     await tester.pump();
     await waitUntil(
@@ -466,6 +487,151 @@ void main() {
       expectedLabel: '下一部',
       expectedDetail: 'CD2',
     ),
+  );
+
+  testWidgets(
+    'iOS bottom-left episode directory lists episodes and switches item',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final secondId = (sourceId: film.sourceId, localId: 'Film2.mkv');
+      late IndexedMedia first;
+      late IndexedMedia second;
+      await tester.runAsync(() async {
+        await File(p.join(sandbox.path, 'Film2.mkv'))
+            .writeAsString('fake engine fixture 2');
+        await sources.scan(film.sourceId);
+        final rawFirst = await sources.media(film);
+        final rawSecond = await sources.media(secondId);
+        first = IndexedMedia(
+          identity: film,
+          title: '第一集',
+          type: 'episode',
+          bytes: rawFirst.bytes,
+          modified: rawFirst.modified,
+          parentId: 'series-1',
+          seasonNumber: 1,
+          episodeNumber: 1,
+          updatedAt: rawFirst.updatedAt,
+          remote: rawFirst.remote,
+        );
+        second = IndexedMedia(
+          identity: secondId,
+          title: '第二集',
+          type: 'episode',
+          bytes: rawSecond.bytes,
+          modified: rawSecond.modified,
+          parentId: 'series-1',
+          seasonNumber: 1,
+          episodeNumber: 2,
+          updatedAt: rawSecond.updatedAt,
+          remote: rawSecond.remote,
+        );
+      });
+      queueOverride = VideoQueue(
+        sequence: [first, second],
+        items: [first, second],
+      );
+      await tester.pumpWidget(
+        hostPage(
+          request: IosPlaybackRequest(
+            identity: film,
+            title: '测试剧集',
+            subtitle: '第1集',
+          ),
+        ),
+      );
+      await waitUntil(
+        tester,
+        () =>
+            session.engine != null &&
+            !session.loading &&
+            find
+                .byKey(const ValueKey('ios-player-surface'))
+                .evaluate()
+                .isNotEmpty,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await ensureControls(tester);
+      expect(find.byKey(const ValueKey('ios-player-episodes')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-player-episodes')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.byKey(const ValueKey('ios-player-episode-rail')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-player-episode-rail-backdrop')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-player-directory-item-Film.mkv')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-player-directory-item-Film2.mkv')),
+        findsOneWidget,
+      );
+      expect(find.text('第 1 集'), findsOneWidget);
+      expect(find.text('第 2 集'), findsOneWidget);
+      expect(find.text('第二集'), findsOneWidget);
+      expect(
+        tester
+            .widget<AnimatedOpacity>(
+              find.byKey(const ValueKey('ios-player-controls')),
+            )
+            .opacity,
+        0,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-directory-item-Film2.mkv')),
+      );
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () =>
+            engines.length == 2 &&
+            session.item?.identity == secondId &&
+            !session.loading &&
+            session.error == null,
+        reason: 'Directory selection did not switch the episode',
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('ios-player-episode-rail')),
+        findsNothing,
+      );
+      expect(find.text('第 2 集'), findsOneWidget);
+
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-episodes')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.byKey(const ValueKey('ios-player-episode-rail')),
+        findsOneWidget,
+      );
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.byKey(const ValueKey('ios-player-episode-rail')),
+        findsNothing,
+      );
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-back')));
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => coordinator.closeCalls == 1 && session.isClosed,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await cleanup(tester);
+    },
   );
 
   test('iOS network speed formatting keeps zero and unknown distinct', () {
@@ -798,7 +964,7 @@ void main() {
   });
 
   testWidgets(
-    'iOS player audio, subtitle, quality and stats panels read only live state',
+    'iOS bottom-right audio, subtitle and settings popovers read live state',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(393, 852);
@@ -825,6 +991,12 @@ void main() {
         subtitles: const [
           VideoTrack(id: 3, type: 'subtitle', title: '简体中文', language: 'chi'),
           VideoTrack(
+            id: 5,
+            type: 'subtitle',
+            title: 'English',
+            language: 'eng',
+          ),
+          VideoTrack(
             id: 4,
             type: 'subtitle',
             title: 'External',
@@ -848,17 +1020,17 @@ void main() {
         ),
       ];
 
-      Future<void> openPanel(String key) async {
+      Future<void> openPopover(String key) async {
         await ensureControls(tester);
         await tester.tap(find.byKey(ValueKey(key)));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump(const Duration(milliseconds: 250));
       }
 
-      Future<void> closePanel() async {
-        await tester.tap(find.byKey(const ValueKey('ios-player-panel-close')));
+      Future<void> dismissPopover() async {
+        await tester.tapAt(const Offset(8, 250));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump(const Duration(milliseconds: 250));
       }
 
       await tester.pumpWidget(hostPage());
@@ -873,56 +1045,106 @@ void main() {
                 .isNotEmpty,
       );
       await tester.pump(const Duration(milliseconds: 50));
-      expect(find.byKey(const ValueKey('ios-player-quality')), findsOneWidget);
-
-      // Audio tracks: choose a track and see the engine update.
-      await openPanel('ios-player-audio');
+      await ensureControls(tester);
       expect(
-        find.byKey(const ValueKey('ios-player-panel-audio')),
+        find.byKey(const ValueKey('ios-player-subtitles')),
         findsOneWidget,
       );
+      expect(find.byKey(const ValueKey('ios-player-audio')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-player-settings')), findsOneWidget);
+
+      // Audio popover: anchored above the bottom-right waveform button.
+      await openPopover('ios-player-audio');
+      final audioPopover = find.byKey(
+        const ValueKey('ios-player-popover-audio'),
+      );
+      expect(audioPopover, findsOneWidget);
+      final audioSize = tester.getSize(audioPopover);
+      expect(audioSize.width, lessThanOrEqualTo(268));
+      expect(audioSize.height, lessThanOrEqualTo(320));
       expect(find.text('自动选择'), findsOneWidget);
       expect(find.text('ENG · English · AAC'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('ios-player-audio-track-2')));
       await tester.pump();
       await waitUntil(tester, () => engine.tracks.audioId == 2);
-      await closePanel();
+      // Audio session adjustments live inside the audio popover.
+      final audioSettings = find.byKey(
+        const ValueKey('ios-player-audio-settings-toggle'),
+      );
+      await tester.ensureVisible(audioSettings);
+      await tester.pump();
+      await tester.tap(audioSettings);
+      await tester.pump();
+      final audioDelayPlus = find.byKey(
+        const ValueKey('ios-player-audio-delay-plus'),
+      );
+      await tester.ensureVisible(audioDelayPlus);
+      await tester.pump();
+      await tester.tap(audioDelayPlus);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => (session.timing.audioDelay - .1).abs() < .001,
+      );
+      await tester.pump();
+      expect(find.text('+0.1 秒'), findsOneWidget);
+      final audioDelayReset = find.byKey(
+        const ValueKey('ios-player-audio-delay-reset'),
+      );
+      await tester.ensureVisible(audioDelayReset);
+      await tester.pump();
+      await tester.tap(audioDelayReset);
+      await tester.pump();
+      await waitUntil(tester, () => session.timing.audioDelay == 0);
+      final boostPlus = find.byKey(
+        const ValueKey('ios-player-audio-boost-plus'),
+      );
+      await tester.ensureVisible(boostPlus);
+      await tester.pump();
+      await tester.tap(boostPlus);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => (engine.tracks.volumeBoost - 1.1).abs() < .001,
+      );
+      await tester.pump();
+      expect(find.text('1.10x'), findsOneWidget);
+      await dismissPopover();
+      expect(audioPopover, findsNothing);
       expect(find.text('自动选择'), findsNothing);
 
-      // Speed panel: preset applies live and highlights the active rate.
-      await openPanel('ios-player-speed');
-      expect(
-        find.byKey(const ValueKey('ios-player-panel-speed')),
-        findsOneWidget,
+      // Subtitles popover: primary/secondary tabs, collapsed lists and settings.
+      await openPopover('ios-player-subtitles');
+      final subtitlesPopover = find.byKey(
+        const ValueKey('ios-player-popover-subtitles'),
       );
-      Text speedValue() => tester.widget<Text>(
-        find.byKey(const ValueKey('ios-player-speed-current-value')),
-      );
-      expect(speedValue().data, '1.0x');
-      final fastOption = find.byKey(const ValueKey('ios-player-speed-1.5'));
-      await tester.ensureVisible(fastOption);
-      await tester.pump();
-      await tester.tap(fastOption);
-      await tester.pump();
-      await waitUntil(tester, () => (engine.clock.rate - 1.5).abs() < .001);
-      await tester.pump();
-      expect(speedValue().data, '1.5x');
-      expect(session.playbackRate.value, closeTo(1.5, .001));
-      expect(engine.clock.playing, isTrue);
-      final resetSpeed = find.byKey(const ValueKey('ios-player-speed-1.0'));
-      await tester.ensureVisible(resetSpeed);
-      await tester.pump();
-      await tester.tap(resetSpeed);
-      await tester.pump();
-      await waitUntil(tester, () => (engine.clock.rate - 1).abs() < .001);
-      await tester.pump();
-      expect(speedValue().data, '1.0x');
-      await closePanel();
-
-      // Subtitles: select external track, adjust and reset the delay.
-      await openPanel('ios-player-subtitles');
+      expect(subtitlesPopover, findsOneWidget);
+      final subtitleSize = tester.getSize(subtitlesPopover);
+      expect(subtitleSize.width, lessThanOrEqualTo(292));
+      expect(subtitleSize.height, lessThanOrEqualTo(360));
       expect(find.text('关闭字幕'), findsOneWidget);
-      expect(find.text('字幕延迟'), findsOneWidget);
+      expect(find.text('内封字幕 (2)'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-player-subtitle-track-3')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-subtitle-embedded-toggle')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-subtitle-secondary')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-subtitle-track-5')),
+      );
+      await tester.pump();
+      await waitUntil(tester, () => engine.tracks.secondarySubtitleId == 5);
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-subtitle-primary')),
+      );
+      await tester.pump();
       final externalRow = find.byKey(
         const ValueKey('ios-player-subtitle-external-4'),
       );
@@ -931,6 +1153,11 @@ void main() {
       await tester.tap(externalRow);
       await tester.pump();
       await waitUntil(tester, () => engine.tracks.subtitleId == 4);
+
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-subtitle-settings-toggle')),
+      );
+      await tester.pump();
       await tester.tap(
         find.byKey(const ValueKey('ios-player-subtitle-delay-plus')),
       );
@@ -948,25 +1175,93 @@ void main() {
       await waitUntil(tester, () => engine.tracks.subtitleDelay == 0);
       await tester.pump();
       expect(find.text('0.0 秒'), findsOneWidget);
-      await closePanel();
+      final scalePlus = find.byKey(
+        const ValueKey('ios-player-subtitle-scale-plus'),
+      );
+      await tester.ensureVisible(scalePlus);
+      await tester.pump();
+      await tester.tap(scalePlus);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => (session.timing.subtitleScale - 1.05).abs() < .001,
+      );
+      await tester.pump();
+      expect(find.text('1.05x'), findsOneWidget);
+      final scaleReset = find.byKey(
+        const ValueKey('ios-player-subtitle-scale-reset'),
+      );
+      await tester.ensureVisible(scaleReset);
+      await tester.pump();
+      await tester.tap(scaleReset);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => (session.timing.subtitleScale - 1).abs() < .001,
+      );
+      final positionMinus = find.byKey(
+        const ValueKey('ios-player-subtitle-position-minus'),
+      );
+      await tester.ensureVisible(positionMinus);
+      await tester.pump();
+      await tester.tap(positionMinus);
+      await tester.pump();
+      await waitUntil(tester, () => session.timing.subtitlePosition == 95);
+      await tester.pump();
+      expect(find.text('95%'), findsOneWidget);
+      final positionReset = find.byKey(
+        const ValueKey('ios-player-subtitle-position-reset'),
+      );
+      await tester.ensureVisible(positionReset);
+      await tester.pump();
+      await tester.tap(positionReset);
+      await tester.pump();
+      await waitUntil(tester, () => session.timing.subtitlePosition == 100);
+      await dismissPopover();
+      expect(subtitlesPopover, findsNothing);
+      // Player timing and audio changes are session-only on iOS.
+      await tester.runAsync(() async {
+        final saved = PlayerPreferencesRepository(sources.database);
+        final timing = await saved.timing;
+        expect(timing.audioDelay, 0);
+        expect(timing.subtitleDelay, 0);
+        expect(timing.subtitleScale, 1);
+        expect(timing.subtitlePosition, 100);
+        expect(await saved.number('videoVolumeBoost', 1), 1);
+      });
 
-      // Quality options come from the session and dismiss the sheet on pick.
-      await openPanel('ios-player-quality');
-      expect(find.text('高清 1080P'), findsOneWidget);
-      expect(find.text('1920x1080 · 5.8 Mbps'), findsOneWidget);
+      // Settings popover: quality and stats are collapsed into the gear.
+      await openPopover('ios-player-settings');
+      final settingsPopover = find.byKey(
+        const ValueKey('ios-player-popover-settings'),
+      );
+      expect(settingsPopover, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-player-settings-quality')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-player-settings-stats')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-player-quality-1080-5800000')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-settings-quality')),
+      );
+      await tester.pump();
       await tester.tap(
         find.byKey(const ValueKey('ios-player-quality-1080-5800000')),
       );
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 450));
       await waitUntil(tester, () => session.quality.id == '1080-5800000');
-      expect(
-        find.byKey(const ValueKey('ios-player-panel-quality')),
-        findsNothing,
-      );
 
-      // Stats sample about once per second while the panel is open only.
-      await openPanel('ios-player-stats');
+      // Stats starts sampling only after the section is expanded.
+      expect(engine.reads, 0);
+      await tester.tap(find.byKey(const ValueKey('ios-player-settings-stats')));
+      await tester.pump();
       await waitUntil(tester, () => engine.reads == 1);
       await tester.pump();
       expect(find.text('24.00 FPS（估算）'), findsOneWidget);
@@ -986,7 +1281,8 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
       await waitUntil(tester, () => engine.reads >= 2);
-      await closePanel();
+      await dismissPopover();
+      expect(settingsPopover, findsNothing);
       final readsAfterClose = engine.reads;
       await tester.pump(const Duration(seconds: 2));
       expect(engine.reads, readsAfterClose);
@@ -994,7 +1290,9 @@ void main() {
       // Unknown values are placeholders, never zero, and no VO passes is
       // reported as unavailable rather than fabricated timings.
       engine.stats = const VideoPlaybackStats();
-      await openPanel('ios-player-stats');
+      await openPopover('ios-player-settings');
+      await tester.tap(find.byKey(const ValueKey('ios-player-settings-stats')));
+      await tester.pump();
       await waitUntil(tester, () => engine.reads > readsAfterClose);
       await tester.pump();
       expect(
@@ -1020,7 +1318,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      await closePanel();
+      await dismissPopover();
       await ensureControls(tester);
       await tester.tap(find.byKey(const ValueKey('ios-player-back')));
       await tester.pump();
@@ -1032,6 +1330,240 @@ void main() {
       await cleanup(tester);
     },
   );
+
+  testWidgets(
+    'iOS player landscape layout keeps controls and compact panels in safe area',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(852, 393);
+      tester.view.padding = const FakeViewPadding(
+        left: 62,
+        right: 62,
+        bottom: 21,
+      );
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+
+      await tester.pumpWidget(hostPage());
+      await waitUntil(
+        tester,
+        () =>
+            session.engine != null &&
+            !session.loading &&
+            find
+                .byKey(const ValueKey('ios-player-surface'))
+                .evaluate()
+                .isNotEmpty,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await ensureControls(tester);
+      expect(find.byKey(const ValueKey('ios-player-page')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-player-surface')), findsOneWidget);
+
+      final back = tester.getRect(
+        find.byKey(const ValueKey('ios-player-back')),
+      );
+      final lock = tester.getRect(
+        find.byKey(const ValueKey('ios-player-lock')),
+      );
+      expect(back.left, greaterThanOrEqualTo(62));
+      expect(lock.right, lessThanOrEqualTo(852 - 62));
+
+      final speedButton = find.byKey(const ValueKey('ios-player-speed'));
+      expect(tester.getRect(speedButton).bottom, lessThanOrEqualTo(393 - 21));
+      await tester.tap(speedButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      final speedPanel = find.byKey(const ValueKey('ios-player-popover-speed'));
+      expect(speedPanel, findsOneWidget);
+      final speedRect = tester.getRect(speedPanel);
+      expect(speedRect.width, lessThanOrEqualTo(276));
+      expect(speedRect.height, lessThanOrEqualTo(310));
+      expect(speedRect.left, greaterThanOrEqualTo(0));
+      expect(speedRect.right, lessThanOrEqualTo(852));
+      expect(speedRect.top, greaterThanOrEqualTo(0));
+      expect(speedRect.bottom, lessThanOrEqualTo(393 - 21));
+      expect(tester.takeException(), isNull);
+      final slowOption = find.byKey(const ValueKey('ios-player-speed-2.0'));
+      await tester.ensureVisible(slowOption);
+      await tester.pump();
+      await tester.tap(slowOption);
+      await tester.pump();
+      await waitUntil(tester, () => (engine.clock.rate - 2).abs() < .001);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('ios-player-speed-current-value')),
+            )
+            .data,
+        '2.00x',
+      );
+      await tester.tapAt(const Offset(500, 100));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(speedPanel, findsNothing);
+
+      await ensureControls(tester);
+      final settingsButton = find.byKey(const ValueKey('ios-player-settings'));
+      await tester.ensureVisible(settingsButton);
+      await tester.pump();
+      await tester.tap(settingsButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      final settingsPopover = find.byKey(
+        const ValueKey('ios-player-popover-settings'),
+      );
+      expect(settingsPopover, findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-player-settings-stats')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.byKey(const ValueKey('ios-player-stats-state')),
+        findsOneWidget,
+      );
+      final settingsRect = tester.getRect(settingsPopover);
+      expect(settingsRect.width, lessThanOrEqualTo(284));
+      expect(settingsRect.height, lessThanOrEqualTo(310));
+      expect(settingsRect.left, greaterThanOrEqualTo(0));
+      expect(settingsRect.right, lessThanOrEqualTo(852));
+      expect(settingsRect.top, greaterThanOrEqualTo(0));
+      expect(settingsRect.bottom, lessThanOrEqualTo(393 - 21));
+      expect(tester.takeException(), isNull);
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(settingsPopover, findsNothing);
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-back')));
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => coordinator.closeCalls == 1 && session.isClosed,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets('iOS top bar opens chapter and display mode popovers', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    engine.chapterList = const [
+      VideoChapter(index: 0, title: '片头', time: Duration.zero),
+      VideoChapter(index: 1, title: '正片', time: Duration(seconds: 30)),
+    ];
+
+    await tester.pumpWidget(hostPage());
+    await waitUntil(
+      tester,
+      () =>
+          session.engine != null &&
+          !session.loading &&
+          session.precision.value.chapters.length == 2 &&
+          find
+              .byKey(const ValueKey('ios-player-surface'))
+              .evaluate()
+              .isNotEmpty,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await ensureControls(tester);
+    expect(find.byKey(const ValueKey('ios-player-chapters')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-player-display')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-player-pip')), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('ios-player-lock'))).left,
+      lessThan(60),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('ios-player-chapters')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(
+      find.byKey(const ValueKey('ios-player-popover-chapters')),
+      findsOneWidget,
+    );
+    expect(find.text('片头'), findsOneWidget);
+    expect(find.text('00:00 - 00:30'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-player-chapter-1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    await waitUntil(
+      tester,
+      () => engine.clock.position == const Duration(seconds: 30),
+    );
+    expect(
+      find.byKey(const ValueKey('ios-player-popover-chapters')),
+      findsNothing,
+    );
+
+    await ensureControls(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-player-display')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(
+      find.byKey(const ValueKey('ios-player-popover-display')),
+      findsOneWidget,
+    );
+    expect(find.text('画面比例与显示模式'), findsOneWidget);
+    expect(engine.displaySettings.aspectOverride, VideoAspectOverride.source);
+    await tester.tap(
+      find.byKey(const ValueKey('ios-player-display-aspect-sixteenByNine')),
+    );
+    await tester.pump();
+    await waitUntil(
+      tester,
+      () =>
+          engine.displaySettings.aspectOverride ==
+          VideoAspectOverride.sixteenByNine,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-player-popover-display')),
+      findsOneWidget,
+    );
+    final fill = find.byKey(const ValueKey('ios-player-display-crop-fill'));
+    await tester.ensureVisible(fill);
+    await tester.pump();
+    await tester.tap(fill);
+    await tester.pump();
+    await waitUntil(
+      tester,
+      () => engine.displaySettings.cropMode == VideoCropMode.fill,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-player-popover-display')),
+      findsOneWidget,
+    );
+    // Display adjustments stay with the current session instead of rewriting
+    // the globally stored display defaults.
+    await tester.runAsync(() async {
+      final saved = await PlayerPreferencesRepository(sources.database)
+          .displaySettings;
+      expect(saved.aspectOverride, VideoAspectOverride.source);
+      expect(saved.cropMode, VideoCropMode.none);
+    });
+    await tester.tapAt(const Offset(8, 700));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(
+      find.byKey(const ValueKey('ios-player-popover-display')),
+      findsNothing,
+    );
+
+    await ensureControls(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-player-back')));
+    await tester.pump();
+    await waitUntil(
+      tester,
+      () => coordinator.closeCalls == 1 && session.isClosed,
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await cleanup(tester);
+  });
 
   testWidgets(
     'iOS speed HUD shows remote readings only and follows control visibility',

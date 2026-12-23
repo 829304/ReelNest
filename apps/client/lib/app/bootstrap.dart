@@ -29,6 +29,7 @@ import '../features/sources/application/source_providers.dart';
 import '../features/sources/application/url_video_providers.dart';
 import '../features/sources/application/emby_library_providers.dart';
 import '../platform/app_platform.dart';
+import '../platform/ios_orientation.dart';
 import 'reelnest_app.dart';
 import 'router.dart';
 import '../features/settings/application/library_backup_actions.dart';
@@ -47,6 +48,7 @@ Future<void> bootstrap(List<String> arguments) async {
   // iOS (and other non-desktop targets) skip window_manager,
   // desktop_multi_window and portable-storage setup entirely.
   if (!isDesktopRuntime) {
+    await lockIosPortrait();
     runApp(const ProviderScope(child: ReelNestApp()));
     return;
   }

@@ -445,6 +445,43 @@ void main() {
     expect(find.text('最近搜索'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  testWidgets('iOS settings opens the global playback settings page', (
+    tester,
+  ) async {
+    final repository = memorySources();
+    addTearDown(repository.close);
+    await _pumpIosApp(tester, repositoryOverride: repository);
+    await tester.tap(find.byKey(const ValueKey('ios-tab-settings')));
+    await tester.pumpAndSettle();
+    final entry = find.byKey(const ValueKey('ios-settings-playback'));
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-settings-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(entry, 200, scrollable: scroll.first);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('播放设置'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-playback-end-action')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('ios-playback-auto-mark-watched')),
+        matching: find.byType(CupertinoSwitch),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final options = await tester.runAsync(
+      () => PlayerPreferencesRepository(repository.database).options,
+    );
+    expect(options!.autoMarkWatched, isFalse);
+    await tester.tap(find.byKey(const ValueKey('ios-playback-settings-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-settings-playback')), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('iOS ratings settings saves, tests and clears MDBList key', (
     tester,
   ) async {

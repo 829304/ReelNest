@@ -1,0 +1,173 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
+import 'package:reelnest/features/playback/domain/playback_marker.dart';
+import 'package:reelnest/features/playback/domain/video_queue.dart';
+import 'package:reelnest/features/playback/domain/video_subtitle_settings.dart';
+import 'package:reelnest/features/settings/presentation/ios/ios_playback_settings_page.dart';
+import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/data/source_repository.dart';
+
+import 'support/test_database.dart';
+
+void main() {
+  late SourceRepository sources;
+  late PlayerPreferencesRepository preferences;
+
+  setUp(() {
+    sources = memorySources();
+    preferences = PlayerPreferencesRepository(sources.database);
+  });
+
+  tearDown(() async {
+    await sources.close();
+  });
+
+  Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 120; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      if (done()) return;
+    }
+    fail('Playback settings did not settle');
+  }
+
+  Future<void> readPreferences(WidgetTester tester) async {
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+  }
+
+  Future<void> tapKey(WidgetTester tester, String key) async {
+    final finder = find.byKey(ValueKey(key));
+    await tester.ensureVisible(finder);
+    await tester.pump();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> toggle(WidgetTester tester, String tileKey) async {
+    final finder = find.descendant(
+      of: find.byKey(ValueKey(tileKey)),
+      matching: find.byType(CupertinoSwitch),
+    );
+    await tester.ensureVisible(finder);
+    await tester.pump();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+    await readPreferences(tester);
+  }
+
+  Future<void> choose(
+    WidgetTester tester,
+    String rowKey,
+    String choiceKey,
+  ) async {
+    await tapKey(tester, rowKey);
+    await tapKey(tester, choiceKey);
+    await readPreferences(tester);
+  }
+
+  testWidgets(
+    'iOS global playback settings persist defaults into preferences',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+          child: const CupertinoApp(home: IosPlaybackSettingsPage()),
+        ),
+      );
+      await waitFor(
+        tester,
+        () => find
+            .byKey(const ValueKey('ios-playback-end-action'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.text('播放设置'), findsOneWidget);
+      expect(find.text('自动下一集'), findsOneWidget);
+      expect(find.text('90%'), findsOneWidget);
+      expect(find.text('1.0x'), findsOneWidget);
+      expect(find.text('显示按钮'), findsOneWidget);
+      expect(find.text('白色'), findsOneWidget);
+      expect(find.text('简体中文'), findsOneWidget);
+
+      await choose(
+        tester,
+        'ios-playback-end-action',
+        'ios-playback-choice-end-action-holdLastFrame',
+      );
+      expect(find.text('停在结尾'), findsOneWidget);
+      await toggle(tester, 'ios-playback-auto-mark-watched');
+      await choose(
+        tester,
+        'ios-playback-watched-threshold',
+        'ios-playback-choice-watched-threshold-80',
+      );
+      expect(find.text('80%'), findsOneWidget);
+      await toggle(tester, 'ios-playback-remember-position');
+      await choose(
+        tester,
+        'ios-playback-default-rate',
+        'ios-playback-choice-default-rate-1.25',
+      );
+      expect(find.text('1.25x'), findsOneWidget);
+      await toggle(tester, 'ios-playback-remember-rate');
+      await toggle(tester, 'ios-playback-loop-current');
+      await choose(
+        tester,
+        'ios-playback-marker-skip',
+        'ios-playback-choice-marker-skip-automatic',
+      );
+      expect(find.text('自动跳过'), findsOneWidget);
+      await toggle(tester, 'ios-playback-pitch-correction');
+      await choose(
+        tester,
+        'ios-playback-subtitle-color',
+        'ios-playback-choice-subtitle-color-yellow',
+      );
+      expect(find.text('黄色'), findsOneWidget);
+      await toggle(tester, 'ios-playback-subtitle-bold');
+      await tapKey(tester, 'ios-playback-subtitle-border-plus');
+      await tapKey(tester, 'ios-playback-subtitle-border-plus');
+      await readPreferences(tester);
+      expect(find.text('4.0'), findsOneWidget);
+      await tapKey(tester, 'ios-playback-subtitle-background-plus');
+      await readPreferences(tester);
+      expect(find.text('5%'), findsOneWidget);
+      await choose(
+        tester,
+        'ios-playback-subtitle-language',
+        'ios-playback-choice-subtitle-language-en',
+      );
+      expect(find.text('English'), findsOneWidget);
+
+      final options = await tester.runAsync(() => preferences.options);
+      expect(options!.defaultRate, 1.25);
+      expect(options.autoMarkWatched, isFalse);
+      expect(options.watchedThreshold, .8);
+      expect(options.rememberPosition, isFalse);
+      expect(options.rememberRate, isFalse);
+      expect(options.pitchCorrection, isFalse);
+      expect(
+        await tester.runAsync(() => preferences.endAction),
+        VideoEndAction.holdLastFrame,
+      );
+      expect(
+        await tester.runAsync(() => preferences.markerSkipBehavior),
+        VideoMarkerSkipBehavior.automatic,
+      );
+      expect(await tester.runAsync(() => preferences.loopCurrentItem), isTrue);
+      final style = await tester.runAsync(() => preferences.subtitleStyle);
+      expect(style!.colorPreset, VideoSubtitleColorPreset.yellow);
+      expect(style.bold, isTrue);
+      expect(style.borderSize, 4);
+      expect(style.backgroundOpacity, .05);
+      expect(await tester.runAsync(() => preferences.subtitleLanguage), 'en');
+    },
+  );
+}

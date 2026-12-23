@@ -71,6 +71,31 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
+    final playbackEntry = find.byKey(const ValueKey('ios-settings-playback'));
+    await waitFor(
+      'global playback settings entry',
+      () => playbackEntry.evaluate().isNotEmpty,
+    );
+    await tester.ensureVisible(playbackEntry);
+    await settle();
+    await tester.tap(playbackEntry);
+    await waitFor(
+      'global playback settings',
+      () => find
+          .byKey(const ValueKey('ios-playback-end-action'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(450);
+    await shot('playback-settings-light');
+    await tapKey('ios-playback-settings-back');
+    await waitFor(
+      'settings tab restored',
+      () => find
+          .byKey(const ValueKey('ios-appearance-system'))
+          .evaluate()
+          .isNotEmpty,
+    );
     await tapKey('ios-appearance-system');
     await tapKey('ios-tab-home');
     await waitFor('home tab', () => find.text('首页').evaluate().isNotEmpty);

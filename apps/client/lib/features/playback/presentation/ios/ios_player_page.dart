@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Brightness, Colors, LinearGradient;
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../domain/media_source.dart';
+import '../../../../platform/ios_orientation.dart';
 import '../../../../player/video_engine.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
@@ -16,7 +18,10 @@ import '../../application/playback_providers.dart';
 import '../../application/playback_session.dart';
 import 'ios_pip_overlay.dart';
 import 'ios_playback_request.dart';
+import 'ios_player_media_popovers.dart';
 import 'ios_player_panels.dart';
+import 'ios_player_popovers.dart';
+import 'ios_player_episode_rail.dart';
 import 'ios_player_save_dialog.dart';
 
 export 'ios_playback_request.dart';
@@ -148,12 +153,21 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
   Offset? _doubleTapOffset;
   bool _wasPlaying = false;
   bool _wasLoading = false;
+  bool _episodeRailOpen = false;
   int _closeRequestsSeen = 0;
   int _lastRenderedSecond = -1;
+  double _lastRenderedRate = 1;
+  final _chaptersAnchorKey = GlobalKey();
+  final _displayModeAnchorKey = GlobalKey();
+  final _speedAnchorKey = GlobalKey();
+  final _audioAnchorKey = GlobalKey();
+  final _subtitlesAnchorKey = GlobalKey();
+  final _settingsAnchorKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
+    unawaited(allowIosPlayerRotation());
     ref.read(iosPipControllerProvider.notifier).clear();
     _backend = widget.backend ?? ref.read(iosPlaybackBackendProvider);
     _checkpointSub = _backend.checkpointChanges.listen(_onCheckpoint);
@@ -177,6 +191,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     if (!_closedByPage) {
       unawaited(_backend.close());
     }
+    unawaited(lockIosPortrait());
     super.dispose();
   }
 
@@ -234,6 +249,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       _wasPlaying = next?.clock.playing ?? false;
       _wasLoading = next?.loading ?? false;
       _lastRenderedSecond = -1;
+      _lastRenderedRate = next?.clock.rate ?? 1;
     }
     if (mounted) {
       setState(() {});
@@ -280,6 +296,12 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     final second = session.clock.position.inSeconds;
     if (second != _lastRenderedSecond) {
       _lastRenderedSecond = second;
+      setState(() {});
+      return;
+    }
+    final rate = session.clock.rate;
+    if ((rate - _lastRenderedRate).abs() > .001) {
+      _lastRenderedRate = rate;
       setState(() {});
     }
   }
@@ -421,13 +443,120 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     navigator.pop();
   }
 
-  Future<void> _openPanel(IosPlayerPanelKind kind) async {
+  Future<void> _openAudioPopover() async {
     final session = _session;
     if (_locked || session == null) return;
     _hideTimer?.cancel();
     _showControls(autoHide: false);
-    await showIosPlayerPanel(context, kind: kind, session: session);
+    await showIosAudioPopover(
+      context: context,
+      anchorKey: _audioAnchorKey,
+      session: session,
+    );
+    if (!mounted) return;
+    if (!_locked) _showControls();
+  }
+
+  Future<void> _openSubtitlesPopover() async {
+    final session = _session;
+    if (_locked || session == null) return;
+    _hideTimer?.cancel();
+    _showControls(autoHide: false);
+    await showIosSubtitlesPopover(
+      context: context,
+      anchorKey: _subtitlesAnchorKey,
+      session: session,
+    );
+    if (!mounted) return;
+    if (!_locked) _showControls();
+  }
+
+  Future<void> _openSettingsPopover() async {
+    final session = _session;
+    if (_locked || session == null) return;
+    _hideTimer?.cancel();
+    _showControls(autoHide: false);
+    await showIosSettingsPopover(
+      context: context,
+      anchorKey: _settingsAnchorKey,
+      session: session,
+    );
+    if (!mounted) return;
+    if (!_locked) _showControls();
+  }
+
+  Future<void> _openChapters() async {
+    final session = _session;
+    if (_locked || session == null) return;
+    _hideTimer?.cancel();
+    _showControls(autoHide: false);
+    await showIosChaptersPopover(
+      context: context,
+      anchorKey: _chaptersAnchorKey,
+      session: session,
+    );
     if (mounted && !_locked) _showControls();
+  }
+
+  Future<void> _openDisplayMode() async {
+    final session = _session;
+    if (_locked || session == null) return;
+    _hideTimer?.cancel();
+    _showControls(autoHide: false);
+    await showIosDisplayModePopover(
+      context: context,
+      anchorKey: _displayModeAnchorKey,
+      session: session,
+    );
+    if (mounted && !_locked) _showControls();
+  }
+
+  Future<void> _openSpeedPopover() async {
+    final session = _session;
+    if (_locked || session == null) return;
+    _hideTimer?.cancel();
+    _showControls(autoHide: false);
+    await showIosSpeedPopover(
+      context: context,
+      anchorKey: _speedAnchorKey,
+      session: session,
+    );
+    if (!mounted) return;
+    if (!_locked) setState(() {});
+    if (!_locked) _showControls();
+  }
+
+  void _openEpisodeRail() {
+    final session = _session;
+    if (_locked || _closing || session == null) return;
+    _hideTimer?.cancel();
+    _hudTimer?.cancel();
+    setState(() {
+      _episodeRailOpen = true;
+      _controlsVisible = false;
+    });
+  }
+
+  void _closeEpisodeRail({bool revealControls = true}) {
+    if (!_episodeRailOpen) return;
+    setState(() => _episodeRailOpen = false);
+    if (revealControls && mounted && !_locked) _showControls();
+  }
+
+  Future<void> _selectDirectoryItem(IndexedMedia item) async {
+    final session = _session;
+    if (session == null || _closing) return;
+    final same = session.item?.identity == item.identity;
+    setState(() => _episodeRailOpen = false);
+    if (!same) await session.open(item.identity);
+    if (!mounted) return;
+    if (!same && _session?.item?.identity == item.identity) {
+      _showHud(
+        iosDirectoryPrimaryLabel(item),
+        detail: iosDirectorySecondaryLabel(item),
+      );
+    }
+    _showControls();
   }
 
   void _onDoubleTap() {
@@ -717,14 +846,21 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
         errorText == null && (_starting || session == null || session.loading);
     final controlsShown =
         !_locked &&
+        !_episodeRailOpen &&
         errorText == null &&
         (_controlsVisible ||
             session == null ||
             !session.clock.playing ||
             loading);
+    final directoryItems = session == null
+        ? const <IndexedMedia>[]
+        : iosEpisodeDirectoryItems(session);
     final title = _displayTitle(session);
     final subtitle = _displaySubtitle(session);
     final nextItem = _nextItem(session);
+    final viewPadding = MediaQuery.paddingOf(context);
+    final landscape =
+        MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
     final remoteMedia =
         session?.item?.remote != null || (session?.httpStream ?? false);
     final localFile = session?.filePath != null;
@@ -743,7 +879,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       required IconData icon,
       required String label,
       required VoidCallback? onPressed,
-      double size = 40,
+      double size = 42,
       double iconSize = 20,
     }) => Semantics(
       button: true,
@@ -753,16 +889,21 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
         padding: EdgeInsets.zero,
         minimumSize: Size.square(size),
         onPressed: onPressed,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: const Color(0x66000000),
-            shape: BoxShape.circle,
-            border: Border.all(color: const Color(0x40FFFFFF), width: .7),
+        child: ClipOval(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                color: const Color(0x66131518),
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0x3DFFFFFF), width: .8),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: iconSize, color: Colors.white),
+            ),
           ),
-          alignment: Alignment.center,
-          child: Icon(icon, size: iconSize, color: Colors.white),
         ),
       ),
     );
@@ -773,30 +914,31 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       right: 0,
       child: Container(
         padding: EdgeInsets.fromLTRB(
-          12,
-          MediaQuery.paddingOf(context).top + 6,
-          12,
-          12,
+          12 + viewPadding.left,
+          viewPadding.top + (landscape ? 4 : 6),
+          12 + viewPadding.right,
+          14,
         ),
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0xB3000000), Color(0x00000000)],
+            colors: [Color(0xCC000000), Color(0x66000000), Color(0x00000000)],
+            stops: [0, .58, 1],
           ),
         ),
         child: Row(
           children: [
             glassButton(
               key: const ValueKey('ios-player-back'),
-              icon: CupertinoIcons.chevron_back,
-              label: '返回',
+              icon: CupertinoIcons.xmark,
+              label: '关闭播放器',
               onPressed: _closing ? null : () => unawaited(_requestClose()),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
@@ -804,11 +946,20 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                     key: const ValueKey('ios-player-title'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 16,
+                      fontSize: 16.5,
                       height: 1.2,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.2,
+                      shadows: [
+                        Shadow(
+                          color: Color(0x66000000),
+                          blurRadius: 8,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
                     ),
                   ),
                   if (subtitle != null && subtitle.trim().isNotEmpty) ...[
@@ -818,100 +969,167 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                       key: const ValueKey('ios-player-subtitle'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: .78),
-                        fontSize: 12.5,
+                        color: Colors.white.withValues(alpha: .74),
+                        fontSize: 12,
                         height: 1.2,
-                        fontWeight: FontWeight.w400,
+                        fontWeight: FontWeight.w500,
+                        shadows: const [
+                          Shadow(
+                            color: Color(0x59000000),
+                            blurRadius: 6,
+                            offset: Offset(0, 1),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            if (nextItem != null) ...[
-              glassButton(
-                key: const ValueKey('ios-player-next'),
-                icon: CupertinoIcons.forward_end,
-                label: _nextActionLabel(session),
-                onPressed: _closing || !_ready(session)
+            const SizedBox(width: 10),
+            SizedBox(
+              key: _chaptersAnchorKey,
+              child: glassButton(
+                key: const ValueKey('ios-player-chapters'),
+                icon: CupertinoIcons.book,
+                label: '章节',
+                onPressed: session == null
                     ? null
-                    : () => unawaited(_playNext()),
+                    : () => unawaited(_openChapters()),
               ),
-              const SizedBox(width: 8),
-            ],
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              key: _displayModeAnchorKey,
+              child: glassButton(
+                key: const ValueKey('ios-player-display'),
+                icon: CupertinoIcons.rectangle_arrow_up_right_arrow_down_left,
+                label: '画面比例与显示模式',
+                onPressed: session == null
+                    ? null
+                    : () => unawaited(_openDisplayMode()),
+              ),
+            ),
+            const SizedBox(width: 8),
             glassButton(
-              key: const ValueKey('ios-player-lock'),
-              icon: CupertinoIcons.lock_open,
-              label: '锁定控制栏',
-              onPressed: _toggleLock,
+              key: const ValueKey('ios-player-pip'),
+              icon: CupertinoIcons.rectangle_on_rectangle,
+              label: '画中画',
+              onPressed: _enterPip,
             ),
           ],
         ),
       ),
     );
 
-    Widget centerControls() => Center(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          glassButton(
-            key: const ValueKey('ios-player-back10'),
-            icon: CupertinoIcons.gobackward_10,
-            label: '快退 10 秒',
-            size: 48,
-            iconSize: 26,
-            onPressed: _locked
-                ? null
-                : () => unawaited(
-                    _seekRelative(const Duration(seconds: -10), label: '-10 秒'),
+    Widget centerControls() {
+      final playing = session?.clock.playing ?? false;
+      return Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Keep the play button at the exact screen center when the
+            // optional next-episode button extends the row to the right.
+            if (nextItem != null) const SizedBox(width: 52),
+            glassButton(
+              key: const ValueKey('ios-player-back10'),
+              icon: CupertinoIcons.gobackward_10,
+              label: '快退 10 秒',
+              size: 50,
+              iconSize: 25,
+              onPressed: _locked
+                  ? null
+                  : () => unawaited(
+                      _seekRelative(
+                        const Duration(seconds: -10),
+                        label: '-10 秒',
+                      ),
+                    ),
+            ),
+            SizedBox(width: landscape ? 30 : 26),
+            Semantics(
+              button: true,
+              label: playing ? '暂停' : '播放',
+              child: CupertinoButton(
+                key: const ValueKey('ios-player-play-pause'),
+                padding: EdgeInsets.zero,
+                minimumSize: const Size.square(72),
+                onPressed: _closing ? null : _togglePlayPause,
+                child: Container(
+                  width: 72,
+                  height: 72,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF7F5EF),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Color(0x59000000),
+                        blurRadius: 22,
+                        offset: Offset(0, 8),
+                      ),
+                    ],
                   ),
-          ),
-          const SizedBox(width: 26),
-          Semantics(
-            button: true,
-            label: (session?.clock.playing ?? false) ? '暂停' : '播放',
-            child: CupertinoButton(
-              key: const ValueKey('ios-player-play-pause'),
-              padding: EdgeInsets.zero,
-              minimumSize: const Size.square(68),
-              onPressed: _closing ? null : _togglePlayPause,
-              child: Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  color: const Color(0x73000000),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0x52FFFFFF), width: .8),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  (session?.clock.playing ?? false)
-                      ? CupertinoIcons.pause_fill
-                      : CupertinoIcons.play_fill,
-                  size: 36,
-                  color: Colors.white,
+                  alignment: Alignment.center,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 160),
+                    switchInCurve: Curves.easeOut,
+                    switchOutCurve: Curves.easeIn,
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: .82,
+                          end: 1,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: Icon(
+                      playing
+                          ? CupertinoIcons.pause_fill
+                          : CupertinoIcons.play_fill,
+                      key: ValueKey(playing),
+                      size: 34,
+                      color: const Color(0xFF141416),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 26),
-          glassButton(
-            key: const ValueKey('ios-player-forward10'),
-            icon: CupertinoIcons.goforward_10,
-            label: '快进 10 秒',
-            size: 48,
-            iconSize: 26,
-            onPressed: _locked
-                ? null
-                : () => unawaited(
-                    _seekRelative(const Duration(seconds: 10), label: '+10 秒'),
-                  ),
-          ),
-        ],
-      ),
-    );
+            SizedBox(width: landscape ? 30 : 26),
+            glassButton(
+              key: const ValueKey('ios-player-forward10'),
+              icon: CupertinoIcons.goforward_10,
+              label: '快进 10 秒',
+              size: 50,
+              iconSize: 25,
+              onPressed: _locked
+                  ? null
+                  : () => unawaited(
+                      _seekRelative(
+                        const Duration(seconds: 10),
+                        label: '+10 秒',
+                      ),
+                    ),
+            ),
+            if (nextItem != null) ...[
+              const SizedBox(width: 10),
+              glassButton(
+                key: const ValueKey('ios-player-next'),
+                icon: CupertinoIcons.forward_end,
+                label: _nextActionLabel(session),
+                size: 42,
+                onPressed: _closing || !_ready(session)
+                    ? null
+                    : () => unawaited(_playNext()),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
 
     Widget progressBar(PlaybackSession session) {
       final duration = session.clock.duration;
@@ -951,14 +1169,14 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
               unawaited(_commitProgressSeek(session, cancel: true));
             },
             child: SizedBox(
-              height: 30,
+              height: 32,
               child: Stack(
                 alignment: Alignment.centerLeft,
                 children: [
                   Container(
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: .28),
+                      color: Colors.white.withValues(alpha: .24),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -968,24 +1186,32 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                       key: const ValueKey('ios-player-progress-fill'),
                       height: 4,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: .95),
+                        color: iosPlayerAccent,
                         borderRadius: BorderRadius.circular(2),
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x66E3A84B), blurRadius: 6),
+                        ],
                       ),
                     ),
                   ),
                   if (durationMs > 0)
                     Align(
                       alignment: Alignment(-1 + fraction * 2, 0),
-                      child: Container(
-                        width: 12,
-                        height: 12,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 120),
+                        width: _progressDragging || _seekPreview != null
+                            ? 18
+                            : 13,
+                        height: _progressDragging || _seekPreview != null
+                            ? 18
+                            : 13,
                         decoration: const BoxDecoration(
                           color: Colors.white,
                           shape: BoxShape.circle,
                           boxShadow: [
                             BoxShadow(
-                              color: Color(0x55000000),
-                              blurRadius: 6,
+                              color: Color(0x80000000),
+                              blurRadius: 8,
                               offset: Offset(0, 2),
                             ),
                           ],
@@ -1006,115 +1232,134 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       bottom: 0,
       child: Container(
         padding: EdgeInsets.fromLTRB(
-          16,
-          26,
-          16,
-          MediaQuery.paddingOf(context).bottom + 10,
+          16 + viewPadding.left,
+          landscape ? 18 : 32,
+          16 + viewPadding.right,
+          viewPadding.bottom + (landscape ? 8 : 12),
         ),
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x00000000), Color(0xCC000000)],
+            colors: [Color(0x00000000), Color(0x80000000), Color(0xD9000000)],
+            stops: [0, .52, 1],
           ),
         ),
         child: session == null
             ? const SizedBox(height: 44)
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  progressBar(session),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Text(
-                        _formatPlayerTime(
-                          _seekPreview ?? session.clock.position,
-                        ),
-                        key: const ValueKey('ios-player-position'),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        _formatPlayerTime(session.clock.duration),
-                        key: const ValueKey('ios-player-duration'),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: .78),
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        _IosPlayerPanelButton(
-                          key: const ValueKey('ios-player-audio'),
-                          icon: CupertinoIcons.music_note,
-                          label: '音轨',
-                          onTap: () =>
-                              unawaited(_openPanel(IosPlayerPanelKind.audio)),
-                        ),
-                        const SizedBox(width: 8),
-                        _IosPlayerPanelButton(
-                          key: const ValueKey('ios-player-subtitles'),
-                          icon: CupertinoIcons.captions_bubble,
-                          label: '字幕',
-                          onTap: () => unawaited(
-                            _openPanel(IosPlayerPanelKind.subtitles),
+                        progressBar(session),
+                        const SizedBox(height: 1),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Row(
+                            children: [
+                              Text(
+                                _formatPlayerTime(
+                                  _seekPreview ?? session.clock.position,
+                                ),
+                                key: const ValueKey('ios-player-position'),
+                                style: TextStyle(
+                                  color: _seekPreview == null
+                                      ? Colors.white
+                                      : iosPlayerAccent,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                _formatPlayerTime(session.clock.duration),
+                                key: const ValueKey('ios-player-duration'),
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: .62),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        _IosPlayerPanelButton(
-                          key: const ValueKey('ios-player-speed'),
-                          icon: CupertinoIcons.speedometer,
-                          label: '倍速',
-                          onTap: () =>
-                              unawaited(_openPanel(IosPlayerPanelKind.speed)),
-                        ),
-                        if (session.qualityOptions.length > 1) ...[
-                          const SizedBox(width: 8),
-                          _IosPlayerPanelButton(
-                            key: const ValueKey('ios-player-quality'),
-                            icon: CupertinoIcons.tv,
-                            label: '清晰度',
-                            onTap: () => unawaited(
-                              _openPanel(IosPlayerPanelKind.quality),
+                        SizedBox(height: landscape ? 8 : 12),
+                        Row(
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (directoryItems.length > 1) ...[
+                                  _IosPlayerDirectoryButton(
+                                    active: _episodeRailOpen,
+                                    onTap: _episodeRailOpen
+                                        ? () => _closeEpisodeRail()
+                                        : _openEpisodeRail,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                SizedBox(
+                                  key: _speedAnchorKey,
+                                  child: _IosPlayerSpeedButton(
+                                    rate: session.clock.rate,
+                                    onTap: () => unawaited(_openSpeedPopover()),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                        ],
-                        const SizedBox(width: 8),
-                        _IosPlayerPanelButton(
-                          key: const ValueKey('ios-player-stats'),
-                          icon: CupertinoIcons.chart_bar,
-                          label: '统计',
-                          onTap: () =>
-                              unawaited(_openPanel(IosPlayerPanelKind.stats)),
+                            const Spacer(),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  key: _subtitlesAnchorKey,
+                                  child: _IosPlayerRightIconButton(
+                                    key: const ValueKey('ios-player-subtitles'),
+                                    icon: CupertinoIcons.chat_bubble_text,
+                                    label: '字幕',
+                                    onTap: () =>
+                                        unawaited(_openSubtitlesPopover()),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                SizedBox(
+                                  key: _audioAnchorKey,
+                                  child: _IosPlayerRightIconButton(
+                                    key: const ValueKey('ios-player-audio'),
+                                    icon: CupertinoIcons.waveform,
+                                    label: '音频',
+                                    onTap: () => unawaited(_openAudioPopover()),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                SizedBox(
+                                  key: _settingsAnchorKey,
+                                  child: _IosPlayerRightIconButton(
+                                    key: const ValueKey('ios-player-settings'),
+                                    icon: CupertinoIcons.gear_alt,
+                                    label: '更多设置',
+                                    onTap: () =>
+                                        unawaited(_openSettingsPopover()),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                        if (!_locked) ...[
-                          const SizedBox(width: 8),
-                          _IosPlayerPanelButton(
-                            key: const ValueKey('ios-player-pip'),
-                            icon: CupertinoIcons.rectangle_on_rectangle,
-                            label: '画中画',
-                            onTap: _enterPip,
-                          ),
-                        ],
                       ],
                     ),
                   ),
-                ],
+                ),
               ),
       ),
     );
@@ -1123,12 +1368,19 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       child: Center(
         child: Container(
           key: const ValueKey('ios-player-hud'),
-          constraints: const BoxConstraints(minWidth: 130),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          constraints: const BoxConstraints(minWidth: 132),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           decoration: BoxDecoration(
-            color: const Color(0xCC141414),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0x33FFFFFF), width: .7),
+            color: const Color(0xD916171A),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0x38FFFFFF), width: .8),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x59000000),
+                blurRadius: 22,
+                offset: Offset(0, 8),
+              ),
+            ],
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1140,7 +1392,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                   color: Colors.white,
                   fontSize: 19,
                   height: 1.2,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
@@ -1165,12 +1417,12 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                     child: SizedBox(
                       height: 4,
                       child: ColoredBox(
-                        color: Colors.white.withValues(alpha: .25),
+                        color: Colors.white.withValues(alpha: .22),
                         child: Align(
                           alignment: Alignment.centerLeft,
                           child: FractionallySizedBox(
                             widthFactor: _hudProgress!.clamp(0.0, 1.0),
-                            child: const ColoredBox(color: Colors.white),
+                            child: const ColoredBox(color: iosPlayerAccent),
                           ),
                         ),
                       ),
@@ -1285,7 +1537,12 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) unawaited(_requestClose());
+          if (didPop) return;
+          if (_episodeRailOpen) {
+            _closeEpisodeRail();
+            return;
+          }
+          unawaited(_requestClose());
         },
         child: CupertinoPageScaffold(
           key: const ValueKey('ios-player-page'),
@@ -1347,28 +1604,69 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                           topBar(),
                           centerControls(),
                           bottomBar(session),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                left: viewPadding.left + 12,
+                              ),
+                              child: glassButton(
+                                key: const ValueKey('ios-player-lock'),
+                                icon: CupertinoIcons.lock_open,
+                                label: '锁定控制栏',
+                                onPressed: _toggleLock,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
                   ),
                 ),
+              if (_episodeRailOpen &&
+                  !_locked &&
+                  errorText == null &&
+                  session != null &&
+                  directoryItems.length > 1)
+                Positioned.fill(
+                  child: Stack(
+                    children: [
+                      GestureDetector(
+                        key: const ValueKey('ios-player-episode-rail-backdrop'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _closeEpisodeRail,
+                      ),
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: IosPlayerEpisodeRail(
+                          items: directoryItems,
+                          currentIdentity: session.item?.identity,
+                          onSelect: (item) =>
+                              unawaited(_selectDirectoryItem(item)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (_locked)
-                Positioned(
-                  left: 16,
-                  top: MediaQuery.paddingOf(context).top + 12,
-                  child: glassButton(
-                    key: const ValueKey('ios-player-unlock'),
-                    icon: CupertinoIcons.lock,
-                    label: '解锁控制栏',
-                    size: 40,
-                    iconSize: 19,
-                    onPressed: _toggleLock,
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: EdgeInsets.only(left: viewPadding.left + 12),
+                    child: glassButton(
+                      key: const ValueKey('ios-player-unlock'),
+                      icon: CupertinoIcons.lock,
+                      label: '解锁控制栏',
+                      size: 42,
+                      iconSize: 19,
+                      onPressed: _toggleLock,
+                    ),
                   ),
                 ),
               if (session != null)
                 Positioned(
-                  top: MediaQuery.paddingOf(context).top + 54,
-                  right: 14,
+                  top: viewPadding.top + 54,
+                  right: viewPadding.right + 14,
                   child: IgnorePointer(
                     child: ValueListenableBuilder<VideoClock>(
                       valueListenable: session.timeline,
@@ -1419,8 +1717,8 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
   }
 }
 
-class _IosPlayerPanelButton extends StatelessWidget {
-  const _IosPlayerPanelButton({
+class _IosPlayerRightIconButton extends StatelessWidget {
+  const _IosPlayerRightIconButton({
     required this.icon,
     required this.label,
     required this.onTap,
@@ -1437,32 +1735,76 @@ class _IosPlayerPanelButton extends StatelessWidget {
     label: label,
     child: CupertinoButton(
       padding: EdgeInsets.zero,
-      minimumSize: const Size(0, 32),
+      minimumSize: const Size.square(48),
       onPressed: onTap,
-      child: Container(
-        height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 11),
-        decoration: BoxDecoration(
-          color: const Color(0x4D000000),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0x33FFFFFF), width: .7),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: Colors.white),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                height: 1.1,
-              ),
+      child: Icon(icon, size: 24, color: Colors.white.withValues(alpha: .94)),
+    ),
+  );
+}
+
+class _IosPlayerSpeedButton extends StatelessWidget {
+  const _IosPlayerSpeedButton({required this.rate, required this.onTap});
+
+  final double rate;
+  final VoidCallback onTap;
+
+  static String formatCompactRate(double rate) {
+    final formatted = formatIosPlaybackRate(rate);
+    return formatted.endsWith('.0x')
+        ? '${formatted.substring(0, formatted.length - 3)}x'
+        : formatted;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = formatCompactRate(rate);
+    final active = (rate - 1).abs() > .001;
+    return Semantics(
+      button: true,
+      label: '播放倍速 $label',
+      child: CupertinoButton(
+        key: const ValueKey('ios-player-speed'),
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(52, 48),
+        onPressed: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active ? iosPlayerAccent : Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              height: 1.1,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
-          ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _IosPlayerDirectoryButton extends StatelessWidget {
+  const _IosPlayerDirectoryButton({required this.active, required this.onTap});
+
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: '分集目录',
+    selected: active,
+    child: CupertinoButton(
+      key: const ValueKey('ios-player-episodes'),
+      padding: EdgeInsets.zero,
+      minimumSize: const Size.square(48),
+      onPressed: onTap,
+      child: Icon(
+        CupertinoIcons.list_bullet,
+        size: 26,
+        color: active ? iosPlayerAccent : Colors.white,
       ),
     ),
   );

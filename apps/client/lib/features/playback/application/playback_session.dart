@@ -83,6 +83,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     this.queueResolver,
     this.diagnostics,
     this.authorizeVault,
+    this.persistPlaybackAdjustments = true,
     Future<List<String>> Function()? subtitleFonts,
     VideoPreviewGenerator? previewGenerator,
     VideoScreenshotStore? screenshotStore,
@@ -97,6 +98,13 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
        _onlineService = onlineSubtitleService ?? OnlineSubtitleService(),
        _providedOnlineSettings = onlineSubtitleSettings,
        _onlineStore = onlineSubtitleStore ?? OnlineSubtitleStore();
+
+  /// Whether player-surface adjustments are also written back to global
+  /// preferences. Desktop keeps the original behavior; iOS loads global
+  /// defaults on open and keeps player changes for the current playback only.
+  @override
+  final bool persistPlaybackAdjustments;
+
   final Future<bool> Function(MediaIdentity)? authorizeVault;
   bool _openingPrivate = false;
   bool _playingPrivate = false;
@@ -749,6 +757,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   late final _precision = PlaybackTimelineController(
     PlaybackMarkerRepository(sources.database),
     preferences,
+    persistSettings: persistPlaybackAdjustments,
   );
 
   /// Low-frequency chapter/bookmark/loop state. Observe separately from the
@@ -1604,7 +1613,9 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Future<void> setEndAction(VideoEndAction action) => _serialize(() async {
     if (_closed || _closing != null) return;
     try {
-      await preferences.rememberEndAction(action);
+      if (persistPlaybackAdjustments) {
+        await preferences.rememberEndAction(action);
+      }
       endAction = action;
       controlError = null;
     } catch (_) {
@@ -2249,7 +2260,9 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Future<void> volumeBoost(double value) => _controls(() async {
     final boost = value.isFinite ? value.clamp(1.0, 2.0) : 1.0;
     await engine!.setVolumeBoost(boost);
-    await preferences.rememberNumber('videoVolumeBoost', boost);
+    if (persistPlaybackAdjustments) {
+      await preferences.rememberNumber('videoVolumeBoost', boost);
+    }
   });
   Future<void> audioDevice(String name) => _controls(() async {
     if (name != 'auto' && !tracks.value.devices.any((d) => d.name == name)) {
