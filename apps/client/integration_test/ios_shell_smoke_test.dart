@@ -89,13 +89,20 @@ void main() {
     await settle(450);
     await shot('playback-settings-light');
     await tapKey('ios-playback-settings-back');
+    final settingsScroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-settings-scroll')),
+      matching: find.byType(Scrollable),
+    );
     await waitFor(
       'settings tab restored',
-      () => find
-          .byKey(const ValueKey('ios-appearance-system'))
-          .evaluate()
-          .isNotEmpty,
+      () => settingsScroll.evaluate().isNotEmpty,
     );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('ios-appearance-system')),
+      -220,
+      scrollable: settingsScroll.first,
+    );
+    await settle();
     await tapKey('ios-appearance-system');
     await tapKey('ios-tab-home');
     await waitFor('home tab', () => find.text('首页').evaluate().isNotEmpty);

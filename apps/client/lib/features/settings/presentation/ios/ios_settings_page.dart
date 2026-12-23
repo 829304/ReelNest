@@ -6,6 +6,9 @@ import 'package:go_router/go_router.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
+import '../../../home/application/ios_home_providers.dart';
+import '../../../home/domain/home_snapshot.dart';
+import '../../../home/presentation/ios/ios_home_navigation.dart';
 import '../../../ratings/presentation/ios_ratings_settings.dart';
 import '../../../sources/application/source_providers.dart';
 import '../../../sources/presentation/ios/ios_source_actions.dart';
@@ -20,6 +23,40 @@ import 'ios_playback_settings_page.dart';
 class IosSettingsPage extends ConsumerWidget {
   const IosSettingsPage({super.key});
 
+  void _openCollection(
+    BuildContext context,
+    WidgetRef ref,
+    HomeCollection collection,
+    String title,
+  ) {
+    final source = ref.read(iosActiveSourceProvider);
+    if (source == null) {
+      showCupertinoDialog<void>(
+        context: context,
+        builder: (dialogContext) => CupertinoAlertDialog(
+          title: const Text('尚未连接媒体服务器'),
+          content: const Text('添加并同步远程媒体服务器后，才能查看收藏与想看列表。'),
+          actions: [
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('好'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    context.push(
+      iosCollectionLocation(
+        sourceId: source.id,
+        collection: collection,
+        title: title,
+      ),
+      extra: IosCollectionArgs(sourceName: source.name),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = IosPalette.of(context);
@@ -29,6 +66,7 @@ class IosSettingsPage extends ConsumerWidget {
         (ref.watch(sourcesProvider).value ?? const <MediaSource>[])
             .where((source) => source.kind.isRemoteVideoSource)
             .length;
+    final activeSource = ref.watch(iosActiveSourceProvider);
     final sectionDecoration = BoxDecoration(
       color: p.card,
       borderRadius: BorderRadius.circular(16),
@@ -156,6 +194,58 @@ class IosSettingsPage extends ConsumerWidget {
                         color: p.tertiaryLabel,
                       ),
                       onTap: () => showIosAddServerFlow(context),
+                    ),
+                    CupertinoListTile(
+                      key: const ValueKey('ios-settings-favorites'),
+                      leading: Icon(
+                        CupertinoIcons.heart_fill,
+                        size: 22,
+                        color: p.accent,
+                      ),
+                      title: Text('收藏', style: IosText.callout(p)),
+                      subtitle: Text(
+                        activeSource == null
+                            ? '尚未选择媒体服务器'
+                            : '${activeSource.name} 中标记喜欢的内容',
+                        style: IosText.footnote(p),
+                      ),
+                      trailing: Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 16,
+                        color: p.tertiaryLabel,
+                      ),
+                      onTap: () => _openCollection(
+                        context,
+                        ref,
+                        HomeCollection.favorites,
+                        '收藏',
+                      ),
+                    ),
+                    CupertinoListTile(
+                      key: const ValueKey('ios-settings-watchlist'),
+                      leading: Icon(
+                        CupertinoIcons.bookmark_fill,
+                        size: 22,
+                        color: p.accent,
+                      ),
+                      title: Text('想看', style: IosText.callout(p)),
+                      subtitle: Text(
+                        activeSource == null
+                            ? '尚未选择媒体服务器'
+                            : '${activeSource.name} 中想看的影片',
+                        style: IosText.footnote(p),
+                      ),
+                      trailing: Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 16,
+                        color: p.tertiaryLabel,
+                      ),
+                      onTap: () => _openCollection(
+                        context,
+                        ref,
+                        HomeCollection.watchlist,
+                        '想看',
+                      ),
                     ),
                   ],
                 ),

@@ -26,9 +26,11 @@ import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
 import '../features/home/presentation/ios/ios_home_navigation.dart';
 import '../features/home/presentation/ios/ios_home_page.dart';
+import '../features/home/presentation/ios/ios_home_collection_page.dart';
 import '../features/home/presentation/ios/ios_media_detail_page.dart';
 import '../features/playback/presentation/ios/ios_player_page.dart';
 import '../features/sources/presentation/ios/ios_library_page.dart';
+import '../features/sources/presentation/ios/ios_media_browse_page.dart';
 import '../features/search/presentation/ios/ios_search_page.dart';
 import '../features/recent/presentation/ios/ios_recent_page.dart';
 import '../features/settings/presentation/ios/ios_settings_page.dart';
@@ -48,6 +50,8 @@ GoRouter createRouter({String initialLocation = '/', bool? ios}) {
       if (useIosRoutes) ...[
         _iosShellRoute(),
         _iosMediaPreviewRoute(),
+        _iosCollectionRoute(),
+        _iosBrowseRoute(),
         _iosPlayerRoute(),
       ] else
         _desktopShellRoute(),
@@ -73,6 +77,56 @@ GoRoute _iosMediaPreviewRoute() => GoRoute(
       video: extra,
       initialEpisodeId: episode == null || episode.isEmpty ? null : episode,
       initialSeasonNumber: season,
+    );
+  },
+);
+
+GoRoute _iosCollectionRoute() => GoRoute(
+  path: '/collection/:sourceId/:collection',
+  builder: (context, state) {
+    final sourceId = state.pathParameters['sourceId'] ?? '';
+    final collection = HomeCollection.values
+        .where((value) => value.name == state.pathParameters['collection'])
+        .firstOrNull;
+    if (sourceId.isEmpty || collection == null) {
+      return const Center(child: Text('内容列表地址无效'));
+    }
+    final extra = state.extra;
+    final args = extra is IosCollectionArgs ? extra : null;
+    final title = state.uri.queryParameters['title'];
+    return IosHomeCollectionPage(
+      key: state.pageKey,
+      sourceId: sourceId,
+      collection: collection,
+      title: title == null || title.isEmpty ? collection.title : title,
+      sourceName: args?.sourceName,
+      initialItems: args?.initialItems,
+    );
+  },
+);
+
+GoRoute _iosBrowseRoute() => GoRoute(
+  path: '/browse/:sourceId',
+  builder: (context, state) {
+    final sourceId = state.pathParameters['sourceId'] ?? '';
+    if (sourceId.isEmpty) {
+      return const Center(child: Text('媒体库地址无效'));
+    }
+    final query = state.uri.queryParameters;
+    final filter = LibraryWatchFilter.values
+        .where((value) => value.name == query['filter'])
+        .firstOrNull;
+    final sort = VideoLibrarySort.values
+        .where((value) => value.name == query['sort'])
+        .firstOrNull;
+    return IosMediaBrowsePage(
+      key: state.pageKey,
+      sourceId: sourceId,
+      initialLibraryId: query['library'],
+      title: query['title'],
+      initialFilter: filter,
+      initialSort: sort,
+      initialGenre: query['genre'],
     );
   },
 );

@@ -7,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/app/router.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/domain/playback_record.dart';
+import 'package:reelnest/domain/remote_media_metadata.dart';
+import 'package:reelnest/domain/video_library.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
@@ -75,6 +78,76 @@ class _EmptySearchHomeRepository extends HomeRepository {
     required String scope,
     required ScanCancellation cancellation,
   }) async => const [];
+}
+
+HomeVideo _shellVideo(
+  MediaSource source,
+  String id,
+  String title, {
+  String type = 'movie',
+  bool favorite = false,
+  bool watchlist = false,
+}) {
+  final identity = (sourceId: source.id, localId: id);
+  return HomeVideo(
+    source: source,
+    favorite: favorite,
+    entry: VideoLibraryEntry(
+      item: IndexedMedia(
+        identity: identity,
+        title: title,
+        type: type,
+        bytes: 1024,
+        modified: DateTime(2026, 1, 1),
+        remote: RemoteMediaMetadata(
+          externalId: id,
+          libraryId: type == 'tvShow' ? 'shows' : 'movies',
+          favorite: favorite,
+        ),
+      ),
+      record: PlaybackRecord(identity: identity),
+      createdAt: DateTime(2026, 1, 1),
+      watchlist: watchlist,
+    ),
+  );
+}
+
+class _FilterSearchHomeRepository extends HomeRepository {
+  _FilterSearchHomeRepository(super.sources, this.items);
+
+  final Map<String, List<HomeVideo>> items;
+
+  @override
+  Future<List<HomeVideo>> search(
+    String sourceId,
+    String query, {
+    required String scope,
+    required ScanCancellation cancellation,
+  }) async => query.contains('沙丘') ? items[sourceId] ?? const [] : const [];
+}
+
+class _PagedHomeRepository extends HomeRepository {
+  _PagedHomeRepository(super.sources, this.pages);
+
+  final Map<HomeCollection, List<HomeVideo>> pages;
+
+  @override
+  Future<HomeVideoPage> page(
+    String sourceId,
+    HomeCollection collection, {
+    int offset = 0,
+    int limit = 36,
+    double threshold = .9,
+  }) async {
+    final all = pages[collection] ?? const <HomeVideo>[];
+    final pageItems = all.skip(offset).take(limit).toList(growable: false);
+    final next = offset + pageItems.length;
+    return HomeVideoPage(
+      pageItems,
+      nextOffset: next,
+      hasMore: next < all.length,
+    );
+  }
 }
 
 MediaSource _remoteSource({
@@ -226,6 +299,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('ios-add-server')), findsOneWidget);
     expect(find.text('还没有媒体服务器'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-filter-button')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-library-search-field')),
+      findsNothing,
+    );
 
     await tester.tap(find.byKey(const ValueKey('ios-tab-recent')));
     await tester.pumpAndSettle();
@@ -354,6 +435,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('家庭 Emby'), findsOneWidget);
     expect(find.text('在线'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-filter-button')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-library-layout-button')),
+      findsNothing,
+    );
     expect(find.text('12 项 · 192.168.1.20:8096'), findsNothing);
     expect(find.textContaining('192.168.1.20:8096'), findsOneWidget);
 
@@ -443,6 +532,160 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('ios-search-clear-history')));
     await tester.pumpAndSettle();
     expect(find.text('最近搜索'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS search filters results by type and source', (tester) async {
+    final repository = memorySources();
+    addTearDown(repository.close);
+    final emby = _remoteSource();
+    final jellyfin = _remoteSource(
+      id: 'jellyfin-1',
+      name: '家庭 Jellyfin',
+      kind: MediaSourceKind.jellyfin,
+    );
+    final embyMovie = _shellVideo(emby, 'emby-movie', '沙丘');
+    final jellyfinSeries = _shellVideo(
+      jellyfin,
+      'jellyfin-series',
+      '沙丘：预言',
+      type: 'tvShow',
+    );
+    final home = _FilterSearchHomeRepository(repository, {
+      emby.id: [embyMovie],
+      jellyfin.id: [jellyfinSeries],
+    });
+    await _pumpIosApp(
+      tester,
+      repositoryOverride: repository,
+      sources: [emby, jellyfin],
+      homeRepository: home,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('ios-search-field')),
+      '沙丘',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-search-type-all')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-search-result-emby-1-emby-movie')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey('ios-search-result-jellyfin-1-jellyfin-series'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('ios-search-source-jellyfin-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-search-result-emby-1-emby-movie')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(
+        const ValueKey('ios-search-result-jellyfin-1-jellyfin-series'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('ios-search-type-movie')));
+    await tester.pumpAndSettle();
+    expect(find.text('当前筛选下没有匹配内容'), findsOneWidget);
+    await tester.tap(find.text('清除筛选'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-search-result-emby-1-emby-movie')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey('ios-search-result-jellyfin-1-jellyfin-series'),
+      ),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS settings opens favorites and watchlist collections', (
+    tester,
+  ) async {
+    final repository = memorySources();
+    addTearDown(repository.close);
+    final source = _remoteSource();
+    final favorite = _shellVideo(
+      source,
+      'movie-favorite',
+      '星际穿越',
+      favorite: true,
+    );
+    final watchlist = _shellVideo(
+      source,
+      'movie-watchlist',
+      '霸王别姬',
+      watchlist: true,
+    );
+    final home = _PagedHomeRepository(repository, {
+      HomeCollection.favorites: [favorite],
+      HomeCollection.watchlist: [watchlist],
+    });
+    await _pumpIosApp(
+      tester,
+      repositoryOverride: repository,
+      sources: [source],
+      homeRepository: home,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-settings')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-settings-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    final favorites = find.byKey(const ValueKey('ios-settings-favorites'));
+    await tester.scrollUntilVisible(favorites, 220, scrollable: scroll.first);
+    await tester.tap(favorites);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-collection-back')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-movie-favorite')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-collection-back')));
+    await tester.pumpAndSettle();
+
+    final watchList = find.byKey(const ValueKey('ios-settings-watchlist'));
+    await tester.scrollUntilVisible(watchList, 200, scrollable: scroll.first);
+    await tester.tap(watchList);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-collection-back')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-movie-watchlist')),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS settings collection entries explain missing server', (
+    tester,
+  ) async {
+    await _pumpIosApp(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-tab-settings')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-settings-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    final favorites = find.byKey(const ValueKey('ios-settings-favorites'));
+    await tester.scrollUntilVisible(favorites, 220, scrollable: scroll.first);
+    await tester.tap(favorites);
+    await tester.pumpAndSettle();
+    expect(find.text('尚未连接媒体服务器'), findsOneWidget);
+    await tester.tap(find.text('好'));
+    await tester.pumpAndSettle();
+    expect(find.text('尚未连接媒体服务器'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('iOS settings opens the global playback settings page', (

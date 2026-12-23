@@ -13,8 +13,8 @@ import 'ios_source_actions.dart';
 
 enum _IosSourceAction { sync, cancelSync, settings, reauthenticate, remove }
 
-/// 媒体库 tab: remote video servers only, with the iOS add-server entry and
-/// source management actions. Library browsing lives in P3.
+/// 媒体库 tab: add and manage remote media servers/libraries. Poster browsing
+/// and category lists live in home browse pages, not in this management tab.
 class IosLibraryPage extends ConsumerStatefulWidget {
   const IosLibraryPage({super.key});
 
@@ -168,8 +168,8 @@ class _IosLibraryPageState extends ConsumerState<IosLibraryPage>
     final reachable = ref.watch(sourceReachabilityProvider).value;
     final items = sources.value;
     final subtitle = items == null || items.isEmpty
-        ? 'Emby、Jellyfin 与 Plex'
-        : '${items.length} 个媒体服务器';
+        ? '添加与管理媒体服务器和媒体库'
+        : '${items.length} 个媒体服务器 · 管理媒体库';
 
     return IosPageScaffold(
       child: CustomScrollView(

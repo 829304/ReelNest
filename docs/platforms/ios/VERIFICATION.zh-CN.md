@@ -569,6 +569,57 @@
   - 模拟器（iPhone 16 Pro / iOS 27.2）实跑：`integration_test/ios_player_preview_test.dart` 通过并检查 `ios-player-audio-settings` 截图（音频轨道 + 折叠“音频设置”两行在 268×320 弹层内完整显示、箭头指向波形按钮）；`integration_test/ios_shell_smoke_test.dart` 通过并检查 `playback-settings-light` 截图（分组样式与亮色主题一致、无截断、返回后恢复“我的”页与底部 Dock）。
 - 未处理/后续：全局设置只在新打开播放会话时读取，不热更新当前正在播放或画中画中的会话；真机与真实 Emby 会话未针对本轮设置复验；字幕字体族选择与按钮显示开关未加入本轮范围。
 
+### 媒体库浏览闭环（2026-12-23）
+
+- 范围：补齐 iOS 首期明确要求的媒体库内容浏览，并收口首页查看全部、收藏/想看集中入口与搜索类型/来源筛选。
+- 媒体库 Tab（`ios_library_page.dart`）：
+  - 原来源卡片列表改为：顶部搜索框、来源胶囊切换（`ios-library-source-${id}`）、紧凑的当前来源状态/操作卡（保留 `ios-source-${id}`、在线状态、地址/条目数、进度条与 `ios-source-actions-${id}` 的全部来源操作）、库范围胶囊（多库时显示 `ios-library-scope-all` / `ios-library-scope-${libraryId}`）。
+  - 内容区三列自适应海报网格与列表视图切换（`ios-library-layout-button`，沿用 `IosHomePosterCard` 与 `LocalMediaArtwork` 占位图），卡片进入现有统一作品详情路由。
+  - 复用 `embyVideoSnapshotProvider`、`embyVideoResultsProvider`、`filterVideoLibrary` 的共享内容范围/筛选/排序规则；工具栏提供筛选（全部/正在观看/未观看/已观看/想看/喜欢）、题材、排序及倒序切换，选择结果保存到 `EmbyLibraryRepository.settings/saveSettings`；搜索与题材为本次浏览条件，不额外新增持久化字段。
+  - 支持服务端扫描中/失败/取消提示与重试、下架媒体库提示回退全部、空库/空筛选/未同步状态、读取或保存设置失败提示与下拉刷新。
+- 首页“查看全部”与集合页（`ios_home_navigation.dart`、`ios_home_collection_page.dart`、`router.dart`）：
+  - 各首页内容行新增右侧“查看全部”（`ios-home-row-more-${collection}`）；继续观看、最近播放、最近剧集等通过 `HomeRepository.page` 分页加载（36 条/页、触底加载），高分精选与剧集推荐使用当日推荐榜完整已排序列表。
+  - 新增 `/collection/:sourceId/:collection` 路由及完整列表页：海报网格、空/错误/加载状态、返回、点击进入详情；支持收藏/想看集合。
+- 收藏/想看入口（`ios_settings_page.dart`）：我的 → 媒体库分组新增“收藏”“想看”入口（`ios-settings-favorites`、`ios-settings-watchlist`），显示当前激活来源名称；无来源时给出提示对话框；有来源时进入对应集合页。
+- 搜索筛选（`ios_search_page.dart`）：
+  - 搜索结果区新增类型筛选（全部/电影/电视剧/动漫/纪录片/综艺/其他）与来源筛选（全部来源 + 远程来源）；切换后即时过滤分组结果和计数，空结果给出“清除筛选”，清空搜索词时重置筛选。
+  - 仍调用原有跨来源 `iosSearchProvider`，未改变检索/拼音匹配与来源范围；仅收窄展示结果并按来源筛掉对应错误提示。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - 新增 `test/ios_library_test.dart`（2 项）：验证网格/列表切换、来源与媒体库范围切换、库内搜索与空筛选清除、观看状态/题材/排序/倒序交互；验证 `EmbyLibraryRepository` 持久化筛选与排序。
+  - 扩展 `test/ios_home_test.dart`（+3 项）：验证首页“查看全部”进入集合页、分页加载第 2 页、推荐榜行使用当前推荐列表、进入详情并返回首页。
+  - 扩展 `test/ios_shell_test.dart`（+3 项）：验证收藏/想看设置入口与集合页、无来源提示对话框、搜索按类型/来源筛选和清除筛选。
+  - 全量 `flutter test` 1676 通过、48 跳过、0 失败。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：
+    - `integration_test/ios_home_preview_test.dart` 通过并新增截图/检查：`library-grid-light.png`、`library-filter-sheet-light.png`、`library-watchlist-light.png`、`library-shows-light.png`、`library-list-light.png`、`search-filters-light.png`（合成媒体库/目录数据，非真实服务器）。
+    - `integration_test/ios_shell_smoke_test.dart` 通过（调整返回设置页后先按滚动容器恢复可见性，验证空媒体库页与全局播放设置往返）。
+- 未处理/后续：真实 Emby/Jellyfin/Plex 的媒体库/目录接口与真实入库内容的网格滚动、分页与筛选反馈未做实机复验；当前内容浏览基于共享索引快照与共享结果提供器，未启用桌面新源的首屏渐进 `EmbyBrowseCursor`；来源添加/选库/重新认证仍复用共享桌面表单；缓存管理入口未纳入本轮；iPad 范围声明与真机验收仍未收口。
+
+### 页面职责纠正：首页内容浏览与“媒体库”管理（2026-12-23）
+
+- 背景：上一节把内容网格/筛选放进了底部“媒体库”Tab，与用户确认的 VidHub 参考职责不符。用户明确：“媒体库应该是设置媒体库、添加媒体库的地方；首页就是现在展示的媒体库”；确认底部仍保持 首页 / 媒体库 / 最近 / 我的 四个 Tab。
+- 内容浏览迁出“媒体库”Tab（`ios_media_browse_page.dart`）：
+  - 原内容浏览页重构为 `IosMediaBrowsePage`，作为独立页面由首页分类/文件夹/“查看全部”打开；保留原网格/列表、范围切换、库内搜索、筛选/题材/排序、空/错/同步状态和设置持久化键。
+  - 页面顶部改为标题+返回（`ios-browse-back`）+来源副标题与搜索框；不再包含来源管理操作、来源胶囊或添加服务器入口。
+  - 新增 `/browse/:sourceId` 路由与 `iosBrowseLocation`（支持 `library`、`title`、`filter`、`sort`、`genre` 初始参数）；初始筛选/排序覆盖仅首次载入生效，后续范围切换读取该范围已保存设置。
+- “媒体库”Tab 恢复为管理与添加（`ios_library_page.dart`）：
+  - 恢复服务器来源卡片列表：添加按钮 `ios-add-server`、来源卡片 `ios-source-${id}`、操作菜单 `ios-source-actions-${id}`（立即同步/取消同步、选库与同步策略、重新认证、移除服务器）、在线/离线/同步进度状态及错误重试。
+  - 标题副标题改为“添加与管理媒体服务器和媒体库”；页面不再包含内容网格、搜索框、筛选/排序/布局按钮（测试已断言这些键不存在）。
+- 首页内容浏览补齐（`ios_home_page.dart`、`ios_home_providers.dart`、`ios_home_navigation.dart`）：
+  - 新增 `iosHomeLibraryDataProvider`：基于共享快照与 `filterLibraryEntries`（`recentlyUpdated` 排序）生成当前来源“最近更新”与按已选媒体库分组的行（每行最多 12 项；非音乐库），不修改索引。
+  - 首页在继续观看后新增“我的媒体”横向文件夹卡片（`ios-home-library-folder-${libraryId}`，四宫格海报/占位图+库名），随后为“最近更新”（`ios-home-row-more-recent`）与各媒体库分类行（`ios-home-row-more-library-${libraryId}`）；卡片/行点击进入对应 `IosMediaBrowsePage`（保存的图片/筛选排序保持共享规则）。
+  - 保留原有继续观看、最近添加、高分精选、剧集推荐、最近播放行及其“查看全部”集合页；刷新会失效媒体库数据与当前快照。
+- 保留：搜索类型/来源筛选、“我的”收藏/想看入口、合集页分页与详情跳转；未新增底部 Tab。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - `test/ios_library_test.dart`（2 项）改为验证独立 `IosMediaBrowsePage` 的网格/列表、范围切换（修复 `_selectLibrary` 同步更新 `_libraryId`）、搜索、筛选/题材/排序持久化。
+  - `test/ios_home_test.dart` 新增“iOS home shows my media folders, recent and library rows”：验证首页“我的媒体”文件夹、最近更新/媒体库分类行、文件夹与分类行进入对应范围浏览页；全量 `flutter test` 1677 通过、48 跳过、0 失败。
+  - `test/ios_shell_test.dart` 补充断言媒体库 Tab 无内容筛选/布局/搜索控件；原有来源操作、搜索筛选、收藏/想看入口测试通过。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：
+    - `integration_test/ios_home_preview_test.dart` 通过；新增/更新截图：`home-content-light-media.png`、`library-folders-light.png`、`library-grid-light.png`、`library-filter-sheet-light.png`、`library-watchlist-light.png`、`library-shows-light.png`、`library-list-light.png`、`library-management-light.png`、`search-filters-light.png`（合成来源、快照与目录数据）。
+    - `integration_test/ios_shell_smoke_test.dart` 通过（空媒体库管理页、添加服务器 Flow、设置与播放设置往返）。
+- 未处理/后续：真实 Emby/Jellyfin/Plex 的媒体库目录、真实内容浏览/分类行性能与滚动、来源添加/选库/重新认证原生表单、真实服务器与真机未复验；首页分类行依赖已同步的 `remote_library_views` 与本地快照；截图 5 中“剧/集/风格/文件夹”顶部维度尚未全量实现（当前为库范围+观看状态/题材/排序）。
+
 ## 记录模板
 
 ```text

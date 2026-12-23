@@ -244,15 +244,11 @@ class _IosHomeHeroSlide extends ConsumerWidget {
     final artwork = remoteArtwork ?? coverArtwork;
     final rawLogo = ref
         .watch(
-          iosMovieLogoProvider((
-            identity: item.identity,
-            revision: revision,
-          )),
+          iosMovieLogoProvider((identity: item.identity, revision: revision)),
         )
         .value;
     final palette = artwork?.palette;
-    final logoBytes =
-        rawLogo != null && iosLogoContrasts(rawLogo, palette)
+    final logoBytes = rawLogo != null && iosLogoContrasts(rawLogo, palette)
         ? rawLogo.bytes
         : null;
     MediaRatings? externalRatings;
@@ -515,9 +511,7 @@ class _IosHeroDots extends StatelessWidget {
                     width: 6,
                     height: 6,
                     decoration: BoxDecoration(
-                      color: index == current
-                          ? activeColor
-                          : inactiveColor,
+                      color: index == current ? activeColor : inactiveColor,
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
@@ -838,12 +832,14 @@ class IosHomeRailHeader extends StatelessWidget {
   const IosHomeRailHeader({
     required this.title,
     this.subtitle,
+    this.action,
     this.topPadding = 20,
     super.key,
   });
 
   final String title;
   final String? subtitle;
+  final Widget? action;
   final double topPadding;
 
   @override
@@ -863,7 +859,9 @@ class IosHomeRailHeader extends StatelessWidget {
               ),
             ),
           ),
-          if (subtitle != null)
+          if (action != null)
+            action!
+          else if (subtitle != null)
             Text(
               subtitle!,
               style: IosText.footnote(p, color: p.secondaryLabel),

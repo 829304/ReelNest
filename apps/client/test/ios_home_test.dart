@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_detail.dart';
+import 'package:reelnest/api/remote_media_models.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/playback_record.dart';
@@ -19,6 +20,7 @@ import 'package:reelnest/features/home/application/ios_detail_artwork_providers.
 import 'package:reelnest/features/home/application/ios_detail_providers.dart';
 import 'package:reelnest/features/home/application/ios_home_providers.dart';
 import 'package:reelnest/features/home/application/ios_movie_work.dart';
+import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_recommendation.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/home/presentation/ios/ios_home_navigation.dart';
@@ -33,8 +35,10 @@ import 'package:reelnest/features/playback/data/player_preferences_repository.da
 import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
+import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
+import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/presentation/media_server_brand_mark.dart';
 import 'package:reelnest/features/updates/application/update_provider.dart';
@@ -251,6 +255,26 @@ Future<void> _pumpHome(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+class _PagedHomeRepository extends HomeRepository {
+  _PagedHomeRepository(super.sources, this.pages);
+
+  final Map<HomeCollection, List<HomeVideo>> pages;
+
+  @override
+  Future<HomeVideoPage> page(
+    String sourceId,
+    HomeCollection collection, {
+    int offset = 0,
+    int limit = 36,
+    double threshold = .9,
+  }) async {
+    final all = pages[collection] ?? const <HomeVideo>[];
+    final items = all.skip(offset).take(limit).toList(growable: false);
+    final next = offset + items.length;
+    return HomeVideoPage(items, nextOffset: next, hasMore: next < all.length);
+  }
 }
 
 void main() {
@@ -1581,6 +1605,312 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('ios-tab-home')));
     await tester.pumpAndSettle();
     expect(tester.state<ScrollableState>(scroll.first).position.pixels, 0);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS home shows my media folders, recent and library rows', (
+    tester,
+  ) async {
+    final source = _source();
+    final movie = _video(
+      source,
+      'movie-1',
+      '星际穿越',
+      rating: 9.2,
+      genres: const ['科幻'],
+      year: 2014,
+      updatedAt: DateTime(2026, 1, 4),
+    );
+    final movie2 = _video(
+      source,
+      'movie-2',
+      '霸王别姬',
+      rating: 9.6,
+      genres: const ['剧情'],
+      year: 1993,
+      updatedAt: DateTime(2026, 1, 3),
+    );
+    final series = _video(
+      source,
+      'series-1',
+      '漫长的季节',
+      type: 'tvShow',
+      rating: 9.4,
+      genres: const ['悬疑'],
+      year: 2023,
+      updatedAt: DateTime(2026, 1, 5),
+    );
+    final snapshot = EmbyVideoSnapshot(
+      source: source,
+      libraries: const [
+        EmbyLibrary(
+          id: 'library-movies',
+          name: '动画电影',
+          collectionType: 'movies',
+        ),
+        EmbyLibrary(
+          id: 'library-shows',
+          name: '国产剧',
+          collectionType: 'tvshows',
+        ),
+      ],
+      entries: [movie.entry, movie2.entry, series.entry],
+    );
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [movie]),
+      extraOverrides: [
+        embyVideoSnapshotProvider.overrideWith((ref, id) async => snapshot),
+        homeThresholdProvider.overrideWith((ref) async => .9),
+      ],
+    );
+    Future<void> waitUntil(bool Function() done) async {
+      for (var i = 0; i < 200; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 3)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+        if (done()) return;
+      }
+      fail('home library section condition was not met');
+    }
+
+    await waitUntil(
+      () => find
+          .byKey(const ValueKey('ios-home-library-folder-library-movies'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-home-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('ios-home-library-folder-library-movies')),
+      260,
+      scrollable: scroll.first,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-home-library-folder-library-shows')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('ios-home-library-folder-library-movies')),
+    );
+    await tester.pumpAndSettle();
+    await waitUntil(
+      () => find
+          .byKey(const ValueKey('ios-library-item-emby-1-movie-1'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.byKey(const ValueKey('ios-browse-back')), findsOneWidget);
+    expect(find.text('动画电影'), findsWidgets);
+    expect(
+      find.byKey(const ValueKey('ios-library-item-emby-1-series-1')),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-browse-back')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('ios-home-row-more-recent')),
+      260,
+      scrollable: scroll.first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('最近更新'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('ios-home-row-more-library-library-shows')),
+      260,
+      scrollable: scroll.first,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('ios-home-row-more-library-library-shows')),
+    );
+    await tester.pumpAndSettle();
+    await waitUntil(
+      () => find
+          .byKey(const ValueKey('ios-library-item-emby-1-series-1'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(find.text('国产剧'), findsWidgets);
+    expect(
+      find.byKey(const ValueKey('ios-library-item-emby-1-movie-1')),
+      findsNothing,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS home row 查看全部 opens a collection page and returns', (
+    tester,
+  ) async {
+    final source = _source();
+    final hero = _video(source, 'movie-1', '星际穿越', rating: 9.2);
+    final ep1 = _video(
+      source,
+      'episode-1',
+      '第一集',
+      type: 'episode',
+      seasonNumber: 1,
+      episodeNumber: 1,
+      progress: .4,
+      lastPlayedAt: DateTime(2026, 1, 4),
+    );
+    final ep2 = _video(
+      source,
+      'episode-2',
+      '第二集',
+      type: 'episode',
+      seasonNumber: 1,
+      episodeNumber: 2,
+      progress: .2,
+      lastPlayedAt: DateTime(2026, 1, 3),
+    );
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [hero]),
+      collections: {
+        HomeCollection.continueWatching: [ep1, ep2],
+      },
+      extraOverrides: [
+        homeRepositoryProvider.overrideWith(
+          (ref) => _PagedHomeRepository(ref.read(sourceRepositoryProvider), {
+            HomeCollection.continueWatching: [ep1, ep2],
+          }),
+        ),
+      ],
+    );
+    final more = find.byKey(
+      const ValueKey('ios-home-row-more-continueWatching'),
+    );
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-home-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(more, 260, scrollable: scroll.first);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-collection-back')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-episode-1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-episode-2')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-episode-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-detail-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-collection-back')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-collection-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-home-hero')), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS collection page loads the next page near the end', (
+    tester,
+  ) async {
+    final source = _source();
+    final hero = _video(source, 'movie-hero', '星际穿越', rating: 9.2);
+    final items = [
+      for (var i = 1; i <= 40; i++)
+        _video(
+          source,
+          'recent-$i',
+          '最近播放 $i',
+          year: 2000 + i,
+          progress: .3,
+          lastPlayedAt: DateTime(2026, 1, 1).add(Duration(hours: i)),
+        ),
+    ];
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [hero]),
+      collections: {HomeCollection.recentlyPlayed: items.take(12).toList()},
+      extraOverrides: [
+        homeRepositoryProvider.overrideWith(
+          (ref) => _PagedHomeRepository(ref.read(sourceRepositoryProvider), {
+            HomeCollection.recentlyPlayed: items,
+          }),
+        ),
+      ],
+    );
+    final more = find.byKey(const ValueKey('ios-home-row-more-recentlyPlayed'));
+    final homeScroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-home-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(more, 260, scrollable: homeScroll.first);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-recent-1')),
+      findsOneWidget,
+    );
+    final collectionScroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-collection-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-recent-40')),
+      500,
+      scrollable: collectionScroll.first,
+      maxScrolls: 80,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-recent-40')),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS recommendation row uses its scored list for 查看全部', (
+    tester,
+  ) async {
+    final source = _source();
+    final movie = _video(source, 'movie-1', '星际穿越', rating: 9.2);
+    final high1 = _video(source, 'movie-2', '霸王别姬', rating: 9.6);
+    final high2 = _video(source, 'movie-3', '黑暗骑士', rating: 9.0);
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [movie], highRated: [high1, high2]),
+      collections: {
+        HomeCollection.highRated: [high1, high2],
+      },
+    );
+    final more = find.byKey(const ValueKey('ios-home-row-more-highRated'));
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-home-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(more, 260, scrollable: scroll.first);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-collection-back')), findsOneWidget);
+    expect(find.text('家庭 Emby · 2 项'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-movie-2')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-collection-item-emby-1-movie-3')),
+      findsOneWidget,
+    );
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('iOS home keeps the connection onboarding when empty', (

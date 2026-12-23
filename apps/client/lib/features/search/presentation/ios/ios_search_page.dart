@@ -32,6 +32,8 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
   String _query = '';
+  String? _sourceFilterId;
+  HomeSearchGroup? _typeFilter;
   final List<String> _history = [];
 
   @override
@@ -43,7 +45,20 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
 
   void _setQuery(String value) {
     if (_query == value) return;
-    setState(() => _query = value);
+    setState(() {
+      _query = value;
+      if (value.trim().isEmpty) {
+        _sourceFilterId = null;
+        _typeFilter = null;
+      }
+    });
+  }
+
+  void _clearFilters() {
+    setState(() {
+      _sourceFilterId = null;
+      _typeFilter = null;
+    });
   }
 
   void _submit(String value) {
@@ -184,14 +199,34 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
     final key = (query: _query, scope: scope);
     final result = ref.watch(iosSearchProvider(key));
     final state = result.value ?? HomeSearchState(loading: result.isLoading);
-    final count = state.count;
+    final unfilteredCount = state.count;
+    final groups = <HomeSearchGroup, List<HomeVideo>>{};
+    for (final entry in state.groups.entries) {
+      if (_typeFilter != null && entry.key != _typeFilter) continue;
+      final items = _sourceFilterId == null
+          ? entry.value
+          : entry.value
+                .where(
+                  (video) => video.item.identity.sourceId == _sourceFilterId,
+                )
+                .toList(growable: false);
+      if (items.isNotEmpty) groups[entry.key] = items;
+    }
+    final count = groups.values.fold(0, (sum, items) => sum + items.length);
     final loading = result.isLoading || state.loading;
     final errors = [
-      ...state.errors.values,
+      for (final entry in state.errors.entries)
+        if (_sourceFilterId == null ||
+            entry.key == _sourceFilterId ||
+            entry.key == 'sources')
+          entry.value,
       if (result.hasError && state.errors.isEmpty) '搜索暂时失败，请重试。',
     ];
     final failed = errors.isNotEmpty;
-    final slivers = <Widget>[];
+    final hasFilters = _sourceFilterId != null || _typeFilter != null;
+    final slivers = <Widget>[
+      SliverToBoxAdapter(child: _buildFilters(p, remote)),
+    ];
     if (state.partial) {
       slivers.add(
         SliverToBoxAdapter(
@@ -220,7 +255,7 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
         ),
       );
     }
-    if (loading && count == 0 && !failed) {
+    if (loading && unfilteredCount == 0 && !failed) {
       slivers.add(
         SliverFillRemaining(
           hasScrollBody: false,
@@ -235,6 +270,7 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
       return slivers;
     }
     if (count == 0 && !loading) {
+      final filteredEmpty = hasFilters && unfilteredCount > 0;
       slivers.add(
         SliverFillRemaining(
           hasScrollBody: false,
@@ -243,10 +279,19 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
             child: Center(
               child: IosEmptyState(
                 icon: CupertinoIcons.search,
-                title: failed ? '搜索未完成' : '未找到“${_query.trim()}”',
-                message: failed
+                title: filteredEmpty
+                    ? '当前筛选下没有匹配内容'
+                    : failed
+                    ? '搜索未完成'
+                    : '未找到“${_query.trim()}”',
+                message: filteredEmpty
+                    ? '尝试切换来源或类型，或清除筛选后查看全部结果。'
+                    : failed
                     ? '部分来源搜索失败，请重试后再确认结果。'
                     : '试试片名、演员、剧集名称，或使用拼音首字母。',
+                actionLabel: filteredEmpty ? '清除筛选' : null,
+                actionIcon: filteredEmpty ? CupertinoIcons.xmark_circle : null,
+                onAction: filteredEmpty ? _clearFilters : null,
               ),
             ),
           ),
@@ -254,7 +299,7 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
       );
       return slivers;
     }
-    for (final group in state.groups.entries) {
+    for (final group in groups.entries) {
       slivers.add(
         SliverToBoxAdapter(
           child: IosSectionHeader(
@@ -308,6 +353,70 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
       ),
     );
     return slivers;
+  }
+
+  Widget _buildFilters(IosPalette p, List<MediaSource> remote) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 0, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 32,
+            child: ListView(
+              key: const PageStorageKey<String>('ios-search-type-filters'),
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              children: [
+                _IosSearchFilterChip(
+                  key: const ValueKey('ios-search-type-all'),
+                  label: '全部类型',
+                  selected: _typeFilter == null,
+                  onTap: () => setState(() => _typeFilter = null),
+                ),
+                for (final group in HomeSearchGroup.values) ...[
+                  const SizedBox(width: 8),
+                  _IosSearchFilterChip(
+                    key: ValueKey('ios-search-type-${group.name}'),
+                    label: group.title,
+                    selected: _typeFilter == group,
+                    onTap: () => setState(() => _typeFilter = group),
+                  ),
+                ],
+                const SizedBox(width: 20),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 32,
+            child: ListView(
+              key: const PageStorageKey<String>('ios-search-source-filters'),
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              children: [
+                _IosSearchFilterChip(
+                  key: const ValueKey('ios-search-source-all'),
+                  label: '全部来源',
+                  selected: _sourceFilterId == null,
+                  onTap: () => setState(() => _sourceFilterId = null),
+                ),
+                for (final source in remote) ...[
+                  const SizedBox(width: 8),
+                  _IosSearchFilterChip(
+                    key: ValueKey('ios-search-source-${source.id}'),
+                    label: source.name,
+                    selected: _sourceFilterId == source.id,
+                    onTap: () => setState(() => _sourceFilterId = source.id),
+                  ),
+                ],
+                const SizedBox(width: 20),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildDiscover(IosPalette p, int sourceCount) {
@@ -419,6 +528,54 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
   }
 }
 
+class _IosSearchFilterChip extends StatelessWidget {
+  const _IosSearchFilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
+          decoration: BoxDecoration(
+            color: selected ? p.accent : p.card,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: selected ? p.accent : p.separator.withValues(alpha: .65),
+              width: .7,
+            ),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: IosText.footnote(
+              p,
+              color: selected ? p.onAccent : p.label,
+            ).copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _IosSearchResultTile extends StatelessWidget {
   const _IosSearchResultTile({
     required this.video,
@@ -446,60 +603,60 @@ class _IosSearchResultTile extends StatelessWidget {
       semanticLabel: '${item.title}，$meta，来自 ${video.source.name}',
       padding: const EdgeInsets.all(10),
       child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: SizedBox(
-                width: 64,
-                height: 96,
-                child: LocalMediaArtwork(
-                  source: video.source,
-                  item: item,
-                  minimumDecodeWidth: 64,
-                ),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 64,
+              height: 96,
+              child: LocalMediaArtwork(
+                source: video.source,
+                item: item,
+                minimumDecodeWidth: 64,
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.headline(p),
+                ),
+                const SizedBox(height: 5),
+                if (meta.isNotEmpty)
                   Text(
-                    item.title,
+                    meta,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: IosText.headline(p),
+                    style: IosText.footnote(p),
                   ),
-                  const SizedBox(height: 5),
-                  if (meta.isNotEmpty)
-                    Text(
-                      meta,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: IosText.footnote(p),
-                    ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      MediaServerBrandMark(kind: video.source.kind, size: 15),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: Text(
-                          video.source.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: IosText.caption(p),
-                        ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    MediaServerBrandMark(kind: video.source.kind, size: 15),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        video.source.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.caption(p),
                       ),
-                    ],
-                  ),
-                ],
-              ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
-        ),
-      );
+          ),
+        ],
+      ),
+    );
   }
 }
 

@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
+import '../../sources/application/emby_library_providers.dart';
 import '../../sources/application/ios_server_backend.dart';
 import '../../sources/application/source_providers.dart';
+import '../../sources/application/video_library_filter_worker.dart';
+import '../../sources/domain/emby_library.dart';
 import '../domain/home_recommendation.dart';
 import '../domain/home_snapshot.dart';
 import 'home_providers.dart';
@@ -46,8 +49,7 @@ final iosHomeActiveRecommendationProvider =
       final threshold = await ref.watch(homeThresholdProvider.future);
       final page = await _tryContinuePage(ref, source.id);
       final offline =
-          ref.watch(homeOfflineIDsProvider).value ??
-          const <MediaIdentity>{};
+          ref.watch(homeOfflineIDsProvider).value ?? const <MediaIdentity>{};
       return HomeRecommendationPolicy.build(
         candidates,
         now: ref.watch(homeDateProvider),
@@ -72,6 +74,90 @@ Future<List<HomeVideo>> _tryContinuePage(Ref ref, String sourceId) async {
     return const [];
   }
 }
+
+/// iOS home media-library projection: recently updated items across the active
+/// source plus one scoped row per selected media library (non-music). Uses the
+/// shared snapshot/filter rules and never mutates the index.
+typedef IosHomeLibrarySection = ({
+  String id,
+  String name,
+  List<HomeVideo> items,
+});
+
+class IosHomeLibraryData {
+  const IosHomeLibraryData({
+    this.recent = const <HomeVideo>[],
+    this.sections = const <IosHomeLibrarySection>[],
+  });
+  final List<HomeVideo> recent;
+  final List<IosHomeLibrarySection> sections;
+  static const empty = IosHomeLibraryData();
+}
+
+final iosHomeLibraryDataProvider =
+    FutureProvider.autoDispose<IosHomeLibraryData>((ref) async {
+      final source = ref.watch(iosActiveSourceProvider);
+      if (source == null) return IosHomeLibraryData.empty;
+      final snapshot = await ref.watch(
+        embyVideoSnapshotProvider(source.id).future,
+      );
+      if (!ref.mounted) throw const ScanCancelled();
+      final threshold = await ref.watch(homeThresholdProvider.future);
+      if (!ref.mounted) throw const ScanCancelled();
+      final cancellation = ScanCancellation();
+      ref.onDispose(cancellation.cancel);
+      HomeVideo toVideo(VideoLibraryEntry entry) => HomeVideo(
+        source: source,
+        entry: entry,
+        favorite: entry.localFavorite,
+        genres: entry.genres,
+      );
+      const recentSettings = VideoLibrarySettings(
+        sort: VideoLibrarySort.recentlyUpdated,
+      );
+      List<HomeVideo> limited(List<VideoLibraryEntry> entries) =>
+          entries.take(12).map(toVideo).toList(growable: false);
+
+      final recent = await filterLibraryEntries(
+        snapshot.scope((
+          sourceId: source.id,
+          section: EmbyVideoSection.videos,
+          libraryId: null,
+        )),
+        recentSettings,
+        threshold,
+        cancellation,
+      );
+      final selected = source.options.selectedEmbyLibraryIDs.toSet();
+      final sections = <IosHomeLibrarySection>[];
+      for (final library in snapshot.libraries) {
+        if (library.collectionType?.toLowerCase() == 'music') continue;
+        if (selected.isNotEmpty && !selected.contains(library.id)) continue;
+        cancellation.check();
+        final scoped = snapshot.scope((
+          sourceId: source.id,
+          section: EmbyVideoSection.videos,
+          libraryId: library.id,
+        ));
+        if (scoped.isEmpty) continue;
+        final entries = await filterLibraryEntries(
+          scoped,
+          recentSettings,
+          threshold,
+          cancellation,
+        );
+        if (entries.isEmpty) continue;
+        sections.add((
+          id: library.id,
+          name: library.name,
+          items: limited(entries),
+        ));
+      }
+      return IosHomeLibraryData(
+        recent: limited(recent),
+        sections: List.unmodifiable(sections),
+      );
+    }, retry: (_, _) => null);
 
 /// iOS home collection rows restricted to the active remote library.
 final iosHomeCollectionProvider = Provider.autoDispose
@@ -102,7 +188,8 @@ final iosHomeCollectionProvider = Provider.autoDispose
           offset: 0,
         )),
       );
-      final items = page.value?.items
+      final items =
+          page.value?.items
               .where((video) => video.belongsTo(source))
               .toList(growable: false) ??
           const <HomeVideo>[];
@@ -111,10 +198,7 @@ final iosHomeCollectionProvider = Provider.autoDispose
         loading: page.isLoading,
         partial: source.kind.isRemoteVideoSource && source.lastScan == null,
         errors: page.hasError
-            ? {
-                source.id:
-                    '${source.name}：${sourceErrorMessage(page.error!)}',
-              }
+            ? {source.id: '${source.name}：${sourceErrorMessage(page.error!)}'}
             : const {},
       );
     });

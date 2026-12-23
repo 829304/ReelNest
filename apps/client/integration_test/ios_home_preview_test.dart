@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:reelnest/api/emby/emby_detail.dart';
 import 'package:reelnest/api/emby/emby_season.dart';
+import 'package:reelnest/api/remote_media_models.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/playback_record.dart';
@@ -25,9 +26,11 @@ import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/ratings/application/ratings_providers.dart';
 import 'package:reelnest/features/ratings/domain/media_rating.dart';
 import 'package:reelnest/features/search/application/ios_search_providers.dart';
+import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
+import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/updates/application/update_provider.dart';
 import 'package:reelnest/platform/share_text.dart';
 
@@ -107,6 +110,56 @@ HomeVideo _video(
       ),
       createdAt: DateTime(2026, 1, 1),
     ),
+  );
+}
+
+VideoLibraryEntry _libraryEntry(
+  MediaSource source,
+  String id,
+  String title, {
+  String type = 'movie',
+  String libraryId = 'library-movies',
+  String libraryName = '电影',
+  String collectionType = 'movies',
+  List<String> genres = const [],
+  double? rating,
+  int? year,
+  double progress = 0,
+  bool favorite = false,
+  bool watchlist = false,
+}) {
+  final identity = (sourceId: source.id, localId: id);
+  const duration = Duration(minutes: 100);
+  return VideoLibraryEntry(
+    item: IndexedMedia(
+      identity: identity,
+      title: title,
+      type: type,
+      bytes: 1024,
+      modified: DateTime(2026, 1, 1),
+      year: year,
+      updatedAt: DateTime(2026, 1, 2),
+      remote: RemoteMediaMetadata(
+        externalId: id,
+        libraryId: libraryId,
+        libraryName: libraryName,
+        collectionType: collectionType,
+        rating: rating,
+        favorite: favorite,
+        genres: genres,
+        durationMs: duration.inMilliseconds,
+      ),
+    ),
+    record: PlaybackRecord(
+      identity: identity,
+      position: Duration(
+        milliseconds: (duration.inMilliseconds * progress).round(),
+      ),
+      duration: progress > 0 ? duration : Duration.zero,
+    ),
+    createdAt: DateTime(2026, 1, 1),
+    watchlist: watchlist,
+    searchTerms: [title, ...genres],
   );
 }
 
@@ -314,6 +367,112 @@ void main() {
       HomeCollection.seriesRecommendations: [threeBody, blosssoms, blackMirror],
       HomeCollection.recentlyPlayed: [interstellar, dune, oppenheimer],
     };
+    const previewLibraries = [
+      EmbyLibrary(id: 'library-movies', name: '电影', collectionType: 'movies'),
+      EmbyLibrary(id: 'library-shows', name: '电视剧', collectionType: 'tvshows'),
+    ];
+    final previewLibrarySnapshot = EmbyVideoSnapshot(
+      source: source,
+      libraries: previewLibraries,
+      entries: [
+        _libraryEntry(
+          source,
+          'movie-interstellar',
+          '星际穿越',
+          genres: const ['科幻', '冒险'],
+          rating: 9.2,
+          year: 2014,
+          progress: .42,
+          favorite: true,
+        ),
+        _libraryEntry(
+          source,
+          'movie-dune-2',
+          '沙丘：第二部',
+          genres: const ['科幻', '冒险'],
+          rating: 8.8,
+          year: 2024,
+        ),
+        _libraryEntry(
+          source,
+          'movie-farewell',
+          '霸王别姬',
+          genres: const ['剧情'],
+          rating: 9.6,
+          year: 1993,
+          favorite: true,
+          watchlist: true,
+        ),
+        _libraryEntry(
+          source,
+          'movie-oppenheimer',
+          '奥本海默',
+          genres: const ['传记', '历史'],
+          rating: 8.9,
+          year: 2023,
+        ),
+        _libraryEntry(
+          source,
+          'movie-dark-knight',
+          '黑暗骑士',
+          genres: const ['动作'],
+          rating: 9.0,
+          year: 2008,
+          progress: .18,
+        ),
+        _libraryEntry(
+          source,
+          'series-long-season',
+          '漫长的季节',
+          type: 'tvShow',
+          libraryId: 'library-shows',
+          libraryName: '电视剧',
+          collectionType: 'tvshows',
+          genres: const ['悬疑', '剧情'],
+          rating: 9.4,
+          year: 2023,
+          favorite: true,
+          watchlist: true,
+        ),
+        _libraryEntry(
+          source,
+          'series-three-body',
+          '三体',
+          type: 'tvShow',
+          libraryId: 'library-shows',
+          libraryName: '电视剧',
+          collectionType: 'tvshows',
+          genres: const ['科幻'],
+          rating: 8.7,
+          year: 2023,
+        ),
+        _libraryEntry(
+          source,
+          'series-blossoms',
+          '繁花',
+          type: 'tvShow',
+          libraryId: 'library-shows',
+          libraryName: '电视剧',
+          collectionType: 'tvshows',
+          genres: const ['剧情'],
+          rating: 8.5,
+          year: 2023,
+        ),
+        _libraryEntry(
+          source,
+          'series-black-mirror',
+          '黑镜',
+          type: 'tvShow',
+          libraryId: 'library-shows',
+          libraryName: '电视剧',
+          collectionType: 'tvshows',
+          genres: const ['科幻'],
+          rating: 8.8,
+          year: 2011,
+          watchlist: true,
+        ),
+      ],
+    );
     final stillPngs = [
       await _gradientPng(const [Color(0xFF223447), Color(0xFF8B5A36)]),
       await _gradientPng(const [Color(0xFF45304E), Color(0xFFC18A4A)]),
@@ -475,6 +634,20 @@ void main() {
             );
           }),
           homeSeedProvider.overrideWith((ref, id) async {}),
+          embyBrowseCatalogProvider.overrideWith(
+            (ref, id) async =>
+                id == source.id ? previewLibraries : const <EmbyLibrary>[],
+          ),
+          embyVideoSnapshotProvider.overrideWith(
+            (ref, id) async => previewLibrarySnapshot,
+          ),
+          embyVideoResultsProvider.overrideWith(
+            (ref, query) async => filterVideoLibrary(
+              previewLibrarySnapshot.scope(query.destination),
+              query.settings,
+              .9,
+            ),
+          ),
           embyDetailProvider.overrideWith((ref, key) {
             final identity = key.identity;
             final detail = switch (identity.localId) {
@@ -704,11 +877,22 @@ void main() {
     await shot('home-content-light-dock-expanded');
 
     // Verify a card opens the staged preview route on the simulator.
-    await tester.tap(
-      find.byKey(
-        const ValueKey('ios-home-card-highRated-emby-demo-movie-farewell'),
-      ),
+    final farewellCard = find.byKey(
+      const ValueKey('ios-home-card-highRated-emby-demo-movie-farewell'),
     );
+    await tester.scrollUntilVisible(
+      farewellCard,
+      300,
+      scrollable: scroll.first,
+    );
+    await Scrollable.ensureVisible(
+      tester.element(farewellCard),
+      alignment: .5,
+      duration: Duration.zero,
+    );
+    await tester.pumpAndSettle();
+    await settle(300);
+    await tester.tap(farewellCard);
     await waitFor(
       'media detail',
       () => find.byKey(const ValueKey('ios-detail-back')).evaluate().isNotEmpty,
@@ -778,6 +962,7 @@ void main() {
     await settle(300);
     await tester.enterText(searchField, '漫长的季节');
     await settle(800);
+    await shot('search-filters-light', holdMs: 1000);
     await tester.drag(
       find.byKey(const PageStorageKey<String>('ios-search-scroll')),
       const Offset(0, -360),
@@ -894,6 +1079,105 @@ void main() {
     );
     await settle(600);
     await shot('recent-light');
+
+    // Home media folders and library browse page.
+    await tapKey('ios-tab-home');
+    await settle(700);
+    await tester.drag(scroll.first, const Offset(0, 2000));
+    await settle(700);
+    await shot('home-content-light-media');
+    final folder = find.byKey(
+      const ValueKey('ios-home-library-folder-library-movies'),
+    );
+    await tester.scrollUntilVisible(folder, 300, scrollable: scroll.first);
+    await Scrollable.ensureVisible(
+      tester.element(folder),
+      alignment: .45,
+      duration: Duration.zero,
+    );
+    await tester.pumpAndSettle();
+    await settle(450);
+    await shot('library-folders-light', holdMs: 1200);
+    await tester.tap(folder);
+    await waitFor(
+      'library grid',
+      () => find
+          .byKey(
+            const ValueKey('ios-library-item-emby-demo-movie-interstellar'),
+          )
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(500);
+    await shot('library-grid-light', holdMs: 1200);
+    await tapKey('ios-library-filter-button');
+    await settle(450);
+    await shot('library-filter-sheet-light');
+    await tapKey('ios-library-filter-watchlist');
+    await waitFor(
+      'library watchlist filter',
+      () => find
+          .byKey(const ValueKey('ios-library-item-emby-demo-movie-farewell'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(450);
+    await shot('library-watchlist-light', holdMs: 1200);
+    await tapKey('ios-library-filter-button');
+    await settle(350);
+    await tapKey('ios-library-filter-all');
+    await waitFor(
+      'library filter reset',
+      () => find
+          .byKey(
+            const ValueKey('ios-library-item-emby-demo-movie-interstellar'),
+          )
+          .evaluate()
+          .isNotEmpty,
+    );
+    await tapKey('ios-library-scope-library-shows');
+    await waitFor(
+      'library show scope',
+      () => find
+          .byKey(const ValueKey('ios-library-item-emby-demo-series-three-body'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    await settle(450);
+    await shot('library-shows-light', holdMs: 1200);
+    await tapKey('ios-library-scope-all');
+    await waitFor(
+      'library all scope',
+      () => find
+          .byKey(
+            const ValueKey('ios-library-item-emby-demo-movie-interstellar'),
+          )
+          .evaluate()
+          .isNotEmpty,
+    );
+    await tapKey('ios-library-layout-button');
+    await settle(500);
+    await shot('library-list-light', holdMs: 1200);
+    await tapKey('ios-browse-back');
+    await settle(450);
+
+    // Media library tab is server/library management, not content browsing.
+    await tester.drag(scroll.first, const Offset(0, 2000));
+    await settle(600);
+    await tapKey('ios-tab-library');
+    await waitFor(
+      'library management',
+      () => find
+          .byKey(const ValueKey('ios-source-emby-demo'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-library-filter-button')),
+      findsNothing,
+    );
+    await settle(500);
+    await shot('library-management-light', holdMs: 1200);
 
     // Back to the top, then dark theme.
     await tapKey('ios-tab-home');

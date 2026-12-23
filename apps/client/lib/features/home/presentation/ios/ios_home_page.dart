@@ -10,12 +10,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../domain/media_source.dart';
+import '../../../../domain/video_library.dart';
 import '../../../../shell/ios_dock.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
+import '../../../sources/application/emby_library_providers.dart';
 import '../../../sources/application/ios_server_backend.dart';
 import '../../../sources/application/source_providers.dart';
 import '../../../sources/presentation/ios/ios_source_actions.dart';
+import '../../../sources/presentation/local_media_artwork.dart';
 import '../../../sources/presentation/media_server_brand_mark.dart';
 import '../../application/home_providers.dart';
 import '../../application/ios_detail_artwork_providers.dart';
@@ -158,6 +161,11 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     ref.invalidate(homeVideoPageProvider);
     ref.invalidate(homeSourceStatsProvider);
     ref.invalidate(homeOfflineIDsProvider);
+    ref.invalidate(iosHomeLibraryDataProvider);
+    final activeSource = ref.read(iosActiveSourceProvider);
+    if (activeSource != null) {
+      ref.invalidate(embyVideoSnapshotProvider(activeSource.id));
+    }
     if (retrySeeds) ref.invalidate(homeSeedProvider);
   }
 
@@ -220,8 +228,50 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
   }
 
   void _openDetail(HomeVideo video) {
+    unawaited(context.push(iosWorkDetailLocation(video), extra: video));
+  }
+
+  void _openRowCollection(_IosHomeRow row, MediaSource source) {
+    final boardBacked =
+        row.collection == HomeCollection.highRated ||
+        row.collection == HomeCollection.seriesRecommendations;
+    final initialItems = boardBacked
+        ? ref.read(iosHomeCollectionProvider(row.collection)).items
+        : null;
     unawaited(
-      context.push(iosWorkDetailLocation(video), extra: video),
+      context.push(
+        iosCollectionLocation(
+          sourceId: source.id,
+          collection: row.collection,
+          title: row.title,
+        ),
+        extra: IosCollectionArgs(
+          sourceName: source.name,
+          initialItems: initialItems,
+        ),
+      ),
+    );
+  }
+
+  void _openBrowse(
+    MediaSource source, {
+    String? libraryId,
+    String? title,
+    LibraryWatchFilter? filter,
+    VideoLibrarySort? sort,
+    String? genre,
+  }) {
+    unawaited(
+      context.push(
+        iosBrowseLocation(
+          sourceId: source.id,
+          libraryId: libraryId,
+          title: title,
+          filter: filter,
+          sort: sort,
+          genre: genre,
+        ),
+      ),
     );
   }
 
@@ -266,8 +316,7 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
       heroArtwork = remoteHero.value ?? coverHero.value;
       heroLoading = remoteHero.isLoading || coverHero.isLoading;
     }
-    final displayedHeroArtwork =
-        heroItems.isEmpty
+    final displayedHeroArtwork = heroItems.isEmpty
         ? null
         : heroArtwork ?? (heroLoading ? _lastHeroArtwork : null);
     final heroAmbient = displayedHeroArtwork?.palette;
@@ -286,6 +335,8 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     final activeSeed = activeSource == null
         ? null
         : ref.watch(homeSeedProvider(activeSource.id));
+    final libraryDataAsync = ref.watch(iosHomeLibraryDataProvider);
+    final libraryData = libraryDataAsync.value ?? IosHomeLibraryData.empty;
 
     final rows = <_IosHomeRow>[];
     final errorMap = <String, String>{};
@@ -293,8 +344,7 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     for (final (collection, title) in _iosHomeCollections) {
       final state = ref.watch(iosHomeCollectionProvider(collection));
       for (final entry in state.errors.entries) {
-        if (entry.key != 'recommendation' &&
-            entry.key != activeSource?.id) {
+        if (entry.key != 'recommendation' && entry.key != activeSource?.id) {
           continue;
         }
         errorMap.putIfAbsent(entry.key, () => entry.value);
@@ -333,7 +383,10 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     }
 
     final anyContent =
-        heroItems.isNotEmpty || rows.any((row) => row.items.isNotEmpty);
+        heroItems.isNotEmpty ||
+        rows.any((row) => row.items.isNotEmpty) ||
+        libraryData.recent.isNotEmpty ||
+        libraryData.sections.isNotEmpty;
     final scanning =
         activeSource != null &&
         (scans[activeSource.id] ?? const SourceScanState()).busy;
@@ -378,7 +431,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
         heroItems,
         board?.subtitle,
         rows,
+        libraryData,
         errorMap,
+        activeSource: activeSource,
         loadingMore: loadingMore,
         scanning: scanning,
       );
@@ -452,7 +507,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     List<HomeVideo> heroItems,
     String? subtitle,
     List<_IosHomeRow> rows,
+    IosHomeLibraryData libraryData,
     Map<String, String> errorMap, {
+    required MediaSource? activeSource,
     required bool loadingMore,
     required bool scanning,
   }) {
@@ -478,62 +535,191 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
         ),
     ];
     final posterRailHeight = _posterRailHeight(context);
+    final slivers = <Widget>[
+      CupertinoSliverRefreshControl(
+        onRefresh: () => _refreshHome(),
+        refreshIndicatorExtent: 56,
+      ),
+      if (heroItems.isNotEmpty)
+        SliverToBoxAdapter(
+          child: IosHomeHero(
+            items: heroItems,
+            fallbackSubtitle: subtitle,
+            onOpen: _openDetail,
+            onPageChanged: (index) {
+              if (_heroPage != index) setState(() => _heroPage = index);
+            },
+          ),
+        )
+      else
+        SliverToBoxAdapter(child: SizedBox(height: topBarHeight)),
+      if (notices.isNotEmpty)
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(20, heroItems.isEmpty ? 6 : 2, 20, 0),
+          sliver: SliverList.separated(
+            itemCount: notices.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (_, index) => notices[index],
+          ),
+        ),
+    ];
+    var hasSection = false;
+    double nextTopPadding() {
+      final value = hasSection ? 20.0 : 4.0;
+      hasSection = true;
+      return value;
+    }
+
+    void addHeader(String title, {Widget? action}) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: IosHomeRailHeader(
+            title: title,
+            topPadding: nextTopPadding(),
+            action: action,
+          ),
+        ),
+      );
+    }
+
+    void addVideoRail(
+      List<HomeVideo> items, {
+      required String railKey,
+      required String cardPrefix,
+    }) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: posterRailHeight,
+            child: _IosHomeVideoRail(
+              railKey: railKey,
+              cardPrefix: cardPrefix,
+              items: items,
+              onOpen: _openDetail,
+            ),
+          ),
+        ),
+      );
+    }
+
+    for (final row in rows) {
+      if (row.collection != HomeCollection.continueWatching ||
+          row.items.isEmpty) {
+        continue;
+      }
+      addHeader(
+        row.title,
+        action: activeSource == null
+            ? null
+            : _IosHomeRowMore(
+                key: ValueKey('ios-home-row-more-${row.collection.name}'),
+                onPressed: () => _openRowCollection(row, activeSource),
+              ),
+      );
+      slivers.add(
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: _continueWidth * 9 / 16,
+            child: _IosHomeRailList(row: row, onOpen: _openDetail),
+          ),
+        ),
+      );
+    }
+
+    if (activeSource != null && libraryData.sections.isNotEmpty) {
+      addHeader('我的媒体');
+      slivers.add(
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: _iosHomeFolderRailHeight(context),
+            child: _IosHomeLibraryFolders(
+              source: activeSource,
+              sections: libraryData.sections,
+              onOpen: (section) => _openBrowse(
+                activeSource,
+                libraryId: section.id,
+                title: section.name,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (activeSource != null && libraryData.recent.isNotEmpty) {
+      addHeader(
+        '最近更新',
+        action: _IosHomeRowMore(
+          key: const ValueKey('ios-home-row-more-recent'),
+          onPressed: () => _openBrowse(
+            activeSource,
+            title: '最近更新',
+            filter: LibraryWatchFilter.all,
+            sort: VideoLibrarySort.recentlyUpdated,
+          ),
+        ),
+      );
+      addVideoRail(
+        libraryData.recent,
+        railKey: 'recent',
+        cardPrefix: 'ios-home-recent-card',
+      );
+    }
+    if (activeSource != null) {
+      for (final section in libraryData.sections) {
+        addHeader(
+          section.name,
+          action: _IosHomeRowMore(
+            key: ValueKey('ios-home-row-more-library-${section.id}'),
+            onPressed: () => _openBrowse(
+              activeSource,
+              libraryId: section.id,
+              title: section.name,
+            ),
+          ),
+        );
+        addVideoRail(
+          section.items,
+          railKey: 'library-${section.id}',
+          cardPrefix: 'ios-home-library-section-card',
+        );
+      }
+    }
+
+    for (final row in rows) {
+      if (row.collection == HomeCollection.continueWatching ||
+          row.items.isEmpty) {
+        continue;
+      }
+      addHeader(
+        row.title,
+        action: activeSource == null
+            ? null
+            : _IosHomeRowMore(
+                key: ValueKey('ios-home-row-more-${row.collection.name}'),
+                onPressed: () => _openRowCollection(row, activeSource),
+              ),
+      );
+      slivers.add(
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: posterRailHeight,
+            child: _IosHomeRailList(row: row, onOpen: _openDetail),
+          ),
+        ),
+      );
+    }
+    slivers.add(
+      SliverToBoxAdapter(
+        child: SizedBox(height: iosBottomContentPadding(context) + 16),
+      ),
+    );
     return CustomScrollView(
       key: const PageStorageKey<String>('ios-home-scroll'),
       controller: _scroll,
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
-      slivers: [
-        CupertinoSliverRefreshControl(
-          onRefresh: () => _refreshHome(),
-          refreshIndicatorExtent: 56,
-        ),
-        if (heroItems.isNotEmpty)
-          SliverToBoxAdapter(
-            child: IosHomeHero(
-              items: heroItems,
-              fallbackSubtitle: subtitle,
-              onOpen: _openDetail,
-              onPageChanged: (index) {
-                if (_heroPage != index) setState(() => _heroPage = index);
-              },
-            ),
-          )
-        else
-          SliverToBoxAdapter(child: SizedBox(height: topBarHeight)),
-        if (notices.isNotEmpty)
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(20, heroItems.isEmpty ? 6 : 2, 20, 0),
-            sliver: SliverList.separated(
-              itemCount: notices.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (_, index) => notices[index],
-            ),
-          ),
-        for (final (rowIndex, row) in rows.indexed)
-          if (row.items.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: IosHomeRailHeader(
-                title: row.title,
-                topPadding: rowIndex == 0 || !rows[rowIndex - 1].items.isNotEmpty
-                    ? 4
-                    : 20,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: row.collection == HomeCollection.continueWatching
-                    ? _continueWidth * 9 / 16
-                    : posterRailHeight,
-                child: _IosHomeRailList(row: row, onOpen: _openDetail),
-              ),
-            ),
-          ],
-        SliverToBoxAdapter(
-          child: SizedBox(height: iosBottomContentPadding(context) + 16),
-        ),
-      ],
+      slivers: slivers,
     );
   }
 
@@ -711,6 +897,196 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     final meta = scaler.scale(11.5) * 1.25;
     return _posterWidth * 1.5 + 8 + title + 2 + meta + 3;
   }
+}
+
+class _IosHomeRowMore extends StatelessWidget {
+  const _IosHomeRowMore({required this.onPressed, super.key});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Semantics(
+      button: true,
+      label: '查看全部',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 3, 0, 3),
+          child: Text(
+            '查看全部',
+            style: IosText.footnote(
+              p,
+              color: p.accent,
+            ).copyWith(fontWeight: FontWeight.w600, height: 1.2),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+const _iosHomeFolderWidth = 196.0;
+
+double _iosHomeFolderRailHeight(BuildContext context) {
+  final scaler = MediaQuery.textScalerOf(context);
+  return _iosHomeFolderWidth * 9 / 16 + 8 + scaler.scale(14) * 1.25 + 4;
+}
+
+class _IosHomeLibraryFolders extends StatelessWidget {
+  const _IosHomeLibraryFolders({
+    required this.source,
+    required this.sections,
+    required this.onOpen,
+  });
+
+  final MediaSource source;
+  final List<IosHomeLibrarySection> sections;
+  final ValueChanged<IosHomeLibrarySection> onOpen;
+
+  @override
+  Widget build(BuildContext context) => ListView.separated(
+    key: const PageStorageKey<String>('ios-home-libraries'),
+    scrollDirection: Axis.horizontal,
+    physics: const BouncingScrollPhysics(),
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    itemCount: sections.length,
+    separatorBuilder: (_, _) => const SizedBox(width: 12),
+    itemBuilder: (_, index) {
+      final section = sections[index];
+      return _IosHomeLibraryFolderCard(
+        key: ValueKey('ios-home-library-folder-${section.id}'),
+        source: source,
+        section: section,
+        width: _iosHomeFolderWidth,
+        onTap: () => onOpen(section),
+      );
+    },
+  );
+}
+
+class _IosHomeLibraryFolderCard extends StatelessWidget {
+  const _IosHomeLibraryFolderCard({
+    required this.source,
+    required this.section,
+    required this.width,
+    required this.onTap,
+    super.key,
+  });
+
+  final MediaSource source;
+  final IosHomeLibrarySection section;
+  final double width;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final items = section.items;
+    return Semantics(
+      button: true,
+      label: '${section.name}，${items.length} 项',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: width,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Row(
+                        children: [
+                          for (var i = 0; i < 4; i++)
+                            Expanded(
+                              child: i < items.length
+                                  ? LocalMediaArtwork(
+                                      source: source,
+                                      item: items[i].item,
+                                      minimumDecodeWidth: 160,
+                                      placeholder: IosHomeArtworkPlaceholder(
+                                        video: items[i],
+                                        landscape: false,
+                                      ),
+                                    )
+                                  : ColoredBox(color: p.fill),
+                            ),
+                        ],
+                      ),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: [.55, 1],
+                            colors: [Color(0x00000000), Color(0x40000000)],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                section.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: IosText.subhead(p).copyWith(
+                  color: p.label,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IosHomeVideoRail extends StatelessWidget {
+  const _IosHomeVideoRail({
+    required this.railKey,
+    required this.cardPrefix,
+    required this.items,
+    required this.onOpen,
+  });
+
+  final String railKey, cardPrefix;
+  final List<HomeVideo> items;
+  final ValueChanged<HomeVideo> onOpen;
+
+  @override
+  Widget build(BuildContext context) => ListView.separated(
+    key: PageStorageKey<String>('ios-home-rail-$railKey'),
+    scrollDirection: Axis.horizontal,
+    physics: const BouncingScrollPhysics(),
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    itemCount: items.length,
+    separatorBuilder: (_, _) => const SizedBox(width: 10),
+    itemBuilder: (_, index) {
+      final video = items[index];
+      final identity = video.item.identity;
+      return IosHomePosterCard(
+        key: ValueKey('$cardPrefix-${identity.sourceId}-${identity.localId}'),
+        video: video,
+        width: _posterWidth,
+        onTap: () => onOpen(video),
+      );
+    },
+  );
 }
 
 class _IosHomeRailList extends StatelessWidget {
@@ -968,9 +1344,7 @@ class _IosLibraryMenuOverlay extends StatelessWidget {
                       icon: CupertinoIcons.add,
                       title: '添加媒体库',
                       onTap: () => Navigator.of(context).pop(
-                        const _IosLibraryMenuResult(
-                          _IosLibraryMenuAction.add,
-                        ),
+                        const _IosLibraryMenuResult(_IosLibraryMenuAction.add),
                       ),
                     ),
                     _IosLibraryMenuItem(
@@ -1078,10 +1452,8 @@ class _IosLibraryMenuItem extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: IosText.callout(p).copyWith(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w500,
-                  ),
+                  style: IosText.callout(p)
+                      .copyWith(fontSize: 15, fontWeight: FontWeight.w500),
                 ),
               ),
             ],
