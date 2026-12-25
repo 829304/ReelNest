@@ -613,7 +613,7 @@ class IosBottomSheetPanel extends StatelessWidget {
     required this.title,
     required this.child,
     this.subtitle,
-    this.maxHeightFactor = .86,
+    this.maxHeightFactor = .84,
     this.headerTrailing,
     super.key,
   });
@@ -636,12 +636,12 @@ class IosBottomSheetPanel extends StatelessWidget {
           width: double.infinity,
           decoration: BoxDecoration(
             color: p.card,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
             boxShadow: [
               BoxShadow(
-                color: p.shadow.withValues(alpha: .28),
-                blurRadius: 28,
-                offset: const Offset(0, -6),
+                color: p.shadow.withValues(alpha: .22),
+                blurRadius: 22,
+                offset: const Offset(0, -4),
               ),
             ],
           ),
@@ -651,19 +651,19 @@ class IosBottomSheetPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Center(
                   child: Container(
-                    width: 38,
-                    height: 5,
+                    width: 34,
+                    height: 4,
                     decoration: BoxDecoration(
-                      color: p.tertiaryLabel.withValues(alpha: .55),
+                      color: p.tertiaryLabel.withValues(alpha: .5),
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 16, 10),
+                  padding: const EdgeInsets.fromLTRB(16, 11, 12, 8),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -673,11 +673,15 @@ class IosBottomSheetPanel extends StatelessWidget {
                           children: [
                             Semantics(
                               header: true,
-                              child: Text(title, style: IosText.title(p)),
+                              child: Text(
+                                title,
+                                style: IosText.headline(p)
+                                    .copyWith(fontSize: 17, height: 1.2),
+                              ),
                             ),
                             if (subtitle case final subtitle?) ...[
-                              const SizedBox(height: 4),
-                              Text(subtitle, style: IosText.subhead(p)),
+                              const SizedBox(height: 2),
+                              Text(subtitle, style: IosText.footnote(p)),
                             ],
                           ],
                         ),
@@ -688,7 +692,7 @@ class IosBottomSheetPanel extends StatelessWidget {
                 ),
                 Flexible(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
                     child: child,
                   ),
                 ),

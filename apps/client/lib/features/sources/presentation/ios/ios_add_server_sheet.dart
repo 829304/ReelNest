@@ -36,14 +36,11 @@ class _IosAddServerSheet extends StatelessWidget {
               kind: kind,
               onTap: () => Navigator.of(context).pop(kind),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
           ],
           const SizedBox(height: 4),
-          Text(
-            'iOS 版仅接入远程视频服务器；本地文件夹、URL 与 FTP 来源不在此平台提供。',
-            style: IosText.footnote(p),
-          ),
-          const SizedBox(height: 16),
+          Text('仅接入远程视频服务器；本地文件与其他来源不在 iOS 提供。', style: IosText.caption(p)),
+          const SizedBox(height: 10),
           Center(
             child: IosSecondaryButton(
               key: const ValueKey('ios-add-server-cancel'),
@@ -76,31 +73,35 @@ class _IosServerChoice extends StatelessWidget {
     return IosCard(
       onTap: onTap,
       semanticLabel: '添加 ${kind.label} 服务器',
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Row(
         children: [
           Container(
-            width: 46,
-            height: 46,
+            width: 38,
+            height: 38,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: brandColor.withValues(alpha: .14),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(11),
             ),
-            child: MediaServerBrandMark(kind: kind, size: 26),
+            child: MediaServerBrandMark(kind: kind, size: 22),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(kind.label, style: IosText.headline(p)),
-                const SizedBox(height: 3),
-                Text(description, style: IosText.footnote(p)),
+                Text(
+                  kind.label,
+                  style: IosText.callout(p)
+                      .copyWith(fontWeight: FontWeight.w600, height: 1.2),
+                ),
+                const SizedBox(height: 2),
+                Text(description, style: IosText.caption(p)),
               ],
             ),
           ),
-          Icon(CupertinoIcons.chevron_right, size: 16, color: p.tertiaryLabel),
+          Icon(CupertinoIcons.chevron_right, size: 14, color: p.tertiaryLabel),
         ],
       ),
     );

@@ -1,5 +1,5 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart' show Brightness, Dialog, Theme;
+import 'package:flutter/material.dart' show Brightness, Theme;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:reelnest/app/bootstrap.dart' as app;
@@ -136,7 +136,10 @@ void main() {
     await tapKey('ios-server-option-emby');
     await waitFor(
       'emby connection form',
-      () => find.byType(Dialog).evaluate().isNotEmpty,
+      () => find
+          .byKey(const ValueKey('ios-source-connection-sheet'))
+          .evaluate()
+          .isNotEmpty,
     );
     await shot('add-emby-form');
     // Close without connecting.

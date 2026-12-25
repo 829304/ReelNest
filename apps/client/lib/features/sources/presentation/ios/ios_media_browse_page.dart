@@ -769,7 +769,7 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
       context: context,
       builder: (sheetContext) => IosBottomSheetPanel(
         title: '筛选',
-        subtitle: '按观看状态与题材筛选当前媒体库',
+        subtitle: '观看状态与题材',
         maxHeightFactor: .82,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -827,7 +827,7 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
       context: context,
       builder: (sheetContext) => IosBottomSheetPanel(
         title: '题材',
-        subtitle: '只显示所选题材的影片',
+        subtitle: '只显示所选题材',
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -868,7 +868,7 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
         return StatefulBuilder(
           builder: (context, setSheetState) => IosBottomSheetPanel(
             title: '排序',
-            subtitle: '选择排序方式与方向',
+            subtitle: '排序方式与方向',
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1073,8 +1073,8 @@ class _IosToolbarChip extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          height: 34,
-          padding: const EdgeInsets.symmetric(horizontal: 11),
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             color: selected ? p.accentSoft : p.card,
             borderRadius: BorderRadius.circular(999),
@@ -1263,8 +1263,11 @@ class _IosSheetSectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 4, 2, 6),
-      child: Text(title, style: IosText.caption(p).copyWith(letterSpacing: .2)),
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 4),
+      child: Text(
+        title,
+        style: IosText.caption(p).copyWith(fontSize: 11, letterSpacing: .2),
+      ),
     );
   }
 }
@@ -1291,8 +1294,8 @@ class _IosSheetOptionRow extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 46),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
@@ -1311,6 +1314,7 @@ class _IosSheetOptionRow extends StatelessWidget {
                         p,
                         color: selected ? p.accent : p.label,
                       ).copyWith(
+                        fontSize: 14.5,
                         fontWeight: selected
                             ? FontWeight.w600
                             : FontWeight.w400,
@@ -1318,7 +1322,7 @@ class _IosSheetOptionRow extends StatelessWidget {
                 ),
               ),
               if (selected)
-                Icon(CupertinoIcons.checkmark_alt, size: 18, color: p.accent),
+                Icon(CupertinoIcons.checkmark_alt, size: 16, color: p.accent),
             ],
           ),
         ),
@@ -1343,25 +1347,40 @@ class _IosSheetSwitchRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 2, 0, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: IosText.callout(p)),
-                Text(subtitle, style: IosText.footnote(p)),
-              ],
+      padding: const EdgeInsets.fromLTRB(2, 0, 0, 4),
+      child: SizedBox(
+        height: 42,
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: IosText.callout(p)
+                        .copyWith(fontSize: 14.5, height: 1.2),
+                  ),
+                  Text(
+                    subtitle,
+                    style: IosText.caption(p)
+                        .copyWith(fontSize: 11.5, height: 1.2),
+                  ),
+                ],
+              ),
             ),
-          ),
-          CupertinoSwitch(
-            key: const ValueKey('ios-library-sort-reverse'),
-            value: value,
-            activeTrackColor: p.accent,
-            onChanged: onChanged,
-          ),
-        ],
+            Transform.scale(
+              scale: .86,
+              child: CupertinoSwitch(
+                key: const ValueKey('ios-library-sort-reverse'),
+                value: value,
+                activeTrackColor: p.accent,
+                onChanged: onChanged,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

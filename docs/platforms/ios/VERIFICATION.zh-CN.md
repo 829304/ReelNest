@@ -620,6 +620,59 @@
     - `integration_test/ios_shell_smoke_test.dart` 通过（空媒体库管理页、添加服务器 Flow、设置与播放设置往返）。
 - 未处理/后续：真实 Emby/Jellyfin/Plex 的媒体库目录、真实内容浏览/分类行性能与滚动、来源添加/选库/重新认证原生表单、真实服务器与真机未复验；首页分类行依赖已同步的 `remote_library_views` 与本地快照；截图 5 中“剧/集/风格/文件夹”顶部维度尚未全量实现（当前为库范围+观看状态/题材/排序）。
 
+### 真实 Emby 媒体库浏览与管理复验（2026-12-24）
+
+- 环境：iPhone 16 Pro（iOS 27.2）模拟器；用户此前提供的真实 Emby 4.10.1.0 服务器，普通测试账号；历史库选择 `EMBY_LIBRARY_ID=3`（动画电影），通过临时 `integration_test/_real_emby_library_test.dart` 与 `/tmp/reelnest_emby_defines.json` 运行（临时文件不进仓库/文档/日志，结束后全部删除并扫描清理含凭据编译缓存；测试期间来源使用 `RemoteTraceSyncMode.disabled`，只读浏览、没有保存选库/写回操作，测试结束移除临时来源）。
+- 真实首页（`real-home-library-top-light.png`、`real-home-my-media-light.png`）：
+  - 同步“动画电影”869 项后，首页顶栏显示当前来源，继续观看保留真实 101 忠狗（08:08 / 1:19:16）与超级小怪兽条目；
+  - “我的媒体”显示真实媒体库文件夹卡片“动画电影”（四联海报/占位拼贴），“最近更新”和“动画电影”行带真实数据与“查看全部”；仅一个已选库时文件夹卡片为一张，列表来自真实同步快照。
+- 独立媒体浏览页（`/browse/:sourceId`，由“我的媒体”文件夹进入）：
+  - 标题“动画电影 / Emby 媒体库”，读取 869 项真实快照后海报网格显示真实海报与平台评分（101 忠狗、A StoryBots Christmas、BanG Dream!、C.O.D.E.、Code Geass 等；无图条目按占位回退）；
+  - 筛选弹层显示真实观看状态与题材；选择“未观看”后仍正确包含未完成但已看 10% 的 101 忠狗（与共享 `watched = record.watched || progress >= threshold` 语义一致），工具栏选中项更新；
+  - 排序“标题”生效并显示 `标题 ↑`；列表视图切换后显示真实条目信息（标题、年份/类型、评分、已看进度、题材、进度条）；库内搜索“阿基拉”返回真实单条海报（评分 7.9），结果数量少于全量，无空态错误；真实网格/列表截图：`real-browse-grid-light.png`、`real-browse-filter-sheet-light.png`、`real-browse-unwatched-light.png`、`real-browse-list-light.png`、`real-browse-search-light.png`。
+- 媒体库管理 Tab（`real-library-management-light.png`、`real-library-actions-light.png`、`real-library-selection-light.png`）：
+  - 不再有海报网格/搜索/筛选（测试断言 `ios-library-search-field`、`ios-library-filter-button` 不存在）；来源卡片显示在线、869 项、同步完成：869 个媒体条目；
+  - 操作菜单包含立即同步、选库与同步策略…、重新认证…、移除服务器；
+  - 打开“选库与同步策略…”成功读取真实媒体库列表，动画电影已勾选，另显示儿童节目、国产剧、国漫、华语电影、纪录片、欧美剧、日番、日韩剧等；未保存直接取消。
+- 结论与清理：真实 Emby 验证测试全流程通过（`All tests passed`），临时来源已从模拟器移除，临时测试与 defines 文件删除，含凭据的构建缓存扫描清理。
+- 未验证/限制：单库只读；多库同时选择后的首页多张“我的媒体”卡片、多库范围切换胶囊、真实快速切换期间的布局稳定性与分页加载上限（当前基于全量本地快照按需筛选/懒渲染，未启用桌面首屏 `EmbyBrowseCursor` 渐进加载）未做真实多库复验；媒体库设置弹层仍为共享桌面表单（本轮仅验证读取与取消，未修改）；截图文件夹卡片中部分无图条目为占位图；分类页“剧/集/风格/文件夹”顶部维度未实现；未写回收藏/已看/观看进度；iPhone 16 Pro 真机未验证。
+
+### iOS 来源管理表单视觉统一（2026-12-25）
+
+- 范围：替换“媒体库”Tab 中仍复用共享桌面表单的三个入口，避免蓝色/白色桌面样式混入 iOS 暖色界面。
+- 新增 `ios_source_sheets.dart`：
+  - `showIosSourceSettingsSheet`：媒体源设置的“同步库/参与策略”改为 iOS 暖色分组卡片；固定底部“取消 / 保存设置（或保存并同步）”；Cupertino 开关、自绘单选/多选指示器、iOS 风格选中卡片、iOS 文本与按钮；保留 `remote-library-all`、`remote-library-${id}`、`remote-libraries-loading/error/empty/list`、`remote-trace-sync-menu` 等键和原保存/校验/错误回滚行为；新增 `ios-source-settings-sheet`、`ios-source-settings-save/cancel`、`remote-trace-sync-${mode.name}` 等可测键。
+  - `showIosConnectionSheet`：添加服务器（两步：连接 → 策略）与重新认证改为同一套 iOS 表单壳，支持安全键盘、键盘避让、步骤指示、字段校验、错误/连接中提示；保留 `${kind.name}-server/username/password`、`plex-token`、`remote-source-wizard-steps`、`remote-source-connect-step/settings-step` 以及取消/上一步/提交语义。
+  - `ios_source_actions.dart` 的添加、媒体源设置、重新认证改接新 iOS 表单；共享桌面 `EmbyConnectionSheet`/`EmbyLibrarySheet` 不再被 iOS 使用。
+- 验证：
+  - 新增 `test/ios_source_sheets_test.dart`（3 项）：验证媒体源设置在 iOS 表单中选择库、关闭元数据开关、切到“数据不同步”并保存（回传 scopeChanged、保存参数正确）；验证添加服务器两步流程/校验/开关/策略回传与连接参数；验证空表单提交显示错误且不前进。
+  - `test/ios_shell_test.dart` 14 项通过，添加服务器流程仍能在新表单找到 `jellyfin-server` 并取消。
+  - 全量 `flutter test` 1680 通过、48 跳过、0 失败；`flutter analyze --fatal-infos` 无问题。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：临时来源表单预览通过并核对 `source-settings-ios-light.png`、`source-connection-ios-light.png`（截图保存在 `apps/client/build/ios-home-preview-v3/` 与 `build/ui-review/`）；`integration_test/ios_shell_smoke_test.dart` 通过（添加服务器入口打开新连接表单后取消）。
+- 未处理/后续：本轮只做视觉替换与本地夹具验证，未再次用真实 Emby 服务器做添加/选库/重新认证联调；暗色模式未单独截图核对（沿用同一 IosPalette 令牌）。
+
+### iOS 二级设置与弹出菜单紧凑化（2026-12-25）
+
+- 背景：来源表单视觉统一后，用户反馈“各种设计有点复杂，UI 有点太大”，要求整体简化二级设置菜单与弹出面板；本轮只调整视觉密度、分组与文案，不增删设置项，不改动保存、校验与共享持久化行为。
+- 统一底部面板（`ios_components.dart`）：`IosBottomSheetPanel` 顶部圆角收紧为 20、抓手 34×4、标题 17pt、头部/滚动内边距缩小，默认最大高度系数调整为 .84，供追踪同步、筛选/排序/题材等二级弹层共用。
+- 来源设置与连接表单（`ios_source_sheets.dart`）：
+  - 面板标题缩至 17pt，卡片圆角 14、内边距与间距收紧；步骤指示改为无卡片内联行；输入框 14.5pt、高约 38pt，按钮最低 44pt、圆角 11；状态框高度与提示文案收紧。
+  - 同步库/参与策略分区副标题缩为一行并精简文案（如“自动纳入服务器新增库”“元数据、健康检查与同步”“填写地址和 Token”）；库选择改为扁平行（无内层卡片边框，选中以 accentSoft 背景 + 18px 指示器标记），库类型与名称相同时隐藏重复副标题；策略开关缩小为 .86 倍，痕迹同步改为单行值 + 箭头 + 紧凑说明。
+  - 连接表单保留两步流程、Plex Token/Emby/Jellyfin 字段、校验和所有既有键；策略选择子面板 `_IosTracePickerSheet` 同步改为紧凑行。
+- 添加服务器选择（`ios_add_server_sheet.dart`）：平台图标 38×38、圆角 11、卡片内边距 12×10、标题 14.5pt、说明文字缩短，选择项间距收紧；仍列 Emby/Jellyfin/Plex 并说明 iOS 不提供本地文件与其他来源。
+- 媒体库浏览二级面板与工具栏（`ios_media_browse_page.dart`）：分组标题 11pt、选项行最低 44pt、开关行 42pt 且开关 .86 倍；筛选/排序/题材副标题缩短为“观看状态与题材”“排序方式与方向”“只显示所选题材”；类型/范围/筛选/排序工具条与布局按钮高度收紧至 30–32pt，筛选/排序/题材/视图切换行为不变。
+- 播放设置页（`ios_playback_settings_page.dart`）：
+  - 将原独立的“音频”组并入“播放与音频”，音调校正移入同组，减少一个分区；移除“自动标记已看”“记住播放进度”“默认倍速”“循环当前视频”等自解释副标题，保留阈值、记住倍速、片头片尾跳过和播放结束的简短动态说明；底部说明缩为“全局默认用于之后打开的视频；播放器内调整只作用于本次播放。”
+  - 分组圆角 14、分隔线 .5；行内边距、标题/副标题/右侧值字号收紧；步进器按钮 34pt（视觉 26pt），选择弹层（`ios-playback-choice-*`）外边距 8、圆角 16、标题 17pt、选项最低 44pt；所有 `ios-playback-*` 键、默认值、读写与保存逻辑保持不变。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题；全量 `flutter test` 1680 通过、48 跳过、0 失败（`test/ios_source_sheets_test.dart` 3 项、`test/ios_playback_settings_test.dart`、`test/ios_library_test.dart`、`test/ios_shell_test.dart` 均通过）。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：
+    - 临时来源表单预览通过，核对紧凑媒体源设置与连接表单截图 `build/ui-review/compact/source-settings-ios-compact-light.png`、`source-connection-ios-compact-light.png`；
+    - `integration_test/ios_shell_smoke_test.dart` 通过，核对 `playback-settings-light.png`、`add-server-sheet.png`、`add-emby-form.png`；
+    - `integration_test/ios_home_preview_test.dart` 通过，核对 `library-filter-sheet-light.png`、`library-grid-light.png` 等（均为合成夹具数据，非真实服务器）。
+  - 临时预览测试与截图脚本已删除，本轮未新增真实服务器凭据或敏感数据。
+- 未处理/后续：本轮为 iOS 视觉密度调整，未重新用真实 Emby 服务器联调；未逐一截取暗色模式下的来源表单与筛选弹层（沿用同一 `IosPalette` 令牌）；系统超大字号下的极端排版尚未单独验证；三级以上页面（媒体详情、搜索、我的首页）与播放器浮动玻璃弹层不在此轮紧凑化范围内。
+
 ## 记录模板
 
 ```text

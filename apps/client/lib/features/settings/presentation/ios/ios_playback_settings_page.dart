@@ -30,17 +30,17 @@ String _formatRate(double rate) {
 }
 
 String _endActionDetail(VideoEndAction? action) => switch (action) {
-  VideoEndAction.nextEpisode => '剧集播完后自动下一集',
-  VideoEndAction.holdLastFrame => '播放结束后停在最后一帧',
-  VideoEndAction.closeWindow => '播放结束后关闭播放器',
+  VideoEndAction.nextEpisode => '自动播放下一集',
+  VideoEndAction.holdLastFrame => '停在最后一帧',
+  VideoEndAction.closeWindow => '关闭播放器',
   null => '',
 };
 
 String _markerSkipDetail(VideoMarkerSkipBehavior? behavior) =>
     switch (behavior) {
-      VideoMarkerSkipBehavior.off => '不显示跳过入口',
-      VideoMarkerSkipBehavior.prompt => '进入片头片尾时提示跳过',
-      VideoMarkerSkipBehavior.automatic => '进入片头片尾时自动跳过',
+      VideoMarkerSkipBehavior.off => '不显示入口',
+      VideoMarkerSkipBehavior.prompt => '进入时提示跳过',
+      VideoMarkerSkipBehavior.automatic => '进入时自动跳过',
       null => '',
     };
 
@@ -163,11 +163,11 @@ class _IosPlaybackSettingsPageState
         return Align(
           alignment: Alignment.bottomCenter,
           child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            padding: EdgeInsets.only(bottom: bottom + 8),
+            margin: const EdgeInsets.symmetric(horizontal: 8),
+            padding: EdgeInsets.only(bottom: bottom + 6),
             decoration: BoxDecoration(
               color: p.card,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: p.separator.withValues(alpha: .7),
                 width: .6,
@@ -177,21 +177,29 @@ class _IosPlaybackSettingsPageState
               mainAxisSize: MainAxisSize.min,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 10, 4),
+                  padding: const EdgeInsets.fromLTRB(14, 10, 6, 2),
                   child: Row(
                     children: [
-                      Expanded(child: Text(title, style: IosText.headline(p))),
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: IosText.headline(p).copyWith(fontSize: 17),
+                        ),
+                      ),
                       CupertinoButton(
                         key: const ValueKey('ios-playback-choice-cancel'),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
+                          horizontal: 8,
+                          vertical: 4,
                         ),
-                        minimumSize: const Size(44, 40),
+                        minimumSize: const Size(44, 36),
                         onPressed: () => Navigator.of(sheetContext).pop(),
                         child: Text(
                           '取消',
-                          style: IosText.callout(p, color: p.accent),
+                          style: IosText.callout(
+                            p,
+                            color: p.accent,
+                          ).copyWith(fontSize: 14.5),
                         ),
                       ),
                     ],
@@ -215,10 +223,10 @@ class _IosPlaybackSettingsPageState
                               }
                             },
                             child: Container(
-                              constraints: const BoxConstraints(minHeight: 48),
+                              constraints: const BoxConstraints(minHeight: 44),
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 10,
+                                horizontal: 14,
+                                vertical: 8,
                               ),
                               decoration: BoxDecoration(
                                 border: Border(
@@ -238,13 +246,13 @@ class _IosPlaybackSettingsPageState
                                         color: option.id == currentId
                                             ? p.accent
                                             : p.label,
-                                      ),
+                                      ).copyWith(fontSize: 14.5),
                                     ),
                                   ),
                                   if (option.id == currentId)
                                     Icon(
                                       CupertinoIcons.checkmark_alt,
-                                      size: 18,
+                                      size: 16,
                                       color: p.accent,
                                     ),
                                 ],
@@ -268,8 +276,8 @@ class _IosPlaybackSettingsPageState
     final p = IosPalette.of(context);
     final sectionDecoration = BoxDecoration(
       color: p.card,
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: p.separator.withValues(alpha: .6), width: .6),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: p.separator.withValues(alpha: .55), width: .5),
     );
     final options = _options;
     final style = _style;
@@ -341,12 +349,12 @@ class _IosPlaybackSettingsPageState
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.only(top: 12, bottom: 28),
+                padding: const EdgeInsets.only(top: 8, bottom: 22),
                 sliver: SliverList.list(
                   children: [
                     if (_error != null)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                         child: Text(
                           _error!,
                           key: const ValueKey('ios-playback-settings-error'),
@@ -357,7 +365,7 @@ class _IosPlaybackSettingsPageState
                       backgroundColor: p.background,
                       decoration: sectionDecoration,
                       separatorColor: p.separator.withValues(alpha: .6),
-                      header: Text('播放行为', style: IosText.caption(p)),
+                      header: Text('播放与音频', style: IosText.caption(p)),
                       children: [
                         _IosSettingPickerTile(
                           key: const ValueKey('ios-playback-end-action'),
@@ -392,7 +400,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-auto-mark-watched'),
                           title: '自动标记已看',
-                          subtitle: '播放达到设定比例后标记为已看',
                           value: options.autoMarkWatched,
                           enabled: !_busy,
                           onChanged: (value) => unawaited(
@@ -405,7 +412,7 @@ class _IosPlaybackSettingsPageState
                         _IosSettingPickerTile(
                           key: const ValueKey('ios-playback-watched-threshold'),
                           title: '已看判定',
-                          subtitle: '达到该播放比例即视为已看完',
+                          subtitle: '达到该比例视为已看',
                           value: '${(options.watchedThreshold * 100).round()}%',
                           enabled: !_busy,
                           onTap: () => unawaited(
@@ -429,7 +436,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-remember-position'),
                           title: '记住播放进度',
-                          subtitle: '再次打开视频时从上次位置继续',
                           value: options.rememberPosition,
                           enabled: !_busy,
                           onChanged: (value) => unawaited(
@@ -442,7 +448,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingPickerTile(
                           key: const ValueKey('ios-playback-default-rate'),
                           title: '默认倍速',
-                          subtitle: '新打开视频且没有已记住倍速时使用',
                           value: _formatRate(options.defaultRate),
                           enabled: !_busy,
                           onTap: () => unawaited(
@@ -468,7 +473,7 @@ class _IosPlaybackSettingsPageState
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-remember-rate'),
                           title: '记住倍速',
-                          subtitle: '在播放器中手动切换的倍速按影片记住',
+                          subtitle: '按影片记忆',
                           value: options.rememberRate,
                           enabled: !_busy,
                           onChanged: (value) => unawaited(
@@ -481,7 +486,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-loop-current'),
                           title: '循环当前视频',
-                          subtitle: '新打开视频时启用单片循环',
                           value: _loopCurrent ?? false,
                           enabled: !_busy,
                           onChanged: (value) => unawaited(
@@ -520,18 +524,9 @@ class _IosPlaybackSettingsPageState
                             ),
                           ),
                         ),
-                      ],
-                    ),
-                    CupertinoListSection.insetGrouped(
-                      backgroundColor: p.background,
-                      decoration: sectionDecoration,
-                      separatorColor: p.separator.withValues(alpha: .6),
-                      header: Text('音频', style: IosText.caption(p)),
-                      children: [
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-pitch-correction'),
                           title: '音调校正',
-                          subtitle: '变速播放时保持原始音调',
                           value: options.pitchCorrection,
                           enabled: !_busy,
                           onChanged: (value) => unawaited(
@@ -552,7 +547,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingPickerTile(
                           key: const ValueKey('ios-playback-subtitle-color'),
                           title: '字幕颜色',
-                          subtitle: '应用于普通文本字幕',
                           value: style.colorPreset.displayName,
                           enabled: !_busy,
                           onTap: () => unawaited(
@@ -579,7 +573,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-subtitle-bold'),
                           title: '字幕加粗',
-                          subtitle: '加粗显示字幕文字',
                           value: style.bold,
                           enabled: !_busy,
                           onChanged: (value) => unawaited(
@@ -591,7 +584,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingStepperTile(
                           key: const ValueKey('ios-playback-subtitle-border'),
                           title: '字幕描边',
-                          subtitle: '增强字幕与画面的对比度',
                           value: style.borderSize.toStringAsFixed(1),
                           enabled: !_busy,
                           minusKey: const ValueKey(
@@ -620,7 +612,6 @@ class _IosPlaybackSettingsPageState
                             'ios-playback-subtitle-background',
                           ),
                           title: '字幕背景',
-                          subtitle: '字幕底色不透明度',
                           value: '${(style.backgroundOpacity * 100).round()}%',
                           enabled: !_busy,
                           minusKey: const ValueKey(
@@ -649,7 +640,6 @@ class _IosPlaybackSettingsPageState
                         _IosSettingPickerTile(
                           key: const ValueKey('ios-playback-subtitle-language'),
                           title: '默认字幕语言',
-                          subtitle: '自动匹配字幕时的首选语言',
                           value: _subtitleLanguages
                               .firstWhere(
                                 (item) => item.code == _language,
@@ -684,10 +674,10 @@ class _IosPlaybackSettingsPageState
                       ],
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 0),
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
                       child: Text(
-                        '这些设置作为之后新打开视频的默认值；播放器里的清晰度、画面、音频延迟/增益与字幕延迟/字号/位置只作用于本次播放；当前倍速按“记住倍速”决定是否按影片记忆。',
-                        style: IosText.footnote(p),
+                        '全局默认用于之后打开的视频；播放器内调整只作用于本次播放。',
+                        style: IosText.caption(p).copyWith(fontSize: 11.5),
                       ),
                     ),
                   ],
@@ -703,7 +693,7 @@ class _IosPlaybackSettingsPageState
 class _IosSettingPickerTile extends StatelessWidget {
   const _IosSettingPickerTile({
     required this.title,
-    required this.subtitle,
+    this.subtitle = '',
     required this.value,
     required this.enabled,
     required this.onTap,
@@ -718,17 +708,29 @@ class _IosSettingPickerTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
     return CupertinoListTile(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-      title: Text(title, style: IosText.callout(p)),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 1),
+      title: Text(
+        title,
+        style: IosText.callout(p).copyWith(fontSize: 14.5, height: 1.2),
+      ),
       subtitle: subtitle.isEmpty
           ? null
-          : Text(subtitle, style: IosText.footnote(p)),
+          : Text(
+              subtitle,
+              style: IosText.caption(p).copyWith(fontSize: 11.5, height: 1.25),
+            ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(value, style: IosText.footnote(p, color: p.secondaryLabel)),
-          const SizedBox(width: 4),
-          Icon(CupertinoIcons.chevron_right, size: 15, color: p.tertiaryLabel),
+          Text(
+            value,
+            style: IosText.caption(
+              p,
+              color: p.secondaryLabel,
+            ).copyWith(fontSize: 12.5),
+          ),
+          const SizedBox(width: 3),
+          Icon(CupertinoIcons.chevron_right, size: 13, color: p.tertiaryLabel),
         ],
       ),
       onTap: enabled ? onTap : null,
@@ -739,7 +741,7 @@ class _IosSettingPickerTile extends StatelessWidget {
 class _IosSettingSwitchTile extends StatelessWidget {
   const _IosSettingSwitchTile({
     required this.title,
-    required this.subtitle,
+    this.subtitle = '',
     required this.value,
     required this.enabled,
     required this.onChanged,
@@ -754,15 +756,24 @@ class _IosSettingSwitchTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
     return CupertinoListTile(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-      title: Text(title, style: IosText.callout(p)),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 1),
+      title: Text(
+        title,
+        style: IosText.callout(p).copyWith(fontSize: 14.5, height: 1.2),
+      ),
       subtitle: subtitle.isEmpty
           ? null
-          : Text(subtitle, style: IosText.footnote(p)),
-      trailing: CupertinoSwitch(
-        value: value,
-        activeTrackColor: p.accent,
-        onChanged: enabled ? onChanged : null,
+          : Text(
+              subtitle,
+              style: IosText.caption(p).copyWith(fontSize: 11.5, height: 1.25),
+            ),
+      trailing: Transform.scale(
+        scale: .86,
+        child: CupertinoSwitch(
+          value: value,
+          activeTrackColor: p.accent,
+          onChanged: enabled ? onChanged : null,
+        ),
       ),
     );
   }
@@ -771,7 +782,6 @@ class _IosSettingSwitchTile extends StatelessWidget {
 class _IosSettingStepperTile extends StatelessWidget {
   const _IosSettingStepperTile({
     required this.title,
-    required this.subtitle,
     required this.value,
     required this.enabled,
     required this.minusKey,
@@ -781,7 +791,7 @@ class _IosSettingStepperTile extends StatelessWidget {
     super.key,
   });
 
-  final String title, subtitle, value;
+  final String title, value;
   final bool enabled;
   final Key minusKey, plusKey;
   final VoidCallback onMinus, onPlus;
@@ -790,17 +800,13 @@ class _IosSettingStepperTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 10, 6),
+      padding: const EdgeInsets.fromLTRB(14, 3, 8, 3),
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: IosText.callout(p)),
-                if (subtitle.isNotEmpty)
-                  Text(subtitle, style: IosText.footnote(p)),
-              ],
+            child: Text(
+              title,
+              style: IosText.callout(p).copyWith(fontSize: 14.5, height: 1.2),
             ),
           ),
           _IosStepButton(
@@ -811,14 +817,14 @@ class _IosSettingStepperTile extends StatelessWidget {
             onTap: onMinus,
           ),
           SizedBox(
-            width: 48,
+            width: 42,
             child: Text(
               value,
               textAlign: TextAlign.center,
-              style: IosText.footnote(
+              style: IosText.caption(
                 p,
                 color: p.label,
-              ).copyWith(fontWeight: FontWeight.w600),
+              ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
             ),
           ),
           _IosStepButton(
@@ -856,17 +862,17 @@ class _IosStepButton extends StatelessWidget {
       label: label,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
-        minimumSize: const Size(36, 36),
+        minimumSize: const Size(34, 34),
         onPressed: enabled ? onTap : null,
         child: Container(
-          width: 30,
-          height: 30,
+          width: 26,
+          height: 26,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: p.fill,
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(8),
           ),
-          child: Icon(icon, size: 15, color: p.label),
+          child: Icon(icon, size: 13, color: p.label),
         ),
       ),
     );
