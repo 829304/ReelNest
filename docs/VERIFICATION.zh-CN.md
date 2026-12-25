@@ -104,8 +104,10 @@
 
 - Windows 安装器已在 CI run `51113435363` 完成 runner 级验收。正式 artifact `reelnest-windows-release-b6c3b49c1062dbf58d089975055f7cec967bff01` 含便携 ZIP、安装器 ZIP 及各自校验文件。安装器 ZIP 为 **142,439,710 bytes**，SHA-256 为 `718c160e6df505bccf3f7fee70ddbee6ad831bb7aaa37aaf02f99a953f6d8a74`。
 - `reelnest-windows-smoke-b6c3b49c1062dbf58d089975055f7cec967bff01` 报告确认首次安装、覆盖升级保留 `userdata`、无效包拒绝均通过，Release EXE 隐藏窗口观察 7 秒后正常退出且退出码为 0。安装器包顶层仅含 `ReelNestSetup.cmd`、`ReelNestSetup.ps1`、`INSTALL.txt`、`reelnest.exe`、DLL 和 `data/`，未包含用户数据、缓存、日志或临时目录。
-- 该结果属于 GitHub Actions Windows runner 的自动化证据，不能替代真实干净 Windows 系统的可见界面安装、正式 Authenticode 签名、升级回滚人工验收。macOS DMG 和 Linux 图形化安装引导尚未实现。
-- macOS DMG 和 Linux 图形化安装引导尚未实现，不计入当前平台发布完成度。
+- 该结果属于 GitHub Actions Windows runner 的自动化证据，不能替代真实干净 Windows 系统的可见界面安装、正式 Authenticode 签名、升级回滚人工验收。
+- 以运行 `51113435363` 的内部通用 App 在本机生成两个 DMG。两者均通过 hdiutil 校验、只读挂载、Finder 背景和图标坐标、Applications 链接、签名、权限及白名单检查。各含 105 个 App 普通文件和 25 个目标架构 Mach-O。
+- arm64 为 28,196,030 bytes，SHA-256 为 `b0b1b3043d2afbd9181842fffa660c67dc51528480ff83b37e0653e49a92eafd`。x86_64 为 29,485,251 bytes，SHA-256 为 `545cab1ac5b2e42d084931f7215f3dd0fe3cae15ed806f24ee8279dbd05c326f`。
+- 从 arm64 镜像复制并重签的独立测试副本启动 7 秒后正常退出。待验收项包括新版 CI、Finder 可见拖放、Intel 实机启动、Developer ID 签名、公证、Gatekeeper 与升级回滚。Linux 安装引导仍待实现。
 
 ## 当前总览
 

@@ -65,8 +65,9 @@ ReelNest 已完成本地视频库、Emby 视频主流程、Plex/Jellyfin 接入�
 - 全量 Flutter fixture 回归 **1,609 项通过、48 项条件跳过、0 项失败**。条件跳过均依赖本机 mpv、FFmpeg、原生标签工具或外部设备，已有模拟路径和失败保护，不代表业务失败。
 - 全量回归覆盖本地媒体库、Emby、播放器、首页、资料维护设置、音乐、窗口生命周期、目录监控和平台变体。静态分析 `flutter analyze --no-pub lib test integration_test tool` 通过，未发现分析问题。
 - [Platform builds 51003335659](https://github.com/829304/ReelNest/actions/runs/51003335659) 对提交 `94a20f0` 的三平台构建均通过。已核对 8 项 CI 产物。Windows Release 可执行文件和 Linux 解压后程序均存活 7 秒并正常退出。macOS 通过签名、架构和白名单检查，本轮 CI 未启动 macOS 应用。
-- [发布流程](DEVELOPMENT.zh-CN.md#整理发布候选包)仅取 Windows 便携 ZIP、macOS arm64 和 x86_64 两个 ZIP、Linux tar.gz。macOS 通用包只供 CI 使用。Linux 依赖说明独立上传，整理时写入发布正文。详见[验收矩阵](VERIFICATION.zh-CN.md)。
+- [发布流程](DEVELOPMENT.zh-CN.md#整理发布候选包)收集 Windows 便携和安装器 ZIP、macOS 两个架构的 ZIP 和 DMG、Linux tar.gz。macOS 通用包只供 CI 使用。Linux 依赖说明独立上传，整理时写入发布正文。详见[验收矩阵](VERIFICATION.zh-CN.md)。
 - 安装器第一阶段已完成 CI 验收。Windows 已实现 ReelNest 深色安装向导、ZIP 白名单和 SHA-256 校验、可写目录选择、快捷方式、覆盖升级备份、失败回滚和保留用户数据的卸载脚本。CI run `51113435363` 三平台均成功，Windows 安装器冒烟报告中的 `freshInstall`、`upgradePreservedUserdata` 和 `invalidPackageRejected` 均为 true，Release 启动观察 7 秒后退出码为 0。真实干净 Windows 系统安装、正式 Authenticode 签名和升级回滚人工验收仍待后续发布环境。
+- macOS DMG 第一版已接入。`scripts/package-macos-dmg.py` 为 arm64 和 x86_64 生成单架构镜像，包含签名 App、Applications 别名和Finder 拖放引导背景，并在生成后挂载检查签名、架构和发布白名单。本机两个镜像挂载验证和 arm64 隔离启动已通过，待 CI 复验，真实目标机拖放安装、Gatekeeper、签名公证和升级人工验收仍待发布环境。
 
 - 本轮整体验收仅收尾可模拟范围。真实音乐输出和设备切换、真实 NAS 事件、真实 TMDB 公服、Emby 转码与服务端独立进度回读、Linux 原生运行、分发签名公证及完整视觉对照仍保留在验收矩阵中。
 - 已建立核心优化专项计划，覆盖内存、HTTPS 请求和构建体积。当前先做 O0 基线，之后按播放器内存、来源级 HTTPS 客户端、资源清单和低风险裁剪顺序推进。专项不改变默认值、媒体格式、来源行为或用户数据规则。

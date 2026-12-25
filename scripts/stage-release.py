@@ -16,7 +16,7 @@ def digest(path):
     return result.hexdigest()
 
 
-def collect(download, output, sha):
+def collect(download, output, sha, legacy=False):
     def artifact(name):
         return download / f"reelnest-{name}-{sha}"
 
@@ -28,13 +28,20 @@ def collect(download, output, sha):
             or not isinstance(deps, list) or not required.issubset(deps)):
         raise SystemExit("Invalid Linux runtime policy")
 
+    mac = artifact("macos-release")
+    if legacy and any(mac.glob("*.dmg*")):
+        raise SystemExit("Legacy mode only supports builds predating DMG packaging")
     checksums = []
     for platform, name, arch in (
         ("windows", "reelnest-windows-x64.zip", "x86_64"),
         ("linux", "reelnest-linux-x64.tar.gz", "x86_64"),
         ("macos", "ReelNest-macos-arm64.zip", "arm64"),
         ("macos", "ReelNest-macos-x86_64.zip", "x86_64"),
+        ("macos", "ReelNest-macos-arm64.dmg", "arm64"),
+        ("macos", "ReelNest-macos-x86_64.dmg", "x86_64"),
     ):
+        if legacy and name.endswith(".dmg"):
+            continue
         package = artifact(f"{platform}-release") / name
         stem = name if platform == "macos" else name.split(".")[0]
         manifest = package.with_name(stem + ".manifest.json")
@@ -44,7 +51,12 @@ def collect(download, output, sha):
                 or data["archiveBytes"] != package.stat().st_size):
             raise SystemExit(f"Package does not match manifest: {name}")
         checksum = digest(package)
-        if platform != "macos":
+        if name.endswith(".dmg") and (
+                data.get("archive") != name or data.get("sha256") != checksum
+                or data.get("signatureVerified") is not True
+                or data.get("finderLayoutVerified") is not True):
+            raise SystemExit(f"Invalid DMG verification report: {name}")
+        if platform != "macos" or name.endswith(".dmg"):
             sidecar = package.with_name(name + ".sha256")
             if sidecar.read_text(encoding="utf-8-sig").split() != [checksum, name]:
                 raise SystemExit(f"Checksum mismatch: {name}")
@@ -64,7 +76,10 @@ def collect(download, output, sha):
 
     (output / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8")
     (output / "RELEASE-NOTES.md").write_text(
-        "macOS 用户请按芯片选择 ZIP。Apple Silicon 选 arm64，Intel 选 x86_64。\n\n"
+        "macOS 用户请按芯片选择安装包。Apple Silicon 选 arm64，Intel 选 x86_64。"
+        + ("解压 ZIP 后将 ReelNest.app 拖到 Applications。" if legacy else
+           "推荐打开 DMG，将 ReelNest.app 拖到 Applications。也可下载 ZIP。")
+        + "\n\n"
         "Windows 用户可以选择便携 ZIP 或 ReelNest 安装器 ZIP。\n\n"
         "Linux x86_64 的 tar.gz 依赖系统运行库。请在启动前安装 "
         + "、".join(deps) + "。\n", encoding="utf-8")
@@ -73,6 +88,8 @@ def collect(download, output, sha):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=int)
+    parser.add_argument("--legacy-no-dmg", action="store_true",
+                        help="Collect an older ZIP-only macOS build")
     args = parser.parse_args()
     run = str(args.run_id)
     info = json.loads(subprocess.check_output([
@@ -93,7 +110,7 @@ def main():
         subprocess.run(command, check=True)
         output = download / "candidate"
         output.mkdir()
-        collect(download, output, sha)
+        collect(download, output, sha, args.legacy_no_dmg)
         output.rename(target)
     print(f"{target} ({sha})")
 

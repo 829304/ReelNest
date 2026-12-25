@@ -77,9 +77,9 @@ O0 基线记录见[核心优化 O0 基线](OPTIMIZATION_BASELINE.zh-CN.md)。当
 
 O1-HTTP 第一轮已完成，O2-HTTP 阶段已完成。内容包括受控诊断入口、进程内网络观测、Emby/Plex API 观测接入、GitHub 与音乐资料公开 GET 的 ETag/304 条件请求、Emby 幂等 GET 的瞬态断线重试，以及真实 Emby HTTPS 连接复用与 TLS 采样。Emby 服务端没有提供 HTTP ETag/Last-Modified。Emby GET 的本地断线、连接超时、TLS 失败、取消、POST 不重试和连续重试耗尽边界已通过，遥测快照已核对请求/响应、retry、取消、超时、传输失败和 5xx 状态分布，HTTP 5xx 保持显式失败，真实服务端断线仍待专门注入环境，详见[HTTPS 请求优化记录](modules/system/HTTPS_OPTIMIZATION.zh-CN.md)。
 
-O1-SIZE 已完成三平台清单、白名单和分架构发布准备。macOS 仅分发 arm64、x86_64 两个 ZIP，Linux 沿用系统依赖方案。Windows 保留 FFmpeg 和 libmpv。暂不继续压缩。详见[体积记录](modules/system/SIZE_OPTIMIZATION.zh-CN.md)。
+O1-SIZE 已完成三平台清单、白名单和分架构发布准备。macOS 按 arm64、x86_64 分发 ZIP 和 DMG，Linux 沿用系统依赖方案。Windows 保留 FFmpeg 和 libmpv。暂不继续压缩。详见[体积记录](modules/system/SIZE_OPTIMIZATION.zh-CN.md)。
 
-安装器阶段已启动。Windows 安装向导和安装包冒烟已完成，下一步接入 macOS 分架构 DMG 与 Linux 系统依赖引导。Windows CI run `51113435363` 已验证首次安装、覆盖升级、用户数据保留、无效包拒绝和启动冒烟。设计和当前实现见[安装器设计](INSTALLER_DESIGN.zh-CN.md)。
+安装器阶段已推进。Windows 安装向导和安装包冒烟已完成，macOS 分架构 DMG 已接入生成、挂载校验和 CI 发布 artifact，下一步是 macOS runner 结果核对及 Linux 系统依赖引导。Windows CI run `51113435363` 已验证首次安装、覆盖升级、用户数据保留、无效包拒绝和启动冒烟。设计和当前实现见[安装器设计](INSTALLER_DESIGN.zh-CN.md)。
 
 1. M3-1 已完成 Finder 冷启动与应用运行中打开视频的事件闭环。按原版每次打开请求取首个文件，保留多次请求的顺序，Flutter 侧串行消费、透传安全书签并复用独立播放器。Release 已实测 Finder 冷启动、换片和恢复读取后重开。系统投递后失去权限的提示、恢复读取后自动前置原播放器均已复验。
 2. M3-2 已完成本地目录、SMB/NAS、失效恢复和目录监控的开发与模拟验收。M3-2 定向回归 33 项通过、1 项条件跳过，45 秒连续变更和根目录丢失恢复耐久验收通过。真实 NAS 服务器端事件、网络抖动、实体移动盘和长时间连接仍待具备条件后验收。

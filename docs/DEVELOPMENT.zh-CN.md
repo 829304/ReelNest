@@ -142,10 +142,22 @@ python3 scripts/macos-release.py --offline --repair-adhoc --smoke
 python3 scripts/macos-release.py --offline --repair-adhoc --smoke --package arm64 x86_64
 ```
 
-- `--package` 从通用版 `ReelNest.app` 生成 `apps/client/build/macos/packages/ReelNest-macos-{arm64,x86_64}.zip`。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。每个 ZIP 解压并核对签名、沙盒权限和二进制架构后才替换对应产物。带 `--smoke` 时额外启动与当前 Python 进程架构匹配的解压副本。生成的包沿用本机签名，正式分发仍需签名与公证。 正式发布只上传这两个分架构 ZIP，不上传通用 App 或通用 tar.gz。通用构建仅用于 CI 兼容性验证。
+- `--package` 从通用版 `ReelNest.app` 生成 `apps/client/build/macos/packages/ReelNest-macos-{arm64,x86_64}.zip`。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。每个 ZIP 解压并核对签名、沙盒权限和二进制架构后才替换对应产物。带 `--smoke` 时额外启动与当前 Python 进程架构匹配的解压副本。生成的包沿用本机签名，正式分发仍需签名与公证。发布时提供同架构的 DMG 与 ZIP。通用构建仅用于 CI 兼容性验证。
 - `--offline` 仅对 pub 生效。首次运行先按下文准备 Xcode、CocoaPods 及原生依赖。
 - `--repair-adhoc` 仅允许修复下文的本机增量签名问题。其他签名错误会中止构建。不得用于分发签名。
 - `--smoke` 使用临时副本及独立的 `io.github.user829304.reelnest.qa.releasesmoke` 沙盒。启动 7 秒后检查状态并请求正常退出，保留独立测试容器。此项不覆盖可见交互、播放、签名公证或安装包。
+- 生成 macOS 分架构 DMG 时执行：
+
+```sh
+python3 -m venv apps/client/build/dmg-tools
+apps/client/build/dmg-tools/bin/python -m pip install --only-binary=:all: -r scripts/dmg-requirements.txt
+apps/client/build/dmg-tools/bin/python scripts/package-macos-dmg.py \
+  --app apps/client/build/macos/Build/Products/Release/ReelNest.app \
+  --output-dir apps/client/build/macos/packages \
+  --architecture arm64 x86_64
+```
+
+  脚本为每个架构创建只含目标 Mach-O slice 的 DMG，加入 `Applications` 别名和Finder 拖放引导背景，然后挂载镜像复核签名、架构和白名单。CI 上传 DMG 及其 `.sha256`、`.manifest.json`，通用 App/tar.gz 只保留在 CI 内部 artifact。
 - 测试公共工具位于 `apps/client/test/support/`。内存凭据、可复用影片对、规范化临时根目录、临时文件授权通道分别由 `memory_credential_store.dart`、`video_library_fixture.dart`、`test_directories.dart`、`transient_access_fixture.dart` 提供。故障注入和真实原生授权仍使用各自专用测试。
 
 
@@ -197,7 +209,7 @@ Linux 正式发布继续采用系统依赖方案。目标机需要提供对应�
 
 - `.github/workflows/check.yml`：在 PR、`main`、`codex/**` 提交或手动触发时执行锁文件解析、格式检查、静态分析和测试。
 - `.github/workflows/build.yml`：在 `main`、`codex/**` 提交或手动触发时构建 Windows、macOS、Linux Release。
-- Windows 上传便携 ZIP；macOS 正式发布使用 arm64 与 x86_64 两个 ZIP，通用 tar.gz 仅作为 `reelnest-macos-ci-internal-*` CI 内部验证 artifact；Linux 上传依赖系统运行库的 tar.gz，并额外上传 `reelnest-linux-runtime-policy-*` 依赖说明。正式 artifact 不携带用户数据。产物保留 7 天。
+- Windows 上传便携 ZIP 和安装器 ZIP；macOS 正式发布使用 arm64 与 x86_64 两个 ZIP 及两个对应 DMG，通用 tar.gz 仅作为 `reelnest-macos-ci-internal-*` CI 内部验证 artifact；Linux 上传依赖系统运行库的 tar.gz，并额外上传 `reelnest-linux-runtime-policy-*` 依赖说明。正式 artifact 不携带用户数据。产物保留 7 天。
 - Windows 打包脚本会检查 PE x64 头、`reelnest.exe` 与 `data/app.so`，拒绝用户数据、凭据、缓存、日志、SQLite、PDB 和临时目录，并生成同名 `.sha256` 清单。Linux 使用 `scripts/package-linux.py` 检查 64 位 little-endian ELF、可执行权限、`lib/libapp.so`、路径逃逸和用户数据后生成 tar.gz 及 `.sha256` 清单。CI 上传归档和校验清单，但仍不等于目标系统上的人工安装验收。
 - CI 发布任务会在归档生成后执行 `scripts/windows-smoke.ps1` 和 `scripts/linux-smoke.sh`。Linux 无显示器时使用 `xvfb-run`，解压归档后启动 7 秒、请求正常退出并上传 JSON 报告。两项冒烟只覆盖启动、存活和退出，不覆盖可见 UI、媒体解码或真实来源。
 - 当前工作流不构建 iOS/Android，也不执行正式分发签名、公证、商店上传或正式发布。
@@ -206,17 +218,17 @@ Windows 安装器设计和当前实现见[安装器设计](INSTALLER_DESIGN.zh-C
 
 ### 整理发布候选包
 
-在仓库根目录使用 Python 3 和已登录的 GitHub CLI 运行[发布整理脚本](../scripts/stage-release.py)。将示例编号换成目标提交成功的 `Platform builds` 运行编号。产物过期后须重新构建。
+在仓库根目录使用 Python 3 和已登录的 GitHub CLI 运行[发布整理脚本](../scripts/stage-release.py)。将环境变量 `RUN_ID` 设为目标提交成功的 `Platform builds` 运行编号。产物过期后须重新构建。
 
 ```sh
-python3 scripts/stage-release.py 51003335659
-cd build/release-51003335659
+python3 scripts/stage-release.py "$RUN_ID"
+cd "build/release-$RUN_ID"
 shasum -a 256 -c SHA256SUMS
 ```
 
-脚本按运行编号和完整提交 SHA 选取三组 release 产物与 Linux 依赖说明，核对四个归档的架构清单、字节数及 Windows/Linux 的 SHA-256。macOS 两个 ZIP 的哈希在本地计算。依赖说明缺失、校验失败或目标目录已存在时停止。
+脚本按运行编号和完整提交 SHA 选取三组 release 产物与 Linux 依赖说明，核对架构清单、字节数及 Windows、Linux 和 DMG 的 SHA-256。macOS 两个 ZIP 的哈希在本地计算。依赖说明缺失、校验失败或目标目录已存在时停止。
 
-发版时用 `RELEASE-NOTES.md` 作为发布正文，保留 Apple Silicon、Intel 选包说明和 Linux 系统依赖。附件选 Windows x64 ZIP、Windows 安装器 ZIP、macOS arm64 和 x86_64 两个 ZIP、Linux x64 tar.gz 与 `SHA256SUMS`。通用包、文件清单和验证报告留在 CI。旧 run 没有安装器 artifact 时脚本会继续整理便携包，新的 run 会自动加入安装器 ZIP。正式签名及公证后若包内容发生变化，须重新验包并生成校验值。
+发版时用 `RELEASE-NOTES.md` 作为发布正文，保留 Apple Silicon、Intel 选包说明和 Linux 系统依赖。附件选 Windows x64 ZIP、Windows 安装器 ZIP、macOS arm64 和 x86_64 两个 ZIP、两个对应 DMG、Linux x64 tar.gz 与 `SHA256SUMS`。通用包、文件清单和验证报告留在 CI。默认要求两个 DMG 齐全。仅对没有 DMG 的历史运行追加 `--legacy-no-dmg`。正式签名及公证后若包内容发生变化，须重新验包并生成校验值。
 
 ## 验证记录的写法
 

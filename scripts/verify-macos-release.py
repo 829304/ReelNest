@@ -7,7 +7,6 @@ import argparse
 import json
 from pathlib import Path
 import plistlib
-import re
 import subprocess
 
 
@@ -84,10 +83,10 @@ def architecture(path: Path) -> set[str]:
         capture_output=True,
         text=True,
     )
-    return set(re.findall(r"\b(?:arm64|x86_64)\b", result.stdout + result.stderr))
+    return set(result.stdout.split())
 
 
-def verify(app: Path) -> dict[str, object]:
+def verify(app: Path, expected=EXPECTED_ARCHITECTURES) -> dict[str, object]:
     macho_files = validate_payload(app)
     info_path = app / "Contents/Info.plist"
     if not info_path.is_file():
@@ -111,10 +110,10 @@ def verify(app: Path) -> dict[str, object]:
     checked = {}
     for path in macho_files:
         arches = architecture(path.resolve())
-        if not EXPECTED_ARCHITECTURES <= arches:
+        if arches != expected:
             fail(
-                f"{path.relative_to(app)} is missing architectures "
-                f"{sorted(EXPECTED_ARCHITECTURES - arches)}: {sorted(arches)}"
+                f"{path.relative_to(app)} expected architectures "
+                f"{sorted(expected)}: {sorted(arches)}"
             )
         checked[str(path.relative_to(app))] = sorted(arches)
     return {

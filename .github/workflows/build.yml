@@ -105,6 +105,14 @@ jobs:
           python3 ../../scripts/size_manifest.py --archive build/reelnest-macos.tar.gz --output build/reelnest-macos.manifest.json
       - if: matrix.target == 'macos'
         run: python3 ../../scripts/macos-release.py --package-existing --package arm64 x86_64
+      - if: matrix.target == 'macos'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmg-tools"
+          "$RUNNER_TEMP/dmg-tools/bin/python" -m pip install --only-binary=:all: -r ../../scripts/dmg-requirements.txt
+          "$RUNNER_TEMP/dmg-tools/bin/python" ../../scripts/package-macos-dmg.py \
+            --app build/macos/Build/Products/Release/ReelNest.app \
+            --output-dir build/macos/packages \
+            --architecture arm64 x86_64
       - if: matrix.target == 'windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -145,6 +153,8 @@ jobs:
           path: |
             apps/client/build/macos/packages/*.zip
             apps/client/build/macos/packages/*.manifest.json
+            apps/client/build/macos/packages/*.dmg
+            apps/client/build/macos/packages/*.dmg.sha256
           if-no-files-found: error
           retention-days: 7
       - if: matrix.target == 'linux'
