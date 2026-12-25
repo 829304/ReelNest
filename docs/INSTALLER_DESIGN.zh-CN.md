@@ -53,7 +53,7 @@ Windows CI 在 Release ZIP 生成后，额外生成 `reelnest-windows-installer-
 
 ## 其他桌面平台
 
-- macOS 使用 arm64 和 x86_64 分架构 DMG。镜像采用标准拖放式安装界面，包含签名的单架构 `ReelNest.app`、`Applications` 别名和Finder 拖放引导背景。生成后自动挂载镜像并检查 Applications 别名、签名、白名单和 Mach-O 架构，避免把通用 App 或用户数据带入正式包。
+- macOS 使用 arm64 和 x86_64 分架构 DMG。镜像采用标准拖放式安装界面，包含签名的单架构 `ReelNest.app`、`Applications` 别名和 Finder 拖放引导背景。生成后自动挂载镜像并检查 Applications 别名、签名、白名单和 Mach-O 架构，避免把通用 App 或用户数据带入正式包。
 - Linux 继续使用系统依赖方案，安装引导负责依赖检查、目录选择和 `.desktop` 入口生成。
 - 三个平台共享安装状态、错误文案、回滚语义和发布验收矩阵。
 
@@ -65,3 +65,13 @@ Windows CI 在 Release ZIP 生成后，额外生成 `reelnest-windows-installer-
 - `ReelNest-macos-x86_64.dmg` 供 Intel Mac 使用。
 
 Finder 窗口为 640 × 380，深蓝渐变背景上显示安装提示、紫色箭头和对应芯片名称。两个 104 点图标分别位于左右两侧。用户打开镜像后，将 `ReelNest.app` 拖到 `Applications`。DMG 不写入用户目录，不携带旧登录态、媒体库、缓存或日志。通用 App 和通用 tar.gz 仍只用于 CI 内部兼容性检查。
+
+## Linux 用户级安装
+
+保留 x86_64 的 tar.gz。安装向导 `reelnest-linux-installer-x64.pyz` 内含同一份归档，用户任选一种下载。安装器使用 Python 3.9+，图形模式还需要 PyGObject 和 GTK 3。安装前应核对发布的 SHA-256。
+
+深色渐变窗口显示 ReelNest 图标、安装位置、依赖检测结果和安装按钮。缺少 GTK 绑定时可用命令行。运行库缺失时提示用户补齐后重新运行，不执行 sudo、不联网安装依赖。
+
+默认安装到 `~/.local/opt/ReelNest`。目录选择器和 `--prefix` 指定父目录。菜单入口写入 `$XDG_DATA_HOME/applications/io.github.user829304.reelnest.desktop`，默认使用 `~/.local/share/applications`。程序与用户库分离。
+
+升级前退出应用并选择原位置。安装器检查文件清单、哈希和菜单内容，遇到外来文件或修改过的安装时停止。在同一文件系统暂存新版本，菜单写入失败时恢复原目录。卸载只移除受管程序和菜单，保留用户媒体库、凭据及设置。卸载时需保留或重新下载安装器。

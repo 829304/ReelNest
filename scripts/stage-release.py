@@ -63,16 +63,22 @@ def collect(download, output, sha, legacy=False):
         checksums.append(f"{checksum}  {name}\n")
         package.rename(output / name)
 
-    installer = artifact("windows-release") / "reelnest-windows-installer-x64.zip"
-    installer_sidecar = installer.with_name(installer.name + ".sha256")
-    if installer.exists():
-        if not installer_sidecar.is_file():
-            raise SystemExit("Windows installer bundle is missing its SHA-256 sidecar")
+    linux_guide = ""
+    for platform, extension in (("windows", "zip"), ("linux", "pyz")):
+        installer = artifact(f"{platform}-release") / f"reelnest-{platform}-installer-x64.{extension}"
+        sidecar = installer.with_name(installer.name + ".sha256")
+        if not installer.exists() and not sidecar.exists():
+            continue  # Historical runs predate installers.
+        if installer.is_symlink() or not installer.is_file() or not sidecar.is_file():
+            raise SystemExit(f"Incomplete installer: {installer.name}")
         checksum = digest(installer)
-        if installer_sidecar.read_text(encoding="utf-8-sig").split() != [checksum, installer.name]:
-            raise SystemExit("Checksum mismatch: Windows installer bundle")
+        if sidecar.read_text(encoding="utf-8-sig").split() != [checksum, installer.name]:
+            raise SystemExit(f"Checksum mismatch: {installer.name}")
         installer.rename(output / installer.name)
         checksums.append(f"{checksum}  {installer.name}\n")
+        if platform == "linux":
+            linux_guide = ("Linux 安装向导需要 Python 3.9+ 和 PyGObject（GTK 3）。运行 "
+                           f"`python3 {installer.name}`，命令行安装可追加 `--install`。\n\n")
 
     (output / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8")
     (output / "RELEASE-NOTES.md").write_text(
@@ -81,7 +87,7 @@ def collect(download, output, sha, legacy=False):
            "推荐打开 DMG，将 ReelNest.app 拖到 Applications。也可下载 ZIP。")
         + "\n\n"
         "Windows 用户可以选择便携 ZIP 或 ReelNest 安装器 ZIP。\n\n"
-        "Linux x86_64 的 tar.gz 依赖系统运行库。请在启动前安装 "
+        + linux_guide + "Linux x86_64 仍依赖系统运行库，也可直接解压 tar.gz。请在启动前安装 "
         + "、".join(deps) + "。\n", encoding="utf-8")
 
 

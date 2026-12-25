@@ -76,11 +76,14 @@ jobs:
         shell: pwsh
         run: ../../scripts/windows-smoke.ps1 -ObservationSeconds 7
       - if: matrix.target == 'linux'
-        run: python3 ../../scripts/package-linux.py
+        run: python3 ../../scripts/package-linux.py --installer
       - if: matrix.target == 'linux'
         run: python3 ../../scripts/size_manifest.py --archive build/reelnest-linux-x64.tar.gz --output build/reelnest-linux-x64.manifest.json
       - if: matrix.target == 'linux'
-        run: sudo apt-get install -y xvfb && bash ../../scripts/linux-smoke.sh build/reelnest-linux-x64.tar.gz 7 build/linux-smoke.json
+        run: |
+          sudo apt-get install -y xvfb xauth python3-gi gir1.2-gtk-3.0 desktop-file-utils ffmpeg
+          xvfb-run -a /usr/bin/python3 ../../scripts/linux-installer-smoke.py build/reelnest-linux-installer-x64.pyz --native --report build/linux-installer-smoke.json
+          bash ../../scripts/linux-smoke.sh build/reelnest-linux-x64.tar.gz 7 build/linux-smoke.json
       - if: matrix.target == 'linux'
         run: |
           cat > build/reelnest-linux-runtime-policy.json <<'JSON'
@@ -132,6 +135,8 @@ jobs:
           path: |
             ${{ matrix.artifact }}
             ${{ matrix.artifact }}.sha256
+            apps/client/build/reelnest-linux-installer-x64.pyz
+            apps/client/build/reelnest-linux-installer-x64.pyz.sha256
             ${{ matrix.manifest }}
           if-no-files-found: error
           retention-days: 7
@@ -177,7 +182,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: reelnest-${{ matrix.target }}-smoke-${{ github.sha }}
-          path: apps/client/build/linux-smoke.json
+          path: |
+            apps/client/build/linux-smoke.json
+            apps/client/build/linux-installer-smoke.json
           if-no-files-found: error
           retention-days: 7
       - if: matrix.target == 'macos'

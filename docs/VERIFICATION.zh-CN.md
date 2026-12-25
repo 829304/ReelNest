@@ -107,7 +107,8 @@
 - 该结果属于 GitHub Actions Windows runner 的自动化证据，不能替代真实干净 Windows 系统的可见界面安装、正式 Authenticode 签名、升级回滚人工验收。
 - 以运行 `51113435363` 的内部通用 App 在本机生成两个 DMG。两者均通过 hdiutil 校验、只读挂载、Finder 背景和图标坐标、Applications 链接、签名、权限及白名单检查。各含 105 个 App 普通文件和 25 个目标架构 Mach-O。
 - arm64 为 28,196,030 bytes，SHA-256 为 `b0b1b3043d2afbd9181842fffa660c67dc51528480ff83b37e0653e49a92eafd`。x86_64 为 29,485,251 bytes，SHA-256 为 `545cab1ac5b2e42d084931f7215f3dd0fe3cae15ed806f24ee8279dbd05c326f`。
-- 从 arm64 镜像复制并重签的独立测试副本启动 7 秒后正常退出。待验收项包括新版 CI、Finder 可见拖放、Intel 实机启动、Developer ID 签名、公证、Gatekeeper 与升级回滚。Linux 安装引导仍待实现。
+- 从 arm64 镜像复制并重签的独立测试副本启动 7 秒后正常退出。待验收项包括 Finder 可见拖放、Intel 实机启动、Developer ID 签名、公证、Gatekeeper 与升级回滚。[运行 51704697497](https://github.com/829304/ReelNest/actions/runs/51704697497) 的两份 DMG 已通过 CI 及下载复核。
+- Linux 安装器使用上述运行的 x86_64 Release 文件在 macOS 隔离目录打包测试。安装、同版本覆盖、模拟菜单写入失败回滚、保留数据卸载、异常归档、链接与自定义菜单保护均通过。GTK 窗口、Linux 动态库探测、桌面文件验证与原生启动待 Linux CI 复验。
 
 ## 当前总览
 

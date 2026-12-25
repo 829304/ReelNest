@@ -157,7 +157,7 @@ apps/client/build/dmg-tools/bin/python scripts/package-macos-dmg.py \
   --architecture arm64 x86_64
 ```
 
-  脚本为每个架构创建只含目标 Mach-O slice 的 DMG，加入 `Applications` 别名和Finder 拖放引导背景，然后挂载镜像复核签名、架构和白名单。CI 上传 DMG 及其 `.sha256`、`.manifest.json`，通用 App/tar.gz 只保留在 CI 内部 artifact。
+  脚本为每个架构创建只含目标 Mach-O slice 的 DMG，加入 `Applications` 别名和 Finder 拖放引导背景，然后挂载镜像复核签名、架构和白名单。CI 上传 DMG 及其 `.sha256`、`.manifest.json`，通用 App/tar.gz 只保留在 CI 内部 artifact。
 - 测试公共工具位于 `apps/client/test/support/`。内存凭据、可复用影片对、规范化临时根目录、临时文件授权通道分别由 `memory_credential_store.dart`、`video_library_fixture.dart`、`test_directories.dart`、`transient_access_fixture.dart` 提供。故障注入和真实原生授权仍使用各自专用测试。
 
 
@@ -205,11 +205,31 @@ sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc+
 
 Linux 正式发布继续采用系统依赖方案。目标机需要提供对应的 libmpv/mpv、FFmpeg 和桌面运行库，当前 tar.gz 不宣称完全自包含。发行环境仍需单独验证运行时依赖和打包策略。
 
+### Linux 安装引导
+
+在仓库根目录对已构建的 Linux Release 执行下列命令。打包要求输出文件尚不存在。原生验证使用系统 Python、PyGObject、GTK 3、desktop-file-utils、Xvfb、xauth 及应用运行库。
+
+```sh
+python3 scripts/package-linux.py --installer
+xvfb-run -a /usr/bin/python3 scripts/linux-installer-smoke.py apps/client/build/reelnest-linux-installer-x64.pyz --native
+```
+
+从下载目录用普通用户执行。自定义位置时，安装和卸载都追加相同的 `--prefix /绝对路径`。不带参数时显示向导。
+
+```sh
+python3 reelnest-linux-installer-x64.pyz --check
+python3 reelnest-linux-installer-x64.pyz
+# 命令行安装
+python3 reelnest-linux-installer-x64.pyz --install
+# 卸载并保留用户数据
+python3 reelnest-linux-installer-x64.pyz --uninstall
+```
+
 ## CI
 
 - `.github/workflows/check.yml`：在 PR、`main`、`codex/**` 提交或手动触发时执行锁文件解析、格式检查、静态分析和测试。
 - `.github/workflows/build.yml`：在 `main`、`codex/**` 提交或手动触发时构建 Windows、macOS、Linux Release。
-- Windows 上传便携 ZIP 和安装器 ZIP；macOS 正式发布使用 arm64 与 x86_64 两个 ZIP 及两个对应 DMG，通用 tar.gz 仅作为 `reelnest-macos-ci-internal-*` CI 内部验证 artifact；Linux 上传依赖系统运行库的 tar.gz，并额外上传 `reelnest-linux-runtime-policy-*` 依赖说明。正式 artifact 不携带用户数据。产物保留 7 天。
+- Windows 上传便携 ZIP 和安装器 ZIP；macOS 正式发布使用 arm64 与 x86_64 两个 ZIP 及两个对应 DMG，通用 tar.gz 仅作为 `reelnest-macos-ci-internal-*` CI 内部验证 artifact；Linux 上传依赖系统运行库的 tar.gz 和安装器 pyz，并额外上传 `reelnest-linux-runtime-policy-*` 依赖说明。正式 artifact 不携带用户数据。产物保留 7 天。
 - Windows 打包脚本会检查 PE x64 头、`reelnest.exe` 与 `data/app.so`，拒绝用户数据、凭据、缓存、日志、SQLite、PDB 和临时目录，并生成同名 `.sha256` 清单。Linux 使用 `scripts/package-linux.py` 检查 64 位 little-endian ELF、可执行权限、`lib/libapp.so`、路径逃逸和用户数据后生成 tar.gz 及 `.sha256` 清单。CI 上传归档和校验清单，但仍不等于目标系统上的人工安装验收。
 - CI 发布任务会在归档生成后执行 `scripts/windows-smoke.ps1` 和 `scripts/linux-smoke.sh`。Linux 无显示器时使用 `xvfb-run`，解压归档后启动 7 秒、请求正常退出并上传 JSON 报告。两项冒烟只覆盖启动、存活和退出，不覆盖可见 UI、媒体解码或真实来源。
 - 当前工作流不构建 iOS/Android，也不执行正式分发签名、公证、商店上传或正式发布。
@@ -228,7 +248,7 @@ shasum -a 256 -c SHA256SUMS
 
 脚本按运行编号和完整提交 SHA 选取三组 release 产物与 Linux 依赖说明，核对架构清单、字节数及 Windows、Linux 和 DMG 的 SHA-256。macOS 两个 ZIP 的哈希在本地计算。依赖说明缺失、校验失败或目标目录已存在时停止。
 
-发版时用 `RELEASE-NOTES.md` 作为发布正文，保留 Apple Silicon、Intel 选包说明和 Linux 系统依赖。附件选 Windows x64 ZIP、Windows 安装器 ZIP、macOS arm64 和 x86_64 两个 ZIP、两个对应 DMG、Linux x64 tar.gz 与 `SHA256SUMS`。通用包、文件清单和验证报告留在 CI。默认要求两个 DMG 齐全。仅对没有 DMG 的历史运行追加 `--legacy-no-dmg`。正式签名及公证后若包内容发生变化，须重新验包并生成校验值。
+发版时用 `RELEASE-NOTES.md` 作为发布正文，保留 Apple Silicon、Intel 选包说明和 Linux 系统依赖。附件选 Windows x64 ZIP、Windows 安装器 ZIP、macOS arm64 和 x86_64 两个 ZIP、两个对应 DMG、Linux x64 tar.gz、Linux 安装器 pyz 与 `SHA256SUMS`。通用包、文件清单和验证报告留在 CI。默认要求两个 DMG 齐全。仅对没有 DMG 的历史运行追加 `--legacy-no-dmg`。正式签名及公证后若包内容发生变化，须重新验包并生成校验值。
 
 ## 验证记录的写法
 

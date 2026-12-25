@@ -9,6 +9,7 @@ import posixpath
 from pathlib import Path
 import stat
 import tarfile
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,12 +143,26 @@ def package(bundle: Path, destination: Path) -> None:
     print(f"{checksum_path}  {checksum_path.read_text(encoding='utf-8').strip()}")
 
 
+def installer(archive: Path):
+    destination = archive.parent / "reelnest-linux-installer-x64.pyz"
+    source = Path(__file__).with_name("linux_installer.py").read_text(encoding="utf-8")
+    checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+    with zipfile.ZipFile(destination, "x") as package_file:
+        package_file.writestr("__main__.py", source.replace("@PAYLOAD_SHA256@", checksum))
+        package_file.write(archive, "release.tar.gz")
+    write_checksum(destination)
+    print(destination, destination.stat().st_size)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, default=DEFAULT_BUNDLE)
     parser.add_argument("--destination", type=Path, default=DEFAULT_DESTINATION)
+    parser.add_argument("--installer", action="store_true")
     args = parser.parse_args()
     package(args.bundle.resolve(), args.destination.resolve())
+    if args.installer:
+        installer(args.destination.resolve())
 
 
 if __name__ == "__main__":
