@@ -1,14 +1,19 @@
+import 'dart:convert';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart'
     show Brightness, Size, TextInputAction, Theme;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/app/router.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/playback_record.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
+import 'package:reelnest/domain/source_media_type.dart';
+import 'package:reelnest/domain/source_options.dart';
 import 'package:reelnest/domain/video_library.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/data/home_repository.dart';
@@ -31,11 +36,13 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/updates/application/update_provider.dart';
 import 'package:reelnest/platform/app_platform.dart';
 import 'package:reelnest/shell/ios_shell.dart';
+import 'package:reelnest/storage/preference_store.dart';
 import 'package:reelnest/ui/ios/ios_theme.dart';
 
 import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_tmdb_settings.dart';
 import 'support/memory_credential_store.dart';
+import 'support/recording_source_scans.dart';
 import 'support/test_database.dart';
 
 class _PipCoordinator implements IosPlaybackCoordinator {
@@ -56,6 +63,7 @@ class _PipCoordinator implements IosPlaybackCoordinator {
   Future<PlaybackSession> open(
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
+    Duration? startAt,
   }) => throw UnimplementedError();
 
   @override
@@ -176,6 +184,7 @@ Future<void> _pumpIosApp(
   HomeRepository? homeRepository,
   SourceRepository? repositoryOverride,
   RatingsClient? ratingsClient,
+  List<Override> extraOverrides = const [],
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(393, 852);
@@ -213,6 +222,7 @@ Future<void> _pumpIosApp(
           homeRepositoryProvider.overrideWithValue(homeRepository),
         if (ratingsClient != null)
           ratingsClientProvider.overrideWithValue(ratingsClient),
+        ...extraOverrides,
       ],
       child: const ReelNestApp(),
     ),
@@ -449,6 +459,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('ios-source-actions-emby-1')));
     await tester.pumpAndSettle();
     expect(find.text('立即同步'), findsOneWidget);
+    expect(find.text('重命名…'), findsOneWidget);
     expect(find.text('选库与同步策略…'), findsOneWidget);
     expect(find.text('重新认证…'), findsOneWidget);
     expect(find.text('移除服务器'), findsOneWidget);
@@ -458,6 +469,122 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('ios-source-emby-1')), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS source management renames a remote server', (tester) async {
+    final repository = memorySources();
+    addTearDown(repository.close);
+    final fixture = _remoteSource();
+    final source = await tester.runAsync(
+      () => repository.add(
+        sourceId: fixture.id,
+        kind: fixture.kind,
+        name: fixture.name,
+        location: fixture.location,
+      ),
+    );
+    await _pumpIosApp(
+      tester,
+      repositoryOverride: repository,
+      sources: [source!],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-library')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-source-actions-emby-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-source-action-rename')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-source-rename-sheet')),
+      findsOneWidget,
+    );
+    final input = find.byKey(const ValueKey('ios-source-rename-input'));
+    expect(
+      tester.widget<CupertinoTextField>(input).controller?.text,
+      '家庭 Emby',
+    );
+
+    await tester.enterText(input, '   ');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-source-rename-save')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-source-rename-sheet')),
+      findsOneWidget,
+    );
+
+    await tester.enterText(input, '书房 Emby');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-source-rename-save')));
+    await tester.pumpAndSettle();
+    MediaSource? saved;
+    for (var i = 0; i < 100; i++) {
+      saved = await tester.runAsync(() => repository.source('emby-1'));
+      if (saved?.name == '书房 Emby') break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    expect(saved?.name, '书房 Emby');
+    expect(find.byKey(const ValueKey('ios-source-rename-sheet')), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS rename failure keeps the sheet input and allows retry', (
+    tester,
+  ) async {
+    final base = memorySources();
+    final repository = _FailingRenameRepository(base);
+    addTearDown(repository.close);
+    final fixture = _remoteSource();
+    final source = await tester.runAsync(
+      () => repository.add(
+        sourceId: fixture.id,
+        kind: fixture.kind,
+        name: fixture.name,
+        location: fixture.location,
+      ),
+    );
+    await _pumpIosApp(
+      tester,
+      repositoryOverride: repository,
+      sources: [source!],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-library')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-source-actions-emby-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-source-action-rename')));
+    await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('ios-source-rename-sheet'));
+    final input = find.byKey(const ValueKey('ios-source-rename-input'));
+    await tester.enterText(input, '失败名称');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-source-rename-save')));
+    await tester.pumpAndSettle();
+    expect(sheet, findsOneWidget);
+    expect(tester.widget<CupertinoTextField>(input).controller?.text, '失败名称');
+    expect(
+      find.byKey(const ValueKey('ios-source-rename-error')),
+      findsOneWidget,
+    );
+    expect(find.text('名称保存失败'), findsOneWidget);
+
+    await tester.enterText(input, '书房 Emby');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-source-rename-save')));
+    await tester.pumpAndSettle();
+    MediaSource? saved;
+    for (var i = 0; i < 100; i++) {
+      saved = await tester.runAsync(() => repository.source('emby-1'));
+      if (saved?.name == '书房 Emby') break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    expect(saved?.name, '书房 Emby');
+    expect(sheet, findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('iOS settings changes appearance and links to media servers', (
@@ -532,6 +659,80 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('ios-search-clear-history')));
     await tester.pumpAndSettle();
     expect(find.text('最近搜索'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS search history persists and restores across launches', (
+    tester,
+  ) async {
+    const historyKey = 'ios.search.history';
+    final repository = memorySources();
+    addTearDown(repository.close);
+    final source = _remoteSource();
+    final home = _EmptySearchHomeRepository(repository);
+    Future<String?> storedHistory() {
+      return tester.runAsync<String?>(
+        () => repository.database.preferenceValue(historyKey),
+      );
+    }
+
+    await _pumpIosApp(
+      tester,
+      repositoryOverride: repository,
+      sources: [source],
+      homeRepository: home,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('ios-search-field')),
+      '沙丘',
+    );
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    String? persisted;
+    for (var i = 0; i < 100; i++) {
+      persisted = await storedHistory();
+      if (persisted == jsonEncode(['沙丘'])) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    expect(persisted, jsonEncode(['沙丘']));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    await _pumpIosApp(
+      tester,
+      repositoryOverride: repository,
+      sources: [source],
+      homeRepository: home,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-search')));
+    await tester.pumpAndSettle();
+    final restored = find.byKey(const ValueKey('ios-search-history-沙丘'));
+    for (var i = 0; i < 100 && restored.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    expect(restored, findsOneWidget);
+    expect(find.text('最近搜索'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('ios-search-clear-history')));
+    await tester.pumpAndSettle();
+    String? cleared = 'pending';
+    for (var i = 0; i < 100; i++) {
+      cleared = await storedHistory();
+      if (cleared == null) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    expect(cleared, isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('iOS search filters results by type and source', (tester) async {
@@ -748,6 +949,35 @@ void main() {
     expect(find.text('未配置'), findsOneWidget);
     expect(find.text('已清除 MDBList API Key。'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS library tab can sync every remote source at once', (
+    tester,
+  ) async {
+    final emby = _remoteSource();
+    final jellyfin = _remoteSource(
+      id: 'jellyfin-1',
+      name: '家庭 Jellyfin',
+      kind: MediaSourceKind.jellyfin,
+    );
+    await _pumpIosApp(
+      tester,
+      sources: [emby, jellyfin],
+      extraOverrides: [
+        sourceScansProvider.overrideWith(RecordingSourceScans.new),
+      ],
+    );
+    final scans = ProviderScope.containerOf(
+      tester.element(find.byType(ReelNestApp)),
+    ).read(sourceScansProvider.notifier) as RecordingSourceScans;
+    await tester.tap(find.byKey(const ValueKey('ios-tab-library')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-sync-all-sources')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-sync-all-sources')));
+    await tester.pump();
+    expect(scans.scannedAll, [
+      [emby.id, jellyfin.id],
+    ]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
 
 class _FakeRatingsClient implements RatingsClient {
@@ -766,5 +996,36 @@ class _FakeRatingsClient implements RatingsClient {
     ScanCancellation? cancellation,
   }) async {
     if (apiKey != 'valid-key') throw const RatingsFailure('invalid');
+  }
+}
+
+class _FailingRenameRepository extends SourceRepository {
+  _FailingRenameRepository(SourceRepository base)
+    : super(database: base.database, adapters: const {});
+
+  @override
+  Future<MediaSource> updateSettings(
+    String id, {
+    String? name,
+    bool? recursive,
+    bool? ignoreHidden,
+    SourceMediaType? mediaType,
+    int? minimumFileSize,
+    SourceOptions? options,
+    bool allowDuringScan = false,
+  }) {
+    if (name == '失败名称') {
+      return Future.error(const SourceFailure('名称保存失败'));
+    }
+    return super.updateSettings(
+      id,
+      name: name,
+      recursive: recursive,
+      ignoreHidden: ignoreHidden,
+      mediaType: mediaType,
+      minimumFileSize: minimumFileSize,
+      options: options,
+      allowDuringScan: allowDuringScan,
+    );
   }
 }

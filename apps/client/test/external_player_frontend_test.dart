@@ -43,7 +43,7 @@ class _FailureSession extends PlaybackSession {
       );
 
   @override
-  Future<void> open(MediaIdentity identity) async {
+  Future<void> open(MediaIdentity identity, {Duration? at}) async {
     item = _video(identity.localId);
     loading = false;
     error = '测试播放失败';

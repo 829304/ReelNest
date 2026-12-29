@@ -15,11 +15,13 @@ class EmbyLibrarySynchronizer {
   const EmbyLibrarySynchronizer({
     required this.libraries,
     required this.page,
+    this.libraryFilter,
     this.maxPages = 10000,
   });
   final Future<List<EmbyLibrary>> Function(ScanCancellation cancellation)
   libraries;
   final EmbyPageLoader page;
+  final bool Function(EmbyLibrary library)? libraryFilter;
   final int maxPages;
 
   Future<List<IndexedMedia>> fetch(
@@ -28,16 +30,21 @@ class EmbyLibrarySynchronizer {
     void Function(SourceScanProgress)? onProgress,
   }) async {
     cancellation.check();
-    final available = await libraries(cancellation);
+    final allLibraries = await libraries(cancellation);
     cancellation.check();
+    final filter = libraryFilter;
+    final available = filter == null
+        ? allLibraries
+        : allLibraries.where(filter).toList(growable: false);
     final selected = source.options.selectedEmbyLibraryIDs.toSet();
     final scope = available
         .where((l) => selected.isEmpty || selected.contains(l.id))
         .toList();
     // The original queries the root if Views is genuinely empty in all-libraries mode.
+    // A platform-filtered library list (iOS hides music) is not an empty server.
     final parents = <EmbyLibrary?>[
       ...scope,
-      if (available.isEmpty && selected.isEmpty) null,
+      if (allLibraries.isEmpty && selected.isEmpty) null,
     ];
     final mapper = EmbyItemMapper(source.id, DateTime.now().toUtc());
     final items = <String, IndexedMedia>{};

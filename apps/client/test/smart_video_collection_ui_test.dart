@@ -47,6 +47,8 @@ class _RemoteWrites implements EmbyConnectionRepository {
     Iterable<MediaIdentity> identities,
     bool watched, {
     bool clearHistory = false,
+    ScanCancellation? cancellation,
+    void Function(int processed, int total)? onProgress,
   }) async {
     final ids = identities.toList();
     final sourceId = ids.first.sourceId;

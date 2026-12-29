@@ -6,9 +6,19 @@ class IosPlaybackRequest {
     required this.identity,
     required this.title,
     this.subtitle,
+    this.startAt,
+    this.remoteMedia = false,
   });
 
   final MediaIdentity identity;
   final String title;
   final String? subtitle;
+
+  /// Explicit playback start position. Used by "重新播放" for watched items,
+  /// whose saved progress sits at the end of the media.
+  final Duration? startAt;
+
+  /// Lets the player identify remote HTTP(S) media before the session exposes
+  /// the item, so loading/error states can show the `-- KB/s` HUD placeholder.
+  final bool remoteMedia;
 }

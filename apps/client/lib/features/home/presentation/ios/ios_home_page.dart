@@ -144,7 +144,14 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     }
   }
 
-  Future<void> _refreshHome({bool retrySeeds = false}) async {
+  Future<void> _refreshHome({bool retrySeeds = false, bool sync = true}) async {
+    if (sync) {
+      final source = ref.read(iosActiveSourceProvider);
+      if (source != null) {
+        await ref.read(sourceScansProvider.notifier).scan(source.id);
+        if (!mounted) return;
+      }
+    }
     try {
       ref.invalidate(sourcesProvider);
       await ref.read(sourcesProvider.future);
@@ -173,6 +180,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     MediaSource? active,
     List<MediaSource> sources,
   ) async {
+    final scanBusy =
+        active != null &&
+        (ref.read(sourceScansProvider)[active.id]?.busy ?? false);
     final result = await showGeneralDialog<_IosLibraryMenuResult>(
       context: context,
       useRootNavigator: true,
@@ -188,6 +198,7 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
             .where((source) => source.id != active?.id)
             .toList(growable: false),
         topInset: MediaQuery.paddingOf(context).top,
+        settingsEnabled: !scanBusy,
       ),
       transitionBuilder: (_, animation, _, child) {
         if (MediaQuery.disableAnimationsOf(context)) return child;
@@ -215,8 +226,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
         await _refreshHome(retrySeeds: true);
       case _IosLibraryMenuAction.settings:
         if (active == null) return;
-        await showIosSourceSettings(context, active);
-        if (mounted) await _refreshHome();
+        final saved = await showIosSourceSettings(context, active);
+        if (!mounted || saved == null) return;
+        await _refreshHome(sync: saved);
       case _IosLibraryMenuAction.switchSource:
         final source = result.source;
         if (source == null) return;
@@ -390,6 +402,7 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     final scanning =
         activeSource != null &&
         (scans[activeSource.id] ?? const SourceScanState()).busy;
+    final activeScan = activeSource == null ? null : scans[activeSource.id];
     final seedLoading = activeSeed?.isLoading ?? false;
     final initialLoading =
         !anyContent &&
@@ -436,6 +449,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
         activeSource: activeSource,
         loadingMore: loadingMore,
         scanning: scanning,
+        syncError: activeScan?.failed == true
+            ? (activeScan?.message ?? '媒体库同步失败，请检查服务器连接。')
+            : null,
       );
     }
 
@@ -461,41 +477,39 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
               _ambientHomePalette(heroAmbient, p),
             ],
           );
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: statusStyle,
-      child: Theme(
-        data: homeTheme,
-        child: IosPageScaffold(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (displayedHeroArtwork != null &&
-                  heroAmbient != null &&
-                  heroItems.isNotEmpty)
-                Positioned.fill(
-                  child: _IosHomeAmbientBackground(
-                    identityKey:
-                        '${currentHero!.item.identity.sourceId}:${currentHero.item.identity.localId}',
-                    artwork: displayedHeroArtwork,
-                    palette: heroAmbient,
-                  ),
-                ),
-              body,
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: _IosHomeTopBar(
-                  overHero: overHero,
-                  ambient: heroAmbient,
-                  activeSource: activeSource,
-                  onSearch: () => context.go('/search'),
-                  onLibraries: () =>
-                      unawaited(_openLibraryMenu(activeSource, remoteSources)),
+    return Theme(
+      data: homeTheme,
+      child: IosPageScaffold(
+        statusStyle: statusStyle,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (displayedHeroArtwork != null &&
+                heroAmbient != null &&
+                heroItems.isNotEmpty)
+              Positioned.fill(
+                child: _IosHomeAmbientBackground(
+                  identityKey:
+                      '${currentHero!.item.identity.sourceId}:${currentHero.item.identity.localId}',
+                  artwork: displayedHeroArtwork,
+                  palette: heroAmbient,
                 ),
               ),
-            ],
-          ),
+            body,
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: _IosHomeTopBar(
+                overHero: overHero,
+                ambient: heroAmbient,
+                activeSource: activeSource,
+                onSearch: () => context.go('/search'),
+                onLibraries: () =>
+                    unawaited(_openLibraryMenu(activeSource, remoteSources)),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -512,6 +526,7 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
     required MediaSource? activeSource,
     required bool loadingMore,
     required bool scanning,
+    String? syncError,
   }) {
     final notices = <Widget>[
       if (_addError case final error?)
@@ -520,6 +535,13 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
           message: error,
           actionLabel: '关闭',
           onAction: () => setState(() => _addError = null),
+        ),
+      if (syncError != null)
+        IosNotice(
+          kind: IosNoticeKind.error,
+          message: syncError,
+          actionLabel: '重试',
+          onAction: () => unawaited(_refreshHome(retrySeeds: true)),
         ),
       if (errorMap.isNotEmpty)
         IosNotice(
@@ -1305,11 +1327,13 @@ class _IosLibraryMenuOverlay extends StatelessWidget {
     required this.active,
     required this.others,
     required this.topInset,
+    this.settingsEnabled = true,
   });
 
   final MediaSource? active;
   final List<MediaSource> others;
   final double topInset;
+  final bool settingsEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -1362,11 +1386,13 @@ class _IosLibraryMenuOverlay extends StatelessWidget {
                         key: const ValueKey('ios-library-menu-settings'),
                         icon: CupertinoIcons.slider_horizontal_3,
                         title: '媒体库设置（${active!.name}）',
-                        onTap: () => Navigator.of(context).pop(
-                          const _IosLibraryMenuResult(
-                            _IosLibraryMenuAction.settings,
-                          ),
-                        ),
+                        onTap: settingsEnabled
+                            ? () => Navigator.of(context).pop(
+                                const _IosLibraryMenuResult(
+                                  _IosLibraryMenuAction.settings,
+                                ),
+                              )
+                            : null,
                       ),
                     if (others.isNotEmpty) ...[
                       Padding(
@@ -1418,7 +1444,7 @@ class _IosLibraryMenuItem extends StatelessWidget {
   final IconData? icon;
   final Widget? leading;
   final String title;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1428,35 +1454,38 @@ class _IosLibraryMenuItem extends StatelessWidget {
       minimumSize: const Size(0, 0),
       pressedOpacity: .55,
       onPressed: onTap,
-      child: SizedBox(
-        height: 44,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 22,
-                child: Center(
-                  child:
-                      leading ??
-                      Icon(
-                        icon ?? CupertinoIcons.ellipsis,
-                        size: 18,
-                        color: p.accent,
-                      ),
+      child: Opacity(
+        opacity: onTap == null ? .42 : 1,
+        child: SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 22,
+                  child: Center(
+                    child:
+                        leading ??
+                        Icon(
+                          icon ?? CupertinoIcons.ellipsis,
+                          size: 18,
+                          color: p.accent,
+                        ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: IosText.callout(p)
-                      .copyWith(fontSize: 15, fontWeight: FontWeight.w500),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: IosText.callout(p)
+                        .copyWith(fontSize: 15, fontWeight: FontWeight.w500),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

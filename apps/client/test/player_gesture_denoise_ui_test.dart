@@ -332,7 +332,7 @@ class _PlayerSession extends PlaybackSession {
   final _decoder = FakeVideoEngine();
 
   @override
-  Future<void> open(MediaIdentity identity) async {
+  Future<void> open(MediaIdentity identity, {Duration? at}) async {
     item = IndexedMedia(
       identity: identity,
       title: '手势测试影片',

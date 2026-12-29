@@ -86,7 +86,7 @@ class _LayoutSession extends PlaybackSession {
         createEngine: FakeVideoEngine.new,
       );
   @override
-  Future<void> open(MediaIdentity identity) async {
+  Future<void> open(MediaIdentity identity, {Duration? at}) async {
     loading = true;
   }
 

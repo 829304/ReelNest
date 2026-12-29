@@ -11,7 +11,14 @@ import '../../application/source_providers.dart';
 import '../media_server_brand_mark.dart';
 import 'ios_source_actions.dart';
 
-enum _IosSourceAction { sync, cancelSync, settings, reauthenticate, remove }
+enum _IosSourceAction {
+  sync,
+  cancelSync,
+  rename,
+  settings,
+  reauthenticate,
+  remove,
+}
 
 /// 媒体库 tab: add and manage remote media servers/libraries. Poster browsing
 /// and category lists live in home browse pages, not in this management tab.
@@ -57,6 +64,16 @@ class _IosLibraryPageState extends ConsumerState<IosLibraryPage>
     }
   }
 
+  void _syncAll(List<MediaSource> sources) {
+    if (_busy || sources.isEmpty) return;
+    setState(() => _error = null);
+    unawaited(
+      ref
+          .read(sourceScansProvider.notifier)
+          .scanAll(sources.where((source) => source.kind.isRemoteVideoSource)),
+    );
+  }
+
   Future<void> _showSourceActions(
     MediaSource source,
     SourceScanState scan,
@@ -75,25 +92,34 @@ class _IosLibraryPageState extends ConsumerState<IosLibraryPage>
             ),
             child: Text(scan.busy ? '取消同步' : '立即同步'),
           ),
-          CupertinoActionSheetAction(
-            key: const ValueKey('ios-source-action-settings'),
-            onPressed: () =>
-                Navigator.of(sheetContext).pop(_IosSourceAction.settings),
-            child: const Text('选库与同步策略…'),
-          ),
-          CupertinoActionSheetAction(
-            key: const ValueKey('ios-source-action-reauthenticate'),
-            onPressed: () =>
-                Navigator.of(sheetContext).pop(_IosSourceAction.reauthenticate),
-            child: const Text('重新认证…'),
-          ),
-          CupertinoActionSheetAction(
-            key: const ValueKey('ios-source-action-remove'),
-            isDestructiveAction: true,
-            onPressed: () =>
-                Navigator.of(sheetContext).pop(_IosSourceAction.remove),
-            child: const Text('移除服务器'),
-          ),
+          if (!scan.busy) ...[
+            CupertinoActionSheetAction(
+              key: const ValueKey('ios-source-action-rename'),
+              onPressed: () =>
+                  Navigator.of(sheetContext).pop(_IosSourceAction.rename),
+              child: const Text('重命名…'),
+            ),
+            CupertinoActionSheetAction(
+              key: const ValueKey('ios-source-action-settings'),
+              onPressed: () =>
+                  Navigator.of(sheetContext).pop(_IosSourceAction.settings),
+              child: const Text('选库与同步策略…'),
+            ),
+            CupertinoActionSheetAction(
+              key: const ValueKey('ios-source-action-reauthenticate'),
+              onPressed: () =>
+                  Navigator.of(sheetContext)
+                      .pop(_IosSourceAction.reauthenticate),
+              child: const Text('重新认证…'),
+            ),
+            CupertinoActionSheetAction(
+              key: const ValueKey('ios-source-action-remove'),
+              isDestructiveAction: true,
+              onPressed: () =>
+                  Navigator.of(sheetContext).pop(_IosSourceAction.remove),
+              child: const Text('移除服务器'),
+            ),
+          ],
         ],
         cancelButton: CupertinoActionSheetAction(
           isDefaultAction: true,
@@ -109,6 +135,8 @@ class _IosLibraryPageState extends ConsumerState<IosLibraryPage>
         unawaited(ref.read(sourceScansProvider.notifier).scan(source.id));
       case _IosSourceAction.cancelSync:
         ref.read(sourceScansProvider.notifier).cancel(source.id);
+      case _IosSourceAction.rename:
+        await _rename(source);
       case _IosSourceAction.settings:
         await showIosSourceSettings(context, source);
       case _IosSourceAction.reauthenticate:
@@ -116,6 +144,20 @@ class _IosLibraryPageState extends ConsumerState<IosLibraryPage>
       case _IosSourceAction.remove:
         await _confirmRemove(source);
     }
+  }
+
+  Future<void> _rename(MediaSource source) async {
+    if (_busy) return;
+    await showCupertinoModalPopup<bool>(
+      context: context,
+      barrierColor: const Color(0x8C000000),
+      builder: (_) => _IosRenameSourceSheet(
+        initial: source.name,
+        onSave: (name) => ref
+            .read(sourceRepositoryProvider)
+            .updateSettings(source.id, name: name, allowDuringScan: true),
+      ),
+    );
   }
 
   Future<void> _confirmRemove(MediaSource source) async {
@@ -182,11 +224,25 @@ class _IosLibraryPageState extends ConsumerState<IosLibraryPage>
             child: IosLargeTitleHeader(
               title: '媒体库',
               subtitle: subtitle,
-              trailing: IosCircleIconButton(
-                key: const ValueKey('ios-add-server'),
-                icon: CupertinoIcons.add,
-                semanticLabel: '添加媒体服务器',
-                onPressed: _busy ? null : _add,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (items != null && items.isNotEmpty) ...[
+                    IosCircleIconButton(
+                      key: const ValueKey('ios-sync-all-sources'),
+                      icon: CupertinoIcons.arrow_2_circlepath,
+                      semanticLabel: '同步全部媒体服务器',
+                      onPressed: _busy ? null : () => _syncAll(items),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  IosCircleIconButton(
+                    key: const ValueKey('ios-add-server'),
+                    icon: CupertinoIcons.add,
+                    semanticLabel: '添加媒体服务器',
+                    onPressed: _busy ? null : _add,
+                  ),
+                ],
               ),
             ),
           ),
@@ -346,8 +402,17 @@ class _IosSourceCard extends StatelessWidget {
       if (address.isNotEmpty && address != source.name) address,
       if (source.itemCount > 0) '${source.itemCount} 项',
     ].join(' · ');
+    final scanMessage =
+        scan.message ??
+        (scan.busy
+            ? scan.queued
+                  ? '等待同步'
+                  : scan.progress.processedFiles > 0
+                  ? '已读取 ${scan.progress.processedFiles} 个媒体条目'
+                  : '正在同步媒体库…'
+            : null);
     return IosCard(
-      onTap: enabled ? onOpen : null,
+      onTap: enabled && !scan.busy ? onOpen : null,
       semanticLabel: '${source.name}，$statusLabel',
       padding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
       child: Row(
@@ -397,7 +462,7 @@ class _IosSourceCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: IosText.footnote(p),
                 ),
-                if (scan.message case final message?) ...[
+                if (scanMessage case final message?) ...[
                   const SizedBox(height: 6),
                   Text(
                     message,
@@ -470,7 +535,143 @@ class _IosSourceCard extends StatelessWidget {
     return switch (reachable) {
       false => ('离线', p.warning),
       true => ('在线', p.success),
-      null => ('在线', p.success),
+      null => ('检测中', p.secondaryLabel),
     };
+  }
+}
+
+class _IosRenameSourceSheet extends StatefulWidget {
+  const _IosRenameSourceSheet({required this.initial, required this.onSave});
+
+  final String initial;
+  final Future<Object?> Function(String name) onSave;
+
+  @override
+  State<_IosRenameSourceSheet> createState() => _IosRenameSourceSheetState();
+}
+
+class _IosRenameSourceSheetState extends State<_IosRenameSourceSheet> {
+  late final TextEditingController _controller;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initial)
+      ..addListener(
+        () => setState(() {
+          _error = null;
+        }),
+      );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final value = _controller.text.trim();
+    if (value.isEmpty || _saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(value);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = sourceErrorMessage(error);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final value = _controller.text.trim();
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: IosBottomSheetPanel(
+        key: const ValueKey('ios-source-rename-sheet'),
+        title: '重命名来源',
+        subtitle: '仅修改本应用内的显示名称',
+        maxHeightFactor: .62,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              CupertinoTextField(
+                key: const ValueKey('ios-source-rename-input'),
+                controller: _controller,
+                autofocus: true,
+                enabled: !_saving,
+                maxLength: 32,
+                placeholder: '输入来源名称',
+                style: IosText.callout(p).copyWith(fontSize: 14.5),
+                placeholderStyle: IosText.callout(
+                  p,
+                  color: p.tertiaryLabel,
+                ).copyWith(fontSize: 14.5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: p.fill,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: p.separator.withValues(alpha: .55),
+                    width: .5,
+                  ),
+                ),
+                onSubmitted: (_) => unawaited(_save()),
+              ),
+              if (_error case final error?) ...[
+                const SizedBox(height: 4),
+                IosNotice(
+                  key: const ValueKey('ios-source-rename-error'),
+                  kind: IosNoticeKind.error,
+                  message: error,
+                ),
+              ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: IosSecondaryButton(
+                      key: const ValueKey('ios-source-rename-cancel'),
+                      label: '取消',
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: IosPrimaryButton(
+                      key: const ValueKey('ios-source-rename-save'),
+                      label: _saving ? '保存中…' : '保存',
+                      onPressed: value.isEmpty || _saving
+                          ? null
+                          : () => unawaited(_save()),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

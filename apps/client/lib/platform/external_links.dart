@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'windows_shell.dart';
@@ -13,6 +14,19 @@ final externalLinkOpenerProvider = Provider<ExternalLinkOpener>(
 Future<void> openExternalLink(Uri uri) async {
   if (uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
     throw const FormatException('Invalid external link');
+  }
+  if (Platform.isIOS) {
+    bool? opened;
+    try {
+      opened = await const MethodChannel('reelnest/external_links')
+          .invokeMethod<bool>('open', uri.toString());
+    } on MissingPluginException {
+      throw const FileSystemException('无法打开浏览器');
+    } on PlatformException {
+      throw const FileSystemException('无法打开浏览器');
+    }
+    if (opened != true) throw const FileSystemException('无法打开浏览器');
+    return;
   }
   await _openWithDesktop(uri.toString(), '无法打开浏览器');
 }

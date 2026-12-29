@@ -530,12 +530,18 @@ class IosHomePosterCard extends StatelessWidget {
     required this.video,
     required this.onTap,
     this.width = 132,
+    this.selectionMode = false,
+    this.selected = false,
+    this.onLongPress,
     super.key,
   });
 
   final HomeVideo video;
   final VoidCallback onTap;
   final double width;
+  final bool selectionMode;
+  final bool selected;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -563,97 +569,141 @@ class IosHomePosterCard extends StatelessWidget {
 
     return Semantics(
       button: true,
+      selected: selectionMode ? selected : null,
       label: semantic,
       excludeSemantics: true,
-      child: _IosPressableScale(
-        onTap: onTap,
-        child: SizedBox(
-          width: width,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AspectRatio(
-                aspectRatio: 2 / 3,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      LocalMediaArtwork(
-                        source: video.source,
-                        item: item,
-                        minimumDecodeWidth: homePosterDecodeWidth,
-                        placeholder: IosHomeArtworkPlaceholder(
-                          video: video,
-                          landscape: false,
-                        ),
-                      ),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [.55, 1],
-                            colors: [
-                              Colors.transparent,
-                              Colors.black.withValues(alpha: .28),
-                            ],
+      child: GestureDetector(
+        onLongPress: onLongPress,
+        behavior: HitTestBehavior.opaque,
+        child: _IosPressableScale(
+          onTap: onTap,
+          child: SizedBox(
+            width: width,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AspectRatio(
+                  aspectRatio: 2 / 3,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        LocalMediaArtwork(
+                          source: video.source,
+                          item: item,
+                          minimumDecodeWidth: homePosterDecodeWidth,
+                          placeholder: IosHomeArtworkPlaceholder(
+                            video: video,
+                            landscape: false,
                           ),
                         ),
-                      ),
-                      if (rating != null && rating > 0)
-                        Positioned(
-                          top: 8,
-                          right: 8,
-                          child: _IosImageBadge(
-                            label: '★ ${rating.toStringAsFixed(1)}',
-                            color: const Color(0xFFF2C36B),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [.55, 1],
+                              colors: [
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: .28),
+                              ],
+                            ),
                           ),
                         ),
-                      if (watched)
-                        const Positioned(
-                          top: 8,
-                          left: 8,
-                          child: _IosImageIconBadge(
-                            icon: CupertinoIcons.checkmark_circle_fill,
+                        if (rating != null && rating > 0)
+                          Positioned(
+                            top: 8,
+                            right: 8,
+                            child: _IosImageBadge(
+                              label: '★ ${rating.toStringAsFixed(1)}',
+                              color: const Color(0xFFF2C36B),
+                            ),
                           ),
-                        ),
-                      if (progress > .02 && progress < .98)
-                        Positioned(
-                          left: 10,
-                          right: 10,
-                          bottom: 9,
-                          child: _IosProgressBar(progress: progress, height: 3),
-                        ),
-                    ],
+                        if (watched && !selectionMode)
+                          const Positioned(
+                            top: 8,
+                            left: 8,
+                            child: _IosImageIconBadge(
+                              icon: CupertinoIcons.checkmark_circle_fill,
+                            ),
+                          ),
+                        if (selectionMode)
+                          Positioned(
+                            top: 8,
+                            left: 8,
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? p.accent
+                                    : const Color(0x73000000),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xCCFFFFFF),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: selected
+                                  ? Icon(
+                                      CupertinoIcons.checkmark,
+                                      size: 14,
+                                      color: p.onAccent,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        if (selected)
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: const Color(0x2EE3A84B),
+                                border: Border.all(color: p.accent, width: 2),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                          ),
+                        if (progress > .02 && progress < .98)
+                          Positioned(
+                            left: 10,
+                            right: 10,
+                            bottom: 9,
+                            child: _IosProgressBar(
+                              progress: progress,
+                              height: 3,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: IosText.subhead(p).copyWith(
-                  color: p.label,
-                  fontSize: 13.5,
-                  height: 1.25,
-                  fontWeight: FontWeight.w600,
+                const SizedBox(height: 8),
+                Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.subhead(p).copyWith(
+                    color: p.label,
+                    fontSize: 13.5,
+                    height: 1.25,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                meta,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: IosText.caption(p).copyWith(
-                  color: p.secondaryLabel,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
+                const SizedBox(height: 2),
+                Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: IosText.caption(p).copyWith(
+                    color: p.secondaryLabel,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

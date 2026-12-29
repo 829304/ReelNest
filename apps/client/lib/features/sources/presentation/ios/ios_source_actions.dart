@@ -27,7 +27,9 @@ Future<MediaSource?> showIosAddServerFlow(BuildContext context) async {
 }
 
 /// Opens the iOS library-selection + policy sheet for a remote source.
-Future<bool> showIosSourceSettings(
+/// Returns null when cancelled, false when saved without changing scope, and
+/// true when the saved scope requires a new sync.
+Future<bool?> showIosSourceSettings(
   BuildContext context,
   MediaSource source,
 ) async {
@@ -41,7 +43,7 @@ Future<bool> showIosSourceSettings(
   if (scopeChanged == true) {
     unawaited(container.read(sourceScansProvider.notifier).scan(source.id));
   }
-  return scopeChanged == true;
+  return scopeChanged;
 }
 
 /// Opens the iOS re-authentication sheet for a remote source.

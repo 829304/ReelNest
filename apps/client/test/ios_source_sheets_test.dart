@@ -33,12 +33,17 @@ class _FakeConnections extends EmbyConnectionRepository {
   String? connectedPassword;
   SourceOptions? connectedOptions;
   MediaSourceKind? connectedKind;
+  Object? librariesError;
+  Object? selectError;
 
   @override
   Future<List<EmbyLibrary>> libraries(
     String id, {
     ScanCancellation? cancellation,
-  }) async => remoteLibraries;
+  }) async {
+    if (librariesError case final error?) throw error;
+    return remoteLibraries;
+  }
 
   @override
   Future<MediaSource> selectLibraries(
@@ -49,6 +54,7 @@ class _FakeConnections extends EmbyConnectionRepository {
     bool? health,
     RemoteTraceSyncMode? trace,
   }) async {
+    if (selectError case final error?) throw error;
     savedAll = all;
     savedSelected = selected.toSet();
     savedMetadata = metadata;
@@ -120,6 +126,7 @@ void main() {
     connections = _FakeConnections(sources, source, const [
       EmbyLibrary(id: 'movies', name: '动画电影', collectionType: 'movies'),
       EmbyLibrary(id: 'shows', name: '国产剧', collectionType: 'tvshows'),
+      EmbyLibrary(id: 'music', name: '音乐', collectionType: 'music'),
     ]);
   });
 
@@ -156,6 +163,8 @@ void main() {
     expect(find.text('同步全部媒体库'), findsOneWidget);
     expect(find.text('动画电影'), findsOneWidget);
     expect(find.text('国产剧'), findsOneWidget);
+    expect(find.byKey(const ValueKey('remote-library-music')), findsNothing);
+    expect(find.text('音乐'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('remote-library-movies')));
     await tester.pump();
@@ -186,6 +195,83 @@ void main() {
     expect(connections.savedMetadata, isFalse);
     expect(connections.savedHealth, isTrue);
     expect(connections.savedTrace, RemoteTraceSyncMode.disabled);
+  });
+
+  testWidgets('iOS source settings keeps list on save failure and retries', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    connections.selectError = const SourceFailure('保存设置失败');
+    bool? result = true;
+    await tester.pumpWidget(
+      _host((context) async {
+        result = await showIosSourceSettingsSheet(
+          context: context,
+          source: source,
+          repository: connections,
+        );
+        return result;
+      }),
+    );
+    await tester.tap(find.byKey(const ValueKey('open-sheet')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('remote-libraries-list')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-source-settings-save')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-source-settings-sheet')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('remote-libraries-list')), findsOneWidget);
+    expect(find.byKey(const ValueKey('remote-libraries-error')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('ios-source-settings-error')),
+      findsOneWidget,
+    );
+    expect(find.text('保存设置失败'), findsOneWidget);
+
+    connections.selectError = null;
+    await tester.tap(find.byKey(const ValueKey('ios-source-settings-save')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-source-settings-sheet')),
+      findsNothing,
+    );
+    expect(result, isFalse);
+    expect(connections.savedSelected, {'movies'});
+  });
+
+  testWidgets('iOS source settings load failure stays separate from save', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    connections.librariesError = const SourceFailure('读取媒体库失败');
+    await tester.pumpWidget(
+      _host(
+        (context) => showIosSourceSettingsSheet(
+          context: context,
+          source: source,
+          repository: connections,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('open-sheet')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('remote-libraries-error')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('读取媒体库失败'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-source-settings-error')),
+      findsNothing,
+    );
   });
 
   testWidgets('iOS connection sheet validates and connects in two steps', (

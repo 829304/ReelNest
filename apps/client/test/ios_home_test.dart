@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -14,7 +15,9 @@ import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/playback_record.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
+import 'package:reelnest/domain/source_options.dart';
 import 'package:reelnest/domain/video_library.dart';
+import 'package:reelnest/platform/external_links.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/application/ios_detail_artwork_providers.dart';
 import 'package:reelnest/features/home/application/ios_detail_providers.dart';
@@ -35,8 +38,11 @@ import 'package:reelnest/features/playback/data/player_preferences_repository.da
 import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
+import 'package:reelnest/api/remote_media_client.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
+import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
+import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
@@ -49,12 +55,14 @@ import 'package:reelnest/shell/ios_shell.dart';
 import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_tmdb_settings.dart';
 import 'support/memory_credential_store.dart';
+import 'support/recording_source_scans.dart';
 import 'support/test_database.dart';
 
 MediaSource _source({
   String id = 'emby-1',
   String name = '家庭 Emby',
   MediaSourceKind kind = MediaSourceKind.emby,
+  bool unscanned = false,
 }) => MediaSource(
   id: id,
   kind: kind,
@@ -68,7 +76,7 @@ MediaSource _source({
   createdAt: DateTime(2026, 1, 1),
   updatedAt: DateTime(2026, 1, 1),
   itemCount: 12,
-  lastScan: DateTime(2026, 1, 2),
+  lastScan: unscanned ? null : DateTime(2026, 1, 2),
 );
 
 HomeVideo _video(
@@ -135,6 +143,33 @@ HomeVideo _video(
   );
 }
 
+class _HomeConnections extends EmbyConnectionRepository {
+  _HomeConnections(this.source, SourceRepository sources)
+    : super(
+        sources: sources,
+        client: Completer<RemoteMediaClient>().future,
+        stores: (_) => MemoryCredentialStore(),
+      );
+
+  final MediaSource source;
+
+  @override
+  Future<List<EmbyLibrary>> libraries(
+    String id, {
+    ScanCancellation? cancellation,
+  }) async => const [];
+
+  @override
+  Future<MediaSource> selectLibraries(
+    String id, {
+    required bool all,
+    required Iterable<String> selected,
+    bool? metadata,
+    bool? health,
+    RemoteTraceSyncMode? trace,
+  }) async => source;
+}
+
 Future<void> _pumpHome(
   WidgetTester tester, {
   List<MediaSource> sources = const [],
@@ -149,14 +184,16 @@ Future<void> _pumpHome(
   IosMovieArtwork? movieArtwork,
   IosMovieArtwork? coverArtwork,
   Uint8List? logoBytes,
+  String? detailRefreshError,
+  SourceRepository? repositoryOverride,
   List<Override> extraOverrides = const [],
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(393, 852);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final repository = memorySources();
-  addTearDown(repository.close);
+  final repository = repositoryOverride ?? memorySources();
+  if (repositoryOverride == null) addTearDown(repository.close);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -229,6 +266,7 @@ Future<void> _pumpHome(
                     ),
                   ),
               DateTime(2026, 1, 2),
+              refreshError: detailRefreshError,
             ),
           ),
         ),
@@ -275,6 +313,19 @@ class _PagedHomeRepository extends HomeRepository {
     final next = offset + items.length;
     return HomeVideoPage(items, nextOffset: next, hasMore: next < all.length);
   }
+}
+
+class _FailingHomeRepository extends HomeRepository {
+  _FailingHomeRepository(super.sources);
+
+  @override
+  Future<HomeVideoPage> page(
+    String sourceId,
+    HomeCollection collection, {
+    int offset = 0,
+    int limit = 36,
+    double threshold = .9,
+  }) async => throw const SourceFailure('最近播放读取失败');
 }
 
 void main() {
@@ -554,6 +605,78 @@ void main() {
     expect(find.text('沙丘：第二部'), findsWidgets);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  testWidgets('iOS home library settings cancel does not trigger remote sync', (
+    tester,
+  ) async {
+    final source = _source();
+    final repository = memorySources();
+    addTearDown(repository.close);
+    final connections = _HomeConnections(source, repository);
+    addTearDown(connections.dispose);
+    await _pumpHome(
+      tester,
+      repositoryOverride: repository,
+      sources: [source],
+      board: HomeRecommendation(hero: [_video(source, 'hero', '首页电影')]),
+      extraOverrides: [
+        embyConnectionProvider.overrideWithValue(connections),
+        sourceScansProvider.overrideWith(RecordingSourceScans.new),
+      ],
+    );
+    final scans = ProviderScope.containerOf(
+      tester.element(find.byType(ReelNestApp)),
+    ).read(sourceScansProvider.notifier) as RecordingSourceScans;
+    await tester.tap(find.byKey(const ValueKey('ios-home-sources')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-library-menu-settings')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-source-settings-sheet')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('remote-libraries-empty')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-source-settings-cancel')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-source-settings-sheet')),
+      findsNothing,
+    );
+    expect(scans.scanned, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS home library settings entry is disabled while syncing', (
+    tester,
+  ) async {
+    final source = _source();
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [_video(source, 'hero', '首页电影')]),
+      extraOverrides: [
+        sourceScansProvider.overrideWith(
+          () => RecordingSourceScans({
+            source.id: const SourceScanState(running: true),
+          }),
+        ),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-home-sources')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-library-menu-settings')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-source-settings-sheet')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-library-menu-settings')),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets(
     'iOS series work detail switches seasons episodes and media info',
     (tester) async {
@@ -718,7 +841,7 @@ void main() {
         260,
         scrollable: detailScroll.first,
       );
-      expect(find.text('演职人员'), findsOneWidget);
+      expect(find.text('演员'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('ios-detail-still-0')),
         260,
@@ -1065,6 +1188,16 @@ void main() {
         find.byKey(const ValueKey('ios-detail-episode-1-ep-1')),
         findsNothing,
       );
+      final rangeScroll = find.descendant(
+        of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('ios-series-range-0')),
+        200,
+        scrollable: rangeScroll.first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('ios-series-range-0')));
       await tester.pumpAndSettle();
       expect(
@@ -1453,7 +1586,11 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
 
       final part1Card = find.byKey(const ValueKey('ios-detail-part-part-1'));
-      await tester.ensureVisible(part1Card);
+      await Scrollable.ensureVisible(
+        tester.element(part1Card),
+        alignment: .4,
+        duration: Duration.zero,
+      );
       await tester.pumpAndSettle();
       await tester.tap(part1Card);
       await tester.pumpAndSettle();
@@ -1540,6 +1677,13 @@ void main() {
       collections: {
         HomeCollection.recentlyPlayed: [played],
       },
+      extraOverrides: [
+        homeRepositoryProvider.overrideWith(
+          (ref) => _PagedHomeRepository(ref.read(sourceRepositoryProvider), {
+            HomeCollection.recentlyPlayed: [played],
+          }),
+        ),
+      ],
     );
     await tester.tap(find.byKey(const ValueKey('ios-tab-recent')));
     await tester.pumpAndSettle();
@@ -1831,7 +1975,7 @@ void main() {
           '最近播放 $i',
           year: 2000 + i,
           progress: .3,
-          lastPlayedAt: DateTime(2026, 1, 1).add(Duration(hours: i)),
+          lastPlayedAt: DateTime(2026, 1, 10).subtract(Duration(hours: i)),
         ),
     ];
     await _pumpHome(
@@ -1982,7 +2126,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('ios-detail-title')), findsOneWidget);
-      expect(find.text('演职人员'), findsNothing);
+      expect(find.text('演员'), findsNothing);
       expect(find.text('剧集'), findsNothing);
       expect(find.text('动画电影示例 (1988) - 1080p.mkv'), findsOneWidget);
     },
@@ -2517,7 +2661,7 @@ void main() {
         240,
         scrollable: detailScroll.first,
       );
-      expect(find.text('演职人员'), findsOneWidget);
+      expect(find.text('演员'), findsOneWidget);
       expect(find.text('剧照'), findsOneWidget);
       expect(find.text('风格'), findsOneWidget);
       expect(find.byKey(const ValueKey('ios-detail-cast-0')), findsOneWidget);
@@ -2611,7 +2755,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('ios-detail-title')), findsOneWidget);
     expect(find.text('播放'), findsOneWidget);
-    expect(find.text('演职人员'), findsNothing);
+    expect(find.text('演员'), findsNothing);
     expect(find.text('剧照'), findsNothing);
     expect(find.text('风格'), findsNothing);
     expect(find.text('音视频字幕信息'), findsNothing);
@@ -2685,6 +2829,621 @@ void main() {
         .scaffoldBackgroundColor;
     expect(darkBg, const Color(0xFF0D0A07));
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets(
+    'iOS series detail loads episodes on demand while the source is unscanned',
+    (tester) async {
+      final source = _source(unscanned: true);
+      final series = _video(source, 'series-1', '未完成同步的剧集', type: 'tvShow');
+      final episode = _video(
+        source,
+        'episode-1',
+        '第一集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+      );
+      final gate = Completer<void>();
+      var foregroundCalls = 0;
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [series]),
+        extraOverrides: [
+          sourceSeasonsProvider.overrideWith(
+            (ref, identity) async => const <IndexedSeason>[],
+          ),
+          iosSeriesForegroundEpisodesProvider.overrideWith((
+            ref,
+            identity,
+          ) async {
+            foregroundCalls++;
+            await gate.future;
+            throw const SourceFailure('测试剧集读取失败');
+          }),
+          iosSeasonEpisodesProvider.overrideWith(
+            (ref, key) async => key.season == 1 ? [episode.item] : const [],
+          ),
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(identity: id),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 420));
+      expect(foregroundCalls, 1);
+      final detailScroll = find.descendant(
+        of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('正在读取服务端剧集…'),
+        240,
+        scrollable: detailScroll.first,
+      );
+      expect(find.text('正在读取服务端剧集…'), findsOneWidget);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      final errorText = find.text('服务端剧集读取失败，请检查连接后重试。');
+      await tester.ensureVisible(errorText);
+      await tester.pump();
+      expect(errorText, findsOneWidget);
+      final retry = find.text('重试');
+      await tester.ensureVisible(retry);
+      await tester.pump();
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(foregroundCalls, 2);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS series detail more menu marks a season and the whole series watched',
+    (tester) async {
+      final source = _source();
+      final series = _video(source, 'series-1', '批量标记剧集', type: 'tvShow');
+      final episode1 = _video(
+        source,
+        'episode-1',
+        '第一集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 1,
+      );
+      final episode2 = _video(
+        source,
+        'episode-2',
+        '第二集',
+        type: 'episode',
+        seasonNumber: 1,
+        episodeNumber: 2,
+      );
+      final episode3 = _video(
+        source,
+        'episode-3',
+        '第三集',
+        type: 'episode',
+        seasonNumber: 2,
+        episodeNumber: 1,
+      );
+      final batchRequests = <({int? season, List<MediaIdentity> ids})>[];
+      final markCalls = <({List<MediaIdentity> ids, bool watched})>[];
+      final clearCalls = <List<MediaIdentity>>[];
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [series]),
+        extraOverrides: [
+          sourceSeasonsProvider.overrideWith(
+            (ref, identity) async => const [
+              IndexedSeason(number: 1, episodeCount: 2),
+              IndexedSeason(number: 2, episodeCount: 1),
+            ],
+          ),
+          iosSeasonEpisodesProvider.overrideWith(
+            (ref, key) async => key.season == 1
+                ? [episode1.item, episode2.item]
+                : [episode3.item],
+          ),
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(identity: id),
+          ),
+          iosSeriesBatchWatchedProvider.overrideWith((ref, key) async {
+            final ids = key.season == null
+                ? [
+                    episode1.item.identity,
+                    episode2.item.identity,
+                    episode3.item.identity,
+                  ]
+                : key.season == 1
+                ? [episode1.item.identity, episode2.item.identity]
+                : [episode3.item.identity];
+            batchRequests.add((season: key.season, ids: ids));
+            return (ids: ids, allWatched: false);
+          }),
+          iosMarkPlayedProvider.overrideWithValue((ids, watched) async {
+            markCalls.add((ids: ids.toList(), watched: watched));
+            return 0;
+          }),
+          iosClearHistoryProvider.overrideWithValue((ids) async {
+            clearCalls.add(ids.toList());
+            return 0;
+          }),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-more-season-watched')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-more-season-watched')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-more-series-unwatched')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-more-season-clear-history')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-detail-more-series-clear-history')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-more-season-watched')),
+      );
+      await tester.pumpAndSettle();
+      expect(batchRequests.last.season, 1);
+      expect(markCalls.single.watched, isTrue);
+      expect(markCalls.single.ids, [
+        episode1.item.identity,
+        episode2.item.identity,
+      ]);
+      expect(find.text('已标记 2 集为已观看'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-more-series-unwatched')),
+      );
+      await tester.pumpAndSettle();
+      expect(batchRequests.last.season, isNull);
+      expect(markCalls.last.watched, isFalse);
+      expect(markCalls.last.ids, [
+        episode1.item.identity,
+        episode2.item.identity,
+        episode3.item.identity,
+      ]);
+      expect(find.text('已取消 3 集为未观看'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-more-season-clear-history')),
+      );
+      await tester.pumpAndSettle();
+      expect(clearCalls.last, [episode1.item.identity, episode2.item.identity]);
+      expect(find.text('已清除 2 集播放记录'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-more-series-clear-history')),
+      );
+      await tester.pumpAndSettle();
+      expect(clearCalls.last, [
+        series.item.identity,
+        episode1.item.identity,
+        episode2.item.identity,
+        episode3.item.identity,
+      ]);
+      expect(find.text('已清除 3 集播放记录'), findsWidgets);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS home menu refresh and pull refresh trigger remote server sync',
+    (tester) async {
+      final source = _source();
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [_video(source, 'movie-1', '刷新测试影片')]),
+        extraOverrides: [
+          sourceScansProvider.overrideWith(RecordingSourceScans.new),
+        ],
+      );
+      final scans = ProviderScope.containerOf(
+        tester.element(find.byType(ReelNestApp)),
+      ).read(sourceScansProvider.notifier) as RecordingSourceScans;
+      await tester.tap(find.byKey(const ValueKey('ios-home-sources')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-library-menu-refresh')));
+      await tester.pumpAndSettle();
+      expect(scans.scanned, [source.id]);
+
+      final scroll = tester.widget<CustomScrollView>(
+        find.byKey(const PageStorageKey<String>('ios-home-scroll')),
+      );
+      final refreshControl = scroll.slivers
+          .whereType<CupertinoSliverRefreshControl>()
+          .single;
+      await refreshControl.onRefresh!();
+      await tester.pump();
+      expect(scans.scanned, [source.id, source.id]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS movie detail sets personal rating and clears playback history',
+    (tester) async {
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-rate',
+        '个人评级电影',
+        rating: 8.2,
+        year: 2020,
+      );
+      final ratingCalls = <({List<MediaIdentity> ids, double? rating})>[];
+      final clearCalls = <List<MediaIdentity>>[];
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        detailBuilder: (identity) => const EmbyDetail(
+          itemId: 'movie-rate',
+          people: [],
+          backdropCount: 0,
+          hasPoster: false,
+          technical: EmbyTechnicalInfo(durationMs: 6000000),
+          overview: '用于评级和清除记录测试的电影。',
+        ),
+        extraOverrides: [
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(
+              identity: id,
+              position: const Duration(minutes: 12),
+              duration: const Duration(minutes: 100),
+            ),
+          ),
+          videoPreferencesProvider.overrideWith(
+            (ref, id) async => (watchlist: false, favorite: false, rating: 3.0),
+          ),
+          iosSetRatingProvider.overrideWithValue((ids, value) async {
+            ratingCalls.add((ids: ids.toList(), rating: value));
+          }),
+          iosClearHistoryProvider.overrideWithValue((ids) async {
+            clearCalls.add(ids.toList());
+            return 0;
+          }),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-more-rating')),
+        findsOneWidget,
+      );
+      expect(find.text('我的评级 3 星'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more-rating')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-rating-sheet')), findsOneWidget);
+      expect(find.text('个人评级'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('ios-rating-star-4')));
+      await tester.pumpAndSettle();
+      expect(ratingCalls, hasLength(1));
+      expect(ratingCalls.single.ids, [movie.item.identity]);
+      expect(ratingCalls.single.rating, 4.0);
+      expect(find.text('已设为 4 星'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('ios-detail-more-clear-history')),
+      );
+      await tester.pumpAndSettle();
+      expect(clearCalls, hasLength(1));
+      expect(clearCalls.single, [movie.item.identity]);
+      expect(find.text('已清除播放记录'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS detail shows facts, split crew/cast, person page, links and poster viewer',
+    (tester) async {
+      final source = _source();
+      final movie = _video(
+        source,
+        'movie-meta',
+        '资料电影',
+        rating: 8.0,
+        year: 2021,
+      );
+      final work = IndexedMedia(
+        identity: (sourceId: source.id, localId: 'person-work-1'),
+        title: '人物作品',
+        type: 'movie',
+        bytes: 100,
+        modified: DateTime(2021, 1, 1),
+        year: 2021,
+      );
+      final openedLinks = <Uri>[];
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [movie]),
+        detailBuilder: (identity) => const EmbyDetail(
+          itemId: 'movie-meta',
+          people: [
+            EmbyPerson(
+              key: 'crew-1',
+              name: '主创甲',
+              role: '导演',
+              category: 'crew',
+            ),
+            EmbyPerson(
+              key: 'cast-1',
+              name: '演员乙',
+              role: '主角',
+              category: 'cast',
+            ),
+          ],
+          backdropCount: 0,
+          hasPoster: true,
+          technical: EmbyTechnicalInfo(durationMs: 6000000),
+          status: 'Released',
+          companies: ['Studio A'],
+          networks: ['Network B'],
+          countries: ['US'],
+          imdbId: 'tt1234567',
+          tmdbId: '42',
+          overview: '带完整资料的电影。',
+        ),
+        extraOverrides: [
+          playbackRecordProvider.overrideWith(
+            (ref, id) async => PlaybackRecord(identity: id),
+          ),
+          videoPreferencesProvider.overrideWith(
+            (ref, id) async =>
+                (watchlist: false, favorite: false, rating: null),
+          ),
+          externalLinkOpenerProvider.overrideWithValue((uri) async {
+            openedLinks.add(uri);
+          }),
+          embyPersonWorksProvider.overrideWith(
+            (ref, key) => Stream.value(EmbyPersonWorks([work], complete: true)),
+          ),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('状态：Released'), findsOneWidget);
+      expect(find.textContaining('制作公司：Studio A'), findsOneWidget);
+      expect(find.textContaining('播出平台：Network B'), findsOneWidget);
+      expect(find.text('主创'), findsOneWidget);
+      expect(find.text('演员'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-detail-crew-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-detail-cast-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ios-detail-still-0')), findsOneWidget);
+
+      final detailScroll = find.descendant(
+        of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      Future<void> reveal(Finder finder) async {
+        await tester.scrollUntilVisible(
+          finder,
+          220,
+          scrollable: detailScroll.first,
+          maxScrolls: 60,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await reveal(find.byKey(const ValueKey('ios-detail-link-IMDb')));
+      await tester.tap(find.byKey(const ValueKey('ios-detail-link-IMDb')));
+      await tester.pumpAndSettle();
+      expect(openedLinks, hasLength(1));
+      expect(openedLinks.single.toString(), contains('imdb.com'));
+
+      await reveal(find.byKey(const ValueKey('ios-detail-crew-0')));
+      await tester.tap(find.byKey(const ValueKey('ios-detail-crew-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-person-page')), findsOneWidget);
+      final personRegion = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('ios-person-page')),
+              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            )
+            .first,
+      );
+      expect(personRegion.value.statusBarIconBrightness, Brightness.dark);
+      expect(find.text('主创甲'), findsWidgets);
+      expect(find.text('人物作品'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-person-back')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-detail-back')), findsOneWidget);
+
+      await reveal(find.byKey(const ValueKey('ios-detail-still-0')));
+      await tester.tap(find.byKey(const ValueKey('ios-detail-still-0')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-detail-still-viewer')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('ios-still-zoom-0')), findsOneWidget);
+      expect(find.text('1 / 1'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-still-viewer-close')));
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('iOS detail refresh failure offers retry', (tester) async {
+    final source = _source();
+    final movie = _video(source, 'movie-refresh', '刷新失败电影');
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [movie]),
+      detailBuilder: (identity) => const EmbyDetail(
+        itemId: 'movie-refresh',
+        people: [],
+        backdropCount: 0,
+        hasPoster: false,
+        technical: EmbyTechnicalInfo(durationMs: 6000000),
+      ),
+      detailRefreshError: '详情更新失败，正在显示本机缓存。',
+      extraOverrides: [
+        playbackRecordProvider.overrideWith(
+          (ref, id) async => PlaybackRecord(identity: id),
+        ),
+        videoPreferencesProvider.overrideWith(
+          (ref, id) async => (watchlist: false, favorite: false, rating: null),
+        ),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+    await tester.pumpAndSettle();
+    expect(find.text('详情更新失败，正在显示本机缓存。'), findsOneWidget);
+    final retry = find.text('重试');
+    expect(retry, findsOneWidget);
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.text('详情更新失败，正在显示本机缓存。'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets(
+    'iOS recent tab paginates, clears playback history and exposes errors',
+    (tester) async {
+      final source = _source();
+      final hero = _video(source, 'movie-hero', '首页电影');
+      final played = [
+        for (var i = 1; i <= 40; i++)
+          _video(
+            source,
+            'recent-$i',
+            '最近播放 $i',
+            progress: .3,
+            lastPlayedAt: DateTime(2026, 1, 10).subtract(Duration(hours: i)),
+          ),
+      ];
+      final clearCalls = <List<MediaIdentity>>[];
+      final expandCalls = <List<MediaIdentity>>[];
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [hero]),
+        extraOverrides: [
+          homeRepositoryProvider.overrideWith(
+            (ref) => _PagedHomeRepository(ref.read(sourceRepositoryProvider), {
+              HomeCollection.recentlyPlayed: played,
+            }),
+          ),
+          iosExpandSeriesTargetsProvider.overrideWithValue((ids) async {
+            expandCalls.add(ids.toList());
+            return ids.toList();
+          }),
+          iosClearHistoryProvider.overrideWithValue((ids) async {
+            clearCalls.add(ids.toList());
+            played.removeWhere((video) => ids.contains(video.item.identity));
+            return 0;
+          }),
+        ],
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-tab-recent')));
+      await tester.pumpAndSettle();
+      final recentScroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const PageStorageKey<String>('ios-recent-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-recent-played-emby-1-recent-40')),
+        findsNothing,
+      );
+      recentScroll.position.jumpTo(recentScroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final recentScrollAfterLoad = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const PageStorageKey<String>('ios-recent-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      recentScrollAfterLoad.position.jumpTo(
+        recentScrollAfterLoad.position.maxScrollExtent,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-recent-played-emby-1-recent-40')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('ios-recent-load-more')), findsNothing);
+
+      recentScrollAfterLoad.position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-recent-played-emby-1-recent-1')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-recent-clear-played')));
+      await tester.pumpAndSettle();
+      expect(find.text('清除播放记录？'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('ios-recent-clear-played-confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(expandCalls, hasLength(1));
+      expect(expandCalls.single, hasLength(40));
+      expect(clearCalls, hasLength(1));
+      expect(clearCalls.single, hasLength(40));
+      expect(find.text('还没有可展示的记录'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('iOS recent tab shows error state with retry', (tester) async {
+    final source = _source();
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [_video(source, 'hero', '首页电影')]),
+      extraOverrides: [
+        homeRepositoryProvider.overrideWith(
+          (ref) => _FailingHomeRepository(ref.read(sourceRepositoryProvider)),
+        ),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-recent')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-recent-error')), findsOneWidget);
+    expect(find.textContaining('最近播放读取失败'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
 
 class _FailingPlaybackCoordinator implements IosPlaybackCoordinator {
@@ -2705,6 +3464,7 @@ class _FailingPlaybackCoordinator implements IosPlaybackCoordinator {
   Future<PlaybackSession> open(
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
+    Duration? startAt,
   }) async {
     openedIdentity = identity;
     throw const SourceFailure('测试播放失败');

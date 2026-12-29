@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/domain/playback_marker.dart';
 import 'package:reelnest/features/playback/domain/video_queue.dart';
@@ -9,6 +10,7 @@ import 'package:reelnest/features/settings/presentation/ios/ios_playback_setting
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 
+import 'support/fake_online_subtitle_settings.dart';
 import 'support/test_database.dart';
 
 void main() {
@@ -77,7 +79,12 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+          overrides: [
+            sourceRepositoryProvider.overrideWithValue(sources),
+            onlineSubtitleSettingsRepositoryProvider.overrideWithValue(
+              FakeOnlineSubtitleSettingsRepository(preferences),
+            ),
+          ],
           child: const CupertinoApp(home: IosPlaybackSettingsPage()),
         ),
       );
@@ -170,4 +177,55 @@ void main() {
       expect(await tester.runAsync(() => preferences.subtitleLanguage), 'en');
     },
   );
+
+  testWidgets('iOS playback settings saves and clears online subtitle key', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final online = FakeOnlineSubtitleSettingsRepository(preferences);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(sources),
+          onlineSubtitleSettingsRepositoryProvider.overrideWithValue(online),
+        ],
+        child: const CupertinoApp(home: IosPlaybackSettingsPage()),
+      ),
+    );
+    await waitFor(
+      tester,
+      () => find
+          .byKey(const ValueKey('ios-playback-end-action'))
+          .evaluate()
+          .isNotEmpty,
+    );
+    final row = find.byKey(const ValueKey('ios-playback-online-subtitle-key'));
+    await tester.ensureVisible(row);
+    await tester.pump();
+    expect(find.text('未配置'), findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('ios-online-key-input')),
+      'online-key-123',
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-online-key-save')));
+    await tester.pumpAndSettle();
+    await readPreferences(tester);
+    expect(find.text('已配置'), findsOneWidget);
+    expect((await tester.runAsync(online.read))!.apiKey, 'online-key-123');
+
+    await tester.ensureVisible(row);
+    await tester.pump();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-online-key-clear')));
+    await tester.pumpAndSettle();
+    await readPreferences(tester);
+    expect(find.text('未配置'), findsOneWidget);
+    expect((await tester.runAsync(online.read))!.apiKey, isEmpty);
+  });
 }

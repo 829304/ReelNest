@@ -499,4 +499,42 @@ void main() {
       resourcesClosed = true;
     }
   });
+
+  test(
+    'resumeWatchedFromStart starts watched next and auto-next targets at zero',
+    () async {
+      final iosEngines = <FakeVideoEngine>[];
+      final iosSession = PlaybackSession(
+        sources: sources,
+        records: records,
+        resumeWatchedFromStart: true,
+        createEngine: () {
+          final engine = FakeVideoEngine();
+          iosEngines.add(engine);
+          return engine;
+        },
+      );
+      addTearDown(() async {
+        if (!iosSession.isClosed) await iosSession.close(discardProgress: true);
+        iosSession.dispose();
+      });
+      await records.save(
+        id(2),
+        position: const Duration(seconds: 95),
+        duration: const Duration(seconds: 100),
+      );
+      expect((await records.read(id(2))).watched, isTrue);
+
+      await iosSession.open(id(1));
+      await iosSession.adjacent(1);
+      expect(iosSession.item!.identity, id(2));
+      expect(iosEngines.last.openedAt, Duration.zero);
+
+      await iosSession.open(id(1));
+      iosEngines.last.emit(completed: true, playing: false);
+      await iosSession.refreshQueue();
+      expect(iosSession.item!.identity, id(2));
+      expect(iosEngines.last.openedAt, Duration.zero);
+    },
+  );
 }

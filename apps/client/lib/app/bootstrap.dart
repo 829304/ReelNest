@@ -28,6 +28,7 @@ import '../features/playback/presentation/player_window_app.dart';
 import '../features/sources/application/source_providers.dart';
 import '../features/sources/application/url_video_providers.dart';
 import '../features/sources/application/emby_library_providers.dart';
+import '../features/sources/application/remote_source_rules.dart';
 import '../platform/app_platform.dart';
 import '../platform/ios_orientation.dart';
 import 'reelnest_app.dart';
@@ -49,7 +50,14 @@ Future<void> bootstrap(List<String> arguments) async {
   // desktop_multi_window and portable-storage setup entirely.
   if (!isDesktopRuntime) {
     await lockIosPortrait();
-    runApp(const ProviderScope(child: ReelNestApp()));
+    runApp(
+      ProviderScope(
+        overrides: [
+          remoteLibraryFilterProvider.overrideWithValue(isIosVideoLibrary),
+        ],
+        child: const ReelNestApp(),
+      ),
+    );
     return;
   }
   await windowManager.ensureInitialized();

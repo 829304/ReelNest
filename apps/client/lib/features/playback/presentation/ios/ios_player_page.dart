@@ -22,6 +22,7 @@ import 'ios_player_media_popovers.dart';
 import 'ios_player_panels.dart';
 import 'ios_player_popovers.dart';
 import 'ios_player_episode_rail.dart';
+import 'ios_player_markers.dart';
 import 'ios_player_save_dialog.dart';
 
 export 'ios_playback_request.dart';
@@ -95,6 +96,23 @@ bool shouldShowIosNetworkSpeed({
     !controlsLocked &&
     (controlsVisible || !playing || loading || hasError);
 
+/// Surfaces session warnings that the desktop player shows in its control bar:
+/// server writeback failures, rejected controls, episode transitions and cache
+/// warnings. The open/playback failure overlay remains separate.
+String? _playbackNotice(PlaybackSession? session) {
+  if (session == null) return null;
+  for (final message in [
+    session.syncError,
+    session.controlError,
+    session.transitionMessage,
+    session.cacheWarning,
+    session.saveError,
+  ]) {
+    if (message != null && message.trim().isNotEmpty) return message;
+  }
+  return null;
+}
+
 String _formatPlayerTime(Duration value) {
   final seconds = value.inSeconds.clamp(0, 359999);
   final hours = seconds ~/ 3600;
@@ -153,6 +171,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
   Offset? _doubleTapOffset;
   bool _wasPlaying = false;
   bool _wasLoading = false;
+  bool _wasBuffering = false;
   bool _episodeRailOpen = false;
   int _closeRequestsSeen = 0;
   int _lastRenderedSecond = -1;
@@ -173,7 +192,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     _checkpointSub = _backend.checkpointChanges.listen(_onCheckpoint);
     _backend.sessionListenable.addListener(_onBackendSessionChanged);
     _onBackendSessionChanged();
-    unawaited(_startPlayback());
+    unawaited(_startPlayback(initial: true));
   }
 
   @override
@@ -201,8 +220,8 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       !session.loading &&
       session.error == null;
 
-  Future<void> _startPlayback() async {
-    if (!mounted) return;
+  Future<void> _startPlayback({bool initial = false}) async {
+    if (!mounted || (!initial && _starting)) return;
     setState(() {
       _starting = true;
       _openError = null;
@@ -211,6 +230,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       await _backend.open(
         widget.request.identity,
         waitForSurface: _waitForSurface,
+        startAt: widget.request.startAt,
       );
       if (!mounted) return;
       setState(() => _starting = false);
@@ -248,6 +268,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       }
       _wasPlaying = next?.clock.playing ?? false;
       _wasLoading = next?.loading ?? false;
+      _wasBuffering = next?.clock.buffering ?? false;
       _lastRenderedSecond = -1;
       _lastRenderedRate = next?.clock.rate ?? 1;
     }
@@ -268,6 +289,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     if (!mounted || session == null) return;
     final playing = session.clock.playing;
     final loading = session.loading;
+    _wasBuffering = session.clock.buffering;
     if (loading != _wasLoading) {
       _wasLoading = loading;
       if (loading || session.error != null) {
@@ -289,7 +311,10 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     if (!mounted || session == null) return;
     final playing = session.clock.playing;
     final loading = session.loading;
-    if (playing != _wasPlaying || loading != _wasLoading) {
+    final buffering = session.clock.buffering;
+    if (playing != _wasPlaying ||
+        loading != _wasLoading ||
+        buffering != _wasBuffering) {
       _onSessionChanged();
       return;
     }
@@ -490,11 +515,15 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     if (_locked || session == null) return;
     _hideTimer?.cancel();
     _showControls(autoHide: false);
-    await showIosChaptersPopover(
+    final manage = await showIosChaptersPopover(
       context: context,
       anchorKey: _chaptersAnchorKey,
       session: session,
     );
+    if (mounted && manage == true && _session != null) {
+      _hideTimer?.cancel();
+      await showIosMarkerSheet(context: context, session: _session!);
+    }
     if (mounted && !_locked) _showControls();
   }
 
@@ -548,7 +577,16 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     if (session == null || _closing) return;
     final same = session.item?.identity == item.identity;
     setState(() => _episodeRailOpen = false);
-    if (!same) await session.open(item.identity);
+    if (!same) {
+      final record = await ref
+          .read(playbackRepositoryProvider)
+          .read(item.identity);
+      if (!mounted) return;
+      await session.open(
+        item.identity,
+        at: record.watched ? Duration.zero : null,
+      );
+    }
     if (!mounted) return;
     if (!same && _session?.item?.identity == item.identity) {
       _showHud(
@@ -838,12 +876,41 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     _showControls();
   }
 
+  Widget _speedHudPill(bool visible, int? speedBytes) => AnimatedOpacity(
+    key: const ValueKey('ios-player-speed-hud'),
+    opacity: visible ? 1 : 0,
+    duration: const Duration(milliseconds: 180),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xA6000000),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0x33FFFFFF), width: .7),
+      ),
+      child: Text(
+        formatIosPlayerNetworkSpeed(speedBytes),
+        key: const ValueKey('ios-player-speed-text'),
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final session = _session;
-    final errorText = _openError ?? session?.error;
+    final errorText = _starting ? _openError : (_openError ?? session?.error);
     final loading =
         errorText == null && (_starting || session == null || session.loading);
+    final buffering =
+        errorText == null &&
+        !loading &&
+        session != null &&
+        session.clock.buffering;
     final controlsShown =
         !_locked &&
         !_episodeRailOpen &&
@@ -862,7 +929,9 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     final landscape =
         MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
     final remoteMedia =
-        session?.item?.remote != null || (session?.httpStream ?? false);
+        session?.item?.remote != null ||
+        (session?.httpStream ?? false) ||
+        (session?.item == null && widget.request.remoteMedia);
     final localFile = session?.filePath != null;
     final showNetworkSpeed = shouldShowIosNetworkSpeed(
       remoteMedia: remoteMedia,
@@ -873,6 +942,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       controlsVisible: controlsShown,
       playing: session?.clock.playing ?? false,
     );
+    final notice = errorText != null ? null : _playbackNotice(session);
 
     Widget glassButton({
       required Key key,
@@ -1436,6 +1506,61 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       ),
     );
 
+    Widget noticeOverlay(String message) => Positioned(
+      top: viewPadding.top + 90,
+      left: 16 + viewPadding.left,
+      right: 16 + viewPadding.right,
+      child: IgnorePointer(
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: Container(
+              key: const ValueKey('ios-player-notice'),
+              constraints: const BoxConstraints(maxWidth: 360),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xE61F1C19),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0x66F2B24C), width: .7),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x40000000),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    CupertinoIcons.exclamationmark_triangle,
+                    size: 15,
+                    color: Color(0xFFF2B24C),
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      message,
+                      key: const ValueKey('ios-player-notice-text'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        height: 1.25,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
     Widget loadingOverlay() => IgnorePointer(
       child: Center(
         child: Container(
@@ -1459,6 +1584,40 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+
+    Widget bufferingOverlay() => Positioned(
+      top: viewPadding.top + (notice != null ? 136 : 92),
+      left: 16 + viewPadding.left,
+      right: 16 + viewPadding.right,
+      child: IgnorePointer(
+        child: Center(
+          child: Container(
+            key: const ValueKey('ios-player-buffering'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0xB3000000),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0x33FFFFFF), width: .7),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CupertinoActivityIndicator(radius: 7, color: Colors.white),
+                SizedBox(width: 8),
+                Text(
+                  '正在缓冲…',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1516,7 +1675,9 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                     horizontal: 18,
                     vertical: 8,
                   ),
-                  onPressed: _closing ? null : _startPlayback,
+                  onPressed: _closing || _starting
+                      ? null
+                      : () => unawaited(_startPlayback()),
                   child: const Text('重试'),
                 ),
               ],
@@ -1588,7 +1749,23 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                 ),
               ),
               if (loading) loadingOverlay(),
+              if (buffering) bufferingOverlay(),
               if (errorText != null) errorOverlay(errorText),
+              if (notice != null) noticeOverlay(notice),
+              if (!_locked &&
+                  !_episodeRailOpen &&
+                  errorText == null &&
+                  session != null)
+                Positioned(
+                  left: 16 + viewPadding.left,
+                  right: 16 + viewPadding.right,
+                  bottom:
+                      viewPadding.bottom +
+                      (controlsShown ? (landscape ? 126 : 148) : 34),
+                  child: Center(
+                    child: IosPlayerMarkerSkipPrompt(session: session),
+                  ),
+                ),
               if (!_locked)
                 Positioned.fill(
                   child: IgnorePointer(
@@ -1663,49 +1840,28 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                     ),
                   ),
                 ),
-              if (session != null)
+              if (session != null || widget.request.remoteMedia)
                 Positioned(
                   top: viewPadding.top + 54,
                   right: viewPadding.right + 14,
                   child: IgnorePointer(
-                    child: ValueListenableBuilder<VideoClock>(
-                      valueListenable: session.timeline,
-                      builder: (context, clock, _) {
-                        final speedBytes =
-                            errorText != null || _starting || session.loading
-                            ? null
-                            : clock.networkBytesPerSecond;
-                        return AnimatedOpacity(
-                          key: const ValueKey('ios-player-speed-hud'),
-                          opacity: showNetworkSpeed ? 1 : 0,
-                          duration: const Duration(milliseconds: 180),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xA6000000),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: const Color(0x33FFFFFF),
-                                width: .7,
-                              ),
-                            ),
-                            child: Text(
-                              formatIosPlayerNetworkSpeed(speedBytes),
-                              key: const ValueKey('ios-player-speed-text'),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                    child: session != null
+                        ? ValueListenableBuilder<VideoClock>(
+                            valueListenable: session.timeline,
+                            builder: (context, clock, _) {
+                              final speedBytes =
+                                  errorText != null ||
+                                      _starting ||
+                                      session.loading
+                                  ? null
+                                  : clock.networkBytesPerSecond;
+                              return _speedHudPill(
+                                showNetworkSpeed,
+                                speedBytes,
+                              );
+                            },
+                          )
+                        : _speedHudPill(showNetworkSpeed, null),
                   ),
                 ),
               if (_hudText != null) hud(),

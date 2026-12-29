@@ -33,7 +33,7 @@ class _NetworkPlaybackSession extends PlaybackSession {
   bool get httpStream => temporaryHttp;
 
   @override
-  Future<void> open(MediaIdentity identity) async {
+  Future<void> open(MediaIdentity identity, {Duration? at}) async {
     item = IndexedMedia(
       identity: identity,
       title: '远程影片',

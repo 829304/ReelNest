@@ -36,6 +36,7 @@ abstract interface class IosPlaybackCoordinator {
   Future<PlaybackSession> open(
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
+    Duration? startAt,
   });
 
   Future<PlaybackSession?> close({bool discardProgress = false});
@@ -117,6 +118,7 @@ class IosPlaybackBackend
       queueResolver: _queueForSelected,
       diagnostics: diagnostics,
       persistPlaybackAdjustments: false,
+      resumeWatchedFromStart: true,
     );
     _diagnostics[created] = diagnostics;
     created.addListener(_handleSessionChanged);
@@ -177,6 +179,7 @@ class IosPlaybackBackend
   Future<PlaybackSession> open(
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
+    Duration? startAt,
   }) => _queue.run(() async {
     if (_disposed) throw const SourceFailure('播放器已关闭，请重试。');
     final source = await sources.source(
@@ -192,7 +195,16 @@ class IosPlaybackBackend
     if (_disposed) throw const SourceFailure('播放器已关闭，请重试。');
     final current = _ensureSession();
     current.waitForSurface = waitForSurface;
-    await current.open(identity);
+    var at = startAt;
+    // A completed item stores position=duration. Reopening it must start over
+    // instead of resuming five seconds before the end. Keep the existing
+    // error-reopen position when retrying the same failed stream.
+    if (at == null &&
+        !(current.item?.identity == identity && current.error != null) &&
+        (await records.read(identity)).watched) {
+      at = Duration.zero;
+    }
+    await current.open(identity, at: at);
     return current;
   });
 

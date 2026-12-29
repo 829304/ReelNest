@@ -502,6 +502,37 @@ void main() {
     expect((await records.read(id('ep1'))).position, Duration.zero);
     expect((await records.read(id('ep2'))).lastPlayedAt, isNull);
   });
+  test(
+    'markPlayed reports progress and can be cancelled during remote writes',
+    () async {
+      final progress = <(int, int)>[];
+      await connections.markPlayed(
+        [id('a'), id('b')],
+        true,
+        onProgress: (processed, total) => progress.add((processed, total)),
+      );
+      expect(progress, [(0, 2), (1, 2), (2, 2)]);
+      expect(flags(), ['a', 'b']);
+
+      progress.clear();
+      server.requests.clear();
+      final cancel = ScanCancellation();
+      await expectLater(
+        connections.markPlayed(
+          [id('a'), id('b')],
+          true,
+          cancellation: cancel,
+          onProgress: (processed, total) {
+            progress.add((processed, total));
+            if (processed == 1) cancel.cancel();
+          },
+        ),
+        throwsA(isA<ScanCancelled>()),
+      );
+      expect(progress, [(0, 2), (1, 2)]);
+      expect(flags(), ['a']);
+    },
+  );
   test('stale player checkpoint cannot restore history, a newly opened player can save', () async {
     final epoch = await records.historyEpoch(id('a'));
     await records.clearHistory([id('a')]);

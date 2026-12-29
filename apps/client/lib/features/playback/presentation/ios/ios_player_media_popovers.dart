@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../../../player/video_playback_stats.dart';
 import '../../../../player/video_engine.dart';
 import '../../application/playback_session.dart';
+import '../../domain/online_subtitle.dart';
 import 'ios_player_popovers.dart';
 
 Future<void> showIosAudioPopover({
@@ -120,21 +121,26 @@ Future<void> showIosSubtitlesPopover({
   required BuildContext context,
   required GlobalKey anchorKey,
   required PlaybackSession session,
-}) {
+}) async {
   unawaited(session.refreshTracks());
   if (session.item?.remote != null) {
     unawaited(session.refreshServerSubtitles());
   }
-  return showIosAnchoredPopover(
-    context: context,
-    anchorKey: anchorKey,
-    title: '字幕',
-    popoverKey: const ValueKey('ios-player-popover-subtitles'),
-    placement: IosPopoverPlacement.above,
-    maxWidth: 292,
-    maxHeight: 360,
-    builder: (_) => _SubtitlesPopoverContent(session: session),
-  );
+  unawaited(session.searchOnlineSubtitles());
+  try {
+    await showIosAnchoredPopover<void>(
+      context: context,
+      anchorKey: anchorKey,
+      title: '字幕',
+      popoverKey: const ValueKey('ios-player-popover-subtitles'),
+      placement: IosPopoverPlacement.above,
+      maxWidth: 292,
+      maxHeight: 360,
+      builder: (_) => _SubtitlesPopoverContent(session: session),
+    );
+  } finally {
+    session.cancelOnlineSubtitleSearch();
+  }
 }
 
 class _SubtitlesPopoverContent extends StatefulWidget {
@@ -152,6 +158,7 @@ class _SubtitlesPopoverContentState extends State<_SubtitlesPopoverContent> {
   bool _embeddedOpen = false;
   bool _serverOpen = false;
   bool _settingsOpen = false;
+  bool _onlineOpen = false;
 
   PlaybackSession get session => widget.session;
 
@@ -162,6 +169,142 @@ class _SubtitlesPopoverContentState extends State<_SubtitlesPopoverContent> {
       unawaited(session.selectSubtitle(id));
     }
   }
+
+  List<Widget> _onlineSubtitles() {
+    final results = session.onlineSubtitleResults
+        .take(20)
+        .toList(growable: false);
+    final providers =
+        'Podnapisi${session.hasOpenSubtitlesKey ? ' · OpenSubtitles' : ''}';
+    return [
+      IosPopoverRow(
+        key: const ValueKey('ios-player-online-subtitle-refresh'),
+        title: session.searchingOnlineSubtitles ? '正在搜索在线字幕…' : '刷新在线字幕',
+        subtitle: providers,
+        selected: false,
+        onTap: () {
+          if (!session.searchingOnlineSubtitles) {
+            unawaited(session.searchOnlineSubtitles());
+          }
+        },
+      ),
+      if (session.searchingOnlineSubtitles && results.isEmpty)
+        const KeyedSubtree(
+          key: ValueKey('ios-player-online-subtitle-searching'),
+          child: IosPopoverHint('正在搜索在线字幕…'),
+        ),
+      if (session.onlineSubtitleError case final error?)
+        Padding(
+          key: const ValueKey('ios-player-online-subtitle-error'),
+          padding: const EdgeInsets.fromLTRB(13, 6, 13, 4),
+          child: Text(
+            error,
+            style: TextStyle(
+              color: const Color(0xFFFFC66D),
+              fontSize: 11.5,
+              height: 1.25,
+            ),
+          ),
+        ),
+      if (!session.searchingOnlineSubtitles &&
+          results.isEmpty &&
+          session.onlineSubtitleError == null)
+        const KeyedSubtree(
+          key: ValueKey('ios-player-online-subtitle-empty'),
+          child: IosPopoverHint('暂无在线字幕结果'),
+        ),
+      for (final result in results) _onlineSubtitleRow(result),
+    ];
+  }
+
+  Widget _onlineSubtitleRow(OnlineSubtitleResult result) {
+    final downloading = session.downloadingOnlineSubtitleID == result.id;
+    final downloaded = session.downloadedOnlineSubtitlePaths.containsKey(
+      result.id,
+    );
+    final busy = session.downloadingOnlineSubtitleID != null;
+    final foreground = busy && !downloading
+        ? Colors.white.withValues(alpha: .45)
+        : Colors.white.withValues(alpha: selectedAlpha(downloaded));
+    return Semantics(
+      button: true,
+      selected: downloaded,
+      enabled: !busy,
+      label:
+          '${result.displayName}，${result.sourceName}，${result.language}，${result.downloads} 次下载',
+      child: GestureDetector(
+        key: ValueKey('ios-player-online-subtitle-${result.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: busy
+            ? null
+            : () => unawaited(session.downloadOnlineSubtitle(result)),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
+          decoration: BoxDecoration(
+            color: downloaded ? const Color(0x0CFFFFFF) : null,
+            border: const Border(
+              bottom: BorderSide(color: Color(0x12FFFFFF), width: .5),
+            ),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 18,
+                child: downloading
+                    ? const Padding(
+                        padding: EdgeInsets.all(3),
+                        child: CupertinoActivityIndicator(radius: 6),
+                      )
+                    : Icon(
+                        downloaded
+                            ? CupertinoIcons.checkmark
+                            : CupertinoIcons.arrow_down,
+                        size: 13,
+                        color: downloaded
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: .72),
+                      ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      result.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: foreground,
+                        fontSize: 12.5,
+                        height: 1.2,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      '${result.sourceName} · ${result.language} · ${result.downloads} 下载',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: .52),
+                        fontSize: 10.5,
+                        height: 1.18,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  double selectedAlpha(bool downloaded) => downloaded ? 1 : .86;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -357,6 +500,18 @@ class _SubtitlesPopoverContentState extends State<_SubtitlesPopoverContent> {
           ],
           if (state.subtitles.isEmpty && session.loading)
             const IosPopoverHint('正在读取字幕…'),
+          _PopoverExpandableRow(
+            key: const ValueKey('ios-player-online-subtitles-toggle'),
+            title: '在线字幕',
+            trailing: session.searchingOnlineSubtitles
+                ? '搜索中…'
+                : session.onlineSubtitleResults.isEmpty
+                ? null
+                : '${session.onlineSubtitleResults.length} 条',
+            expanded: _onlineOpen,
+            onTap: () => setState(() => _onlineOpen = !_onlineOpen),
+          ),
+          if (_onlineOpen) ..._onlineSubtitles(),
         ],
       );
     },
@@ -428,6 +583,17 @@ class _SettingsPopoverContentState extends State<_SettingsPopoverContent> {
             onTap: () => setState(() => _statsOpen = !_statsOpen),
           ),
           if (_statsOpen) _StatsPopoverContent(session: session),
+          IosPopoverRow(
+            key: const ValueKey('ios-player-restart'),
+            title: '从头播放',
+            subtitle: '回到影片开头',
+            selected: false,
+            onTap: () {
+              if (session.loading || session.engine == null) return;
+              Navigator.of(context).pop();
+              unawaited(session.seek(Duration.zero));
+            },
+          ),
         ],
       );
     },

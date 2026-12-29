@@ -12,6 +12,7 @@ import '../../../../api/emby/emby_detail.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../domain/playback_record.dart';
 import '../../../../domain/video_library.dart';
+import '../../../../platform/external_links.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../library/application/video_preferences_provider.dart';
@@ -28,10 +29,25 @@ import '../../application/ios_detail_providers.dart';
 import '../../application/ios_movie_work.dart';
 import '../../domain/home_snapshot.dart';
 import '../../../playback/presentation/ios/ios_player_page.dart';
+import 'ios_detail_links.dart';
+import 'ios_detail_rating_sheet.dart';
 import 'ios_home_widgets.dart';
+import 'ios_person_page.dart';
 import 'ios_rating_row.dart';
 
-enum IosDetailMenuAction { watched, unwatched, share }
+enum IosDetailMenuAction {
+  watched,
+  unwatched,
+  rating,
+  clearHistory,
+  seasonWatched,
+  seasonUnwatched,
+  seasonClearHistory,
+  seriesWatched,
+  seriesUnwatched,
+  seriesClearHistory,
+  share,
+}
 
 class IosDetailPalette {
   const IosDetailPalette({
@@ -400,6 +416,40 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
         );
       });
 
+  Future<void> _rate(
+    List<IosMoviePiece> pieces,
+    String title,
+    double? current,
+  ) => _runAction(() async {
+    final choice = await showIosRatingPicker(
+      context: context,
+      title: title,
+      current: current,
+    );
+    if (choice == null || !mounted) return;
+    final ids = [for (final piece in pieces) piece.item.identity];
+    await ref.read(iosSetRatingProvider)(
+      ids,
+      choice.clear ? null : choice.rating,
+    );
+    if (!mounted) return;
+    _showToast(
+      choice.clear ? '已清除评级' : '已设为 ${choice.rating!.toStringAsFixed(0)} 星',
+    );
+  });
+
+  Future<void> _clearHistory(List<IosMoviePiece> pieces) =>
+      _runAction(() async {
+        final failed = await ref.read(iosClearHistoryProvider)([
+          for (final piece in pieces) piece.item.identity,
+        ]);
+        if (!mounted) return;
+        _showToast(
+          failed == 0 ? '已清除播放记录' : '有 $failed 个条目未能清除远程播放记录，本机播放记录已清除。',
+          error: failed > 0,
+        );
+      });
+
   Future<void> _share(
     String title,
     String? overview,
@@ -415,10 +465,33 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     if (mounted) _showToast('已打开分享');
   });
 
+  Future<void> _openLink(Uri uri) async {
+    try {
+      await ref.read(externalLinkOpenerProvider)(uri);
+    } catch (_) {
+      if (mounted) _showToast('无法打开浏览器，请重试。', error: true);
+    }
+  }
+
+  void _openPerson(EmbyPerson person, int revision) {
+    unawaited(
+      Navigator.of(context, rootNavigator: true).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => IosPersonPage(
+            source: widget.video.source,
+            person: person,
+            revision: revision,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openMoreMenu(
     String title,
     String? overview,
     double? rating,
+    double? userRating,
     List<IosMoviePiece> pieces,
     IosDetailPalette colors,
   ) async {
@@ -438,6 +511,7 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
             right: 14,
             child: IosDetailMoreMenu(
               colors: colors,
+              userRating: userRating,
               onSelected: (value) => Navigator.of(dialogContext).pop(value),
             ),
           ),
@@ -464,8 +538,19 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
         await _markWatched(pieces, true);
       case IosDetailMenuAction.unwatched:
         await _markWatched(pieces, false);
+      case IosDetailMenuAction.rating:
+        await _rate(pieces, title, userRating);
+      case IosDetailMenuAction.clearHistory:
+        await _clearHistory(pieces);
       case IosDetailMenuAction.share:
         await _share(title, overview, rating);
+      case IosDetailMenuAction.seasonWatched:
+      case IosDetailMenuAction.seasonUnwatched:
+      case IosDetailMenuAction.seasonClearHistory:
+      case IosDetailMenuAction.seriesWatched:
+      case IosDetailMenuAction.seriesUnwatched:
+      case IosDetailMenuAction.seriesClearHistory:
+        break;
     }
   }
 
@@ -566,6 +651,12 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     final prefs = prefsAsync.value;
     final favorite = prefs?.favorite ?? root.remote?.favorite == true;
     final watchlist = prefs?.watchlist ?? video.entry.watchlist;
+    final currentUserRating = currentItem.identity == detailIdentity
+        ? prefs?.rating
+        : ref
+              .watch(videoPreferencesProvider(currentItem.identity))
+              .value
+              ?.rating;
     final progress = record.duration.inMilliseconds > 0 ? record.progress : 0.0;
     final playLabel = record.watched
         ? '重新播放'
@@ -611,7 +702,20 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     final workStills = detail != null && detail.backdropCount > 0
         ? detail
         : null;
-    final stillDetail = partStills ?? workStills;
+    final posterOnlyDetail = partStills == null && workStills == null
+        ? (currentDetail?.hasPoster == true
+              ? currentDetail
+              : detail?.hasPoster == true
+              ? detail
+              : null)
+        : null;
+    final stillDetail = partStills ?? workStills ?? posterOnlyDetail;
+    final stillCount = stillDetail == null
+        ? 0
+        : stillDetail.backdropCount > 0
+        ? stillDetail.backdropCount
+        : (stillDetail.hasPoster ? 1 : 0);
+    final facts = detail == null ? const <String>[] : iosDetailFacts(detail);
     final stillRevision = math.max(
       stillDetail != null &&
               stillDetail == currentDetail &&
@@ -767,6 +871,8 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                     identity: currentItem.identity,
                     title: workTitle,
                     subtitle: pieces.length > 1 ? selectedPiece.label : null,
+                    startAt: record.watched ? Duration.zero : null,
+                    remoteMedia: widget.video.source.kind.isRemoteVideoSource,
                   ),
                 ),
                 child: Column(
@@ -1041,6 +1147,25 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                           labelColor: colors.label,
                         ),
                       ],
+                      if (facts.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: IosDetailFacts(facts: facts, colors: colors),
+                        ),
+                      ],
+                      if (detail != null) ...[
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: IosDetailLinkChips(
+                            title: root.title,
+                            detail: detail,
+                            colors: colors,
+                            onOpen: _openLink,
+                          ),
+                        ),
+                      ],
                       if (detailAsync?.hasError == true && snapshot == null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
@@ -1054,7 +1179,11 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                       if (snapshot?.refreshError != null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-                          child: IosNotice(message: snapshot!.refreshError!),
+                          child: IosNotice(
+                            message: snapshot!.refreshError!,
+                            actionLabel: '重试',
+                            onAction: () => setState(() => _detailRefresh++),
+                          ),
                         ),
                       if (pieces.length > 1) ...[
                         const SizedBox(height: 24),
@@ -1094,22 +1223,37 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                           ),
                         ),
                       ],
-                      if (detail != null && detail.people.isNotEmpty) ...[
+                      if (detail != null && detail.crew.isNotEmpty) ...[
                         const SizedBox(height: 24),
-                        IosDetailSectionTitle('演职人员', colors: colors),
+                        IosDetailSectionTitle('主创', colors: colors),
+                        const SizedBox(height: 12),
+                        IosDetailCastStrip(
+                          key: const ValueKey('ios-detail-crew-strip'),
+                          sourceId: video.source.id,
+                          people: detail.crew,
+                          revision: revision,
+                          colors: colors,
+                          keyPrefix: 'ios-detail-crew',
+                          onTap: (person) => _openPerson(person, revision),
+                        ),
+                      ],
+                      if (detail != null && detail.cast.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        IosDetailSectionTitle('演员', colors: colors),
                         const SizedBox(height: 12),
                         IosDetailCastStrip(
                           sourceId: video.source.id,
-                          people: detail.people,
+                          people: detail.cast,
                           revision: revision,
                           colors: colors,
+                          onTap: (person) => _openPerson(person, revision),
                         ),
                       ],
                       if (stillDetail != null) ...[
                         const SizedBox(height: 24),
                         IosDetailSectionHeader(
                           title: '剧照',
-                          trailing: '${stillDetail.backdropCount} 张',
+                          trailing: '$stillCount 张',
                           colors: colors,
                         ),
                         const SizedBox(height: 12),
@@ -1120,7 +1264,9 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                           sourceId: video.source.id,
                           itemId: stillDetail.itemId,
                           title: workTitle,
-                          count: stillDetail.backdropCount,
+                          count: stillCount,
+                          backdropCount: stillDetail.backdropCount,
+                          hasPoster: stillDetail.hasPoster,
                           revision: stillRevision,
                           colors: colors,
                         ),
@@ -1159,8 +1305,14 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
               top: top,
               showScrim: _scrolled,
               onBack: () => context.canPop() ? context.pop() : context.go('/'),
-              onMore: () =>
-                  _openMoreMenu(workTitle, overview, rating, pieces, colors),
+              onMore: () => _openMoreMenu(
+                workTitle,
+                overview,
+                rating,
+                currentUserRating,
+                pieces,
+                colors,
+              ),
             ),
           ],
         ),
@@ -1483,6 +1635,8 @@ class IosDetailCastStrip extends StatelessWidget {
     required this.people,
     required this.revision,
     required this.colors,
+    this.keyPrefix = 'ios-detail-cast',
+    this.onTap,
     super.key,
   });
 
@@ -1490,6 +1644,8 @@ class IosDetailCastStrip extends StatelessWidget {
   final List<EmbyPerson> people;
   final int revision;
   final IosDetailPalette colors;
+  final String keyPrefix;
+  final ValueChanged<EmbyPerson>? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1504,59 +1660,67 @@ class IosDetailCastStrip extends StatelessWidget {
         separatorBuilder: (_, _) => const SizedBox(width: 12),
         itemBuilder: (context, index) {
           final person = shown[index];
-          return SizedBox(
-            key: ValueKey('ios-detail-cast-$index'),
-            width: 78,
-            child: Column(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: SizedBox.square(
-                    dimension: 68,
-                    child: person.imageId == null
-                        ? ColoredBox(
-                            color: colors.card,
-                            child: Icon(
-                              CupertinoIcons.person_fill,
-                              color: colors.tertiary,
-                              size: 26,
-                            ),
-                          )
-                        : EmbyDetailImage(
-                            sourceId: sourceId,
-                            itemId: person.imageId!,
-                            width: 220,
-                            revision: revision,
-                            person: true,
-                          ),
-                  ),
+          return Semantics(
+            button: onTap != null,
+            label: onTap == null ? null : '查看${person.name}的人物资料',
+            child: GestureDetector(
+              key: ValueKey('$keyPrefix-$index'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap == null ? null : () => onTap!(person),
+              child: SizedBox(
+                width: 78,
+                child: Column(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: SizedBox.square(
+                        dimension: 68,
+                        child: person.imageId == null
+                            ? ColoredBox(
+                                color: colors.card,
+                                child: Icon(
+                                  CupertinoIcons.person_fill,
+                                  color: colors.tertiary,
+                                  size: 26,
+                                ),
+                              )
+                            : EmbyDetailImage(
+                                sourceId: sourceId,
+                                itemId: person.imageId!,
+                                width: 220,
+                                revision: revision,
+                                person: true,
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    Text(
+                      person.name,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.label,
+                        fontSize: 12,
+                        height: 1.2,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      person.role,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.secondary,
+                        fontSize: 10.5,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 7),
-                Text(
-                  person.name,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colors.label,
-                    fontSize: 12,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  person.role,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colors.secondary,
-                    fontSize: 10.5,
-                    height: 1.2,
-                  ),
-                ),
-              ],
+              ),
             ),
           );
         },
@@ -1573,11 +1737,15 @@ class IosDetailStillStrip extends StatelessWidget {
     required this.count,
     required this.revision,
     required this.colors,
+    this.backdropCount,
+    this.hasPoster = false,
     super.key,
   });
 
   final String sourceId, itemId, title;
   final int count, revision;
+  final int? backdropCount;
+  final bool hasPoster;
   final IosDetailPalette colors;
 
   @override
@@ -1590,47 +1758,101 @@ class IosDetailStillStrip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20),
         itemCount: count,
         separatorBuilder: (_, _) => const SizedBox(width: 10),
-        itemBuilder: (context, index) => Semantics(
-          button: true,
-          label: '查看第 ${index + 1} 张剧照',
-          child: GestureDetector(
-            key: ValueKey('ios-detail-still-$index'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => unawaited(
-              Navigator.of(context, rootNavigator: true).push(
-                CupertinoPageRoute<void>(
-                  fullscreenDialog: true,
-                  builder: (_) => IosDetailStillViewer(
+        itemBuilder: (context, index) {
+          final backdropCount = this.backdropCount ?? count;
+          final backdrop = backdropCount > 0;
+          return Semantics(
+            button: true,
+            label: backdrop ? '查看第 ${index + 1} 张剧照' : '查看海报',
+            child: GestureDetector(
+              key: ValueKey('ios-detail-still-$index'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => unawaited(
+                Navigator.of(context, rootNavigator: true).push(
+                  CupertinoPageRoute<void>(
+                    fullscreenDialog: true,
+                    builder: (_) => IosDetailStillViewer(
+                      sourceId: sourceId,
+                      itemId: itemId,
+                      title: title,
+                      count: count,
+                      backdropCount: backdropCount,
+                      hasPoster: hasPoster,
+                      initialIndex: index,
+                      revision: revision,
+                    ),
+                  ),
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(13),
+                child: SizedBox(
+                  width: backdrop ? 196 : 78,
+                  height: 110,
+                  child: EmbyDetailImage(
                     sourceId: sourceId,
                     itemId: itemId,
-                    title: title,
-                    count: count,
-                    initialIndex: index,
+                    backdrop: backdrop,
+                    index: backdrop ? index : 0,
+                    width: backdrop ? 480 : 300,
                     revision: revision,
+                    fit: backdrop ? BoxFit.cover : BoxFit.contain,
                   ),
                 ),
               ),
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(13),
-              child: SizedBox(
-                width: 196,
-                height: 110,
-                child: EmbyDetailImage(
-                  sourceId: sourceId,
-                  itemId: itemId,
-                  backdrop: true,
-                  index: index,
-                  width: 480,
-                  revision: revision,
-                ),
-              ),
-            ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
+}
+
+/// Compact detail metadata chips shared by movie and series pages.
+List<String> iosDetailFacts(EmbyDetail detail) => [
+  if (detail.status?.trim().isNotEmpty == true) '状态：${detail.status!.trim()}',
+  if (detail.companies.isNotEmpty)
+    '制作公司：${detail.companies.take(3).join(' / ')}',
+  if (detail.networks.isNotEmpty) '播出平台：${detail.networks.take(3).join(' / ')}',
+  if (detail.countries.isNotEmpty) '地区：${detail.countries.take(3).join(' / ')}',
+];
+
+class IosDetailFacts extends StatelessWidget {
+  const IosDetailFacts({required this.facts, required this.colors, super.key});
+
+  final List<String> facts;
+  final IosDetailPalette colors;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    key: const ValueKey('ios-detail-facts'),
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (var i = 0; i < facts.length; i++)
+        Container(
+          key: ValueKey('ios-detail-fact-$i'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: colors.card,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: colors.border.withValues(alpha: .8),
+              width: .5,
+            ),
+          ),
+          child: Text(
+            facts[i],
+            style: TextStyle(
+              color: colors.secondary,
+              fontSize: 12,
+              height: 1.2,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+    ],
+  );
 }
 
 class IosDetailGenreChips extends StatelessWidget {
@@ -1962,15 +2184,21 @@ class IosDetailMoreMenu extends StatelessWidget {
   const IosDetailMoreMenu({
     required this.colors,
     required this.onSelected,
+    this.showSeriesBatch = false,
+    this.hasSeason = false,
+    this.userRating,
     super.key,
   });
 
   final IosDetailPalette colors;
   final ValueChanged<IosDetailMenuAction> onSelected;
+  final bool showSeriesBatch;
+  final bool hasSeason;
+  final double? userRating;
 
   @override
   Widget build(BuildContext context) {
-    final items = [
+    final items = <(IosDetailMenuAction, IconData, String, String)>[
       (
         IosDetailMenuAction.watched,
         CupertinoIcons.flag,
@@ -1983,6 +2211,58 @@ class IosDetailMoreMenu extends StatelessWidget {
         '标记为未观看',
         'ios-detail-more-unwatched',
       ),
+      (
+        IosDetailMenuAction.rating,
+        userRating == null ? CupertinoIcons.star : CupertinoIcons.star_fill,
+        userRating == null ? '评级' : '我的评级 ${userRating!.toStringAsFixed(0)} 星',
+        'ios-detail-more-rating',
+      ),
+      (
+        IosDetailMenuAction.clearHistory,
+        CupertinoIcons.clock,
+        '清除播放记录',
+        'ios-detail-more-clear-history',
+      ),
+      if (showSeriesBatch && hasSeason) ...[
+        (
+          IosDetailMenuAction.seasonWatched,
+          CupertinoIcons.checkmark_seal,
+          '标记本季为已观看',
+          'ios-detail-more-season-watched',
+        ),
+        (
+          IosDetailMenuAction.seasonUnwatched,
+          CupertinoIcons.checkmark_seal,
+          '标记本季为未观看',
+          'ios-detail-more-season-unwatched',
+        ),
+        (
+          IosDetailMenuAction.seasonClearHistory,
+          CupertinoIcons.clock,
+          '清除本季播放记录',
+          'ios-detail-more-season-clear-history',
+        ),
+      ],
+      if (showSeriesBatch) ...[
+        (
+          IosDetailMenuAction.seriesWatched,
+          CupertinoIcons.checkmark_seal_fill,
+          '标记整部为已观看',
+          'ios-detail-more-series-watched',
+        ),
+        (
+          IosDetailMenuAction.seriesUnwatched,
+          CupertinoIcons.checkmark_seal,
+          '标记整部为未观看',
+          'ios-detail-more-series-unwatched',
+        ),
+        (
+          IosDetailMenuAction.seriesClearHistory,
+          CupertinoIcons.clock,
+          '清除整部播放记录',
+          'ios-detail-more-series-clear-history',
+        ),
+      ],
       (
         IosDetailMenuAction.share,
         CupertinoIcons.share,
@@ -2060,6 +2340,39 @@ class IosDetailMoreMenu extends StatelessWidget {
   }
 }
 
+class _IosZoomableStill extends StatefulWidget {
+  const _IosZoomableStill({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  State<_IosZoomableStill> createState() => _IosZoomableStillState();
+}
+
+class _IosZoomableStillState extends State<_IosZoomableStill> {
+  final _controller = TransformationController();
+  double _scale = 1;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => InteractiveViewer(
+    transformationController: _controller,
+    minScale: 1,
+    maxScale: 4,
+    panEnabled: _scale > 1.01,
+    onInteractionUpdate: (_) {
+      final next = _controller.value.getMaxScaleOnAxis();
+      if ((next - _scale).abs() > .02) setState(() => _scale = next);
+    },
+    child: widget.child,
+  );
+}
+
 class IosDetailStillViewer extends StatefulWidget {
   const IosDetailStillViewer({
     required this.sourceId,
@@ -2068,11 +2381,15 @@ class IosDetailStillViewer extends StatefulWidget {
     required this.count,
     required this.initialIndex,
     required this.revision,
+    this.backdropCount,
+    this.hasPoster = false,
     super.key,
   });
 
   final String sourceId, itemId, title;
   final int count, initialIndex, revision;
+  final int? backdropCount;
+  final bool hasPoster;
 
   @override
   State<IosDetailStillViewer> createState() => IosDetailStillViewerState();
@@ -2104,23 +2421,29 @@ class IosDetailStillViewerState extends State<IosDetailStillViewer> {
               controller: _controller,
               itemCount: widget.count,
               onPageChanged: (value) => setState(() => _index = value),
-              itemBuilder: (_, index) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 96),
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: EmbyDetailImage(
-                      sourceId: widget.sourceId,
-                      itemId: widget.itemId,
-                      backdrop: true,
-                      index: index,
-                      width: 1280,
-                      revision: widget.revision,
-                      fit: BoxFit.contain,
+              itemBuilder: (_, index) {
+                final backdrop = (widget.backdropCount ?? widget.count) > 0;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 96),
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: backdrop ? 16 / 9 : 2 / 3,
+                      child: _IosZoomableStill(
+                        key: ValueKey('ios-still-zoom-$index'),
+                        child: EmbyDetailImage(
+                          sourceId: widget.sourceId,
+                          itemId: widget.itemId,
+                          backdrop: backdrop,
+                          index: backdrop ? index : 0,
+                          width: backdrop ? 1280 : 720,
+                          revision: widget.revision,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
             Positioned(
               top: MediaQuery.paddingOf(context).top + 8,

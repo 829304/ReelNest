@@ -72,10 +72,11 @@ class _PreviewCoordinator implements IosPlaybackCoordinator {
   Future<PlaybackSession> open(
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
+    Duration? startAt,
   }) async {
     _listenable.value = _session;
     _session.waitForSurface = waitForSurface;
-    await _session.open(identity);
+    await _session.open(identity, at: startAt);
     return _session;
   }
 

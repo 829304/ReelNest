@@ -8,6 +8,7 @@ import UIKit
   private var playbackAudioChannel: FlutterMethodChannel?
   private var subtitleFontsChannel: FlutterMethodChannel?
   private var shareChannel: FlutterMethodChannel?
+  private var externalLinksChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -163,6 +164,40 @@ import UIKit
       }
     }
     shareChannel = share
+
+    let links = FlutterMethodChannel(
+      name: "reelnest/external_links",
+      binaryMessenger: messenger
+    )
+    links.setMethodCallHandler { call, result in
+      guard call.method == "open" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard
+        let raw = call.arguments as? String,
+        let url = URL(string: raw),
+        let scheme = url.scheme?.lowercased(),
+        scheme == "https" || scheme == "http",
+        url.host != nil,
+        url.user == nil
+      else {
+        result(
+          FlutterError(
+            code: "invalid_argument",
+            message: "Invalid external link",
+            details: nil
+          )
+        )
+        return
+      }
+      DispatchQueue.main.async {
+        UIApplication.shared.open(url, options: [:]) { success in
+          result(success)
+        }
+      }
+    }
+    externalLinksChannel = links
   }
 
   /// Flutter uses the UIScene lifecycle, so the AppDelegate window is often

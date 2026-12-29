@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
+import '../../../playback/application/online_subtitle_providers.dart';
 import '../../../playback/data/player_preferences_repository.dart';
+import '../../../playback/domain/online_subtitle.dart';
 import '../../../playback/domain/playback_marker.dart';
 import '../../../playback/domain/playback_options.dart';
 import '../../../playback/domain/video_queue.dart';
@@ -62,6 +64,7 @@ class _IosPlaybackSettingsPageState
   bool? _loopCurrent;
   VideoSubtitleStyle? _style;
   String? _language;
+  String _onlineKey = '';
   bool _busy = false;
   String? _error;
 
@@ -87,6 +90,14 @@ class _IosPlaybackSettingsPageState
       final loopCurrent = await preferences.loopCurrentItem;
       final style = await preferences.subtitleStyle;
       final language = await preferences.subtitleLanguage;
+      String onlineKey;
+      try {
+        onlineKey =
+            (await ref.read(onlineSubtitleSettingsRepositoryProvider).read())
+                .apiKey;
+      } catch (_) {
+        onlineKey = '';
+      }
       if (!mounted) return;
       setState(() {
         _options = options;
@@ -95,6 +106,7 @@ class _IosPlaybackSettingsPageState
         _loopCurrent = loopCurrent;
         _style = style.normalized;
         _language = language;
+        _onlineKey = onlineKey;
       });
     } catch (_) {
       if (mounted) setState(() => _error = '播放设置读取失败，请重试。');
@@ -133,10 +145,44 @@ class _IosPlaybackSettingsPageState
     );
   }
 
-  Future<void> _saveThreshold(double value) => _save(
-    (preferences) => preferences.rememberWatchedThreshold(value),
-    () => _options = _options!.copyWith(watchedThreshold: value),
-  );
+  Future<void> _editOnlineKey() async {
+    if (_busy) return;
+    final next = await showCupertinoModalPopup<String>(
+      context: context,
+      barrierColor: const Color(0x8C000000),
+      builder: (_) => _IosOnlineKeySheet(initial: _onlineKey),
+    );
+    if (next == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(onlineSubtitleSettingsRepositoryProvider)
+          .save(language: _language ?? 'zh-CN', apiKey: next);
+      if (mounted) {
+        setState(() {
+          _onlineKey = next.trim();
+          _busy = false;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = error is OnlineSubtitleFailure
+              ? error.message
+              : 'OpenSubtitles 设置保存失败，请重试。';
+        });
+      }
+    }
+  }
+
+  Future<void> _saveThreshold(double value) => _save((preferences) async {
+    await preferences.rememberWatchedThreshold(value);
+    ref.read(sourceRepositoryProvider).traceChanged();
+  }, () => _options = _options!.copyWith(watchedThreshold: value));
 
   Future<void> _saveStyle(
     VideoSubtitleStyle Function(VideoSubtitleStyle current) update,
@@ -673,8 +719,30 @@ class _IosPlaybackSettingsPageState
                         ),
                       ],
                     ),
+                    CupertinoListSection.insetGrouped(
+                      backgroundColor: p.background,
+                      decoration: sectionDecoration,
+                      separatorColor: p.separator.withValues(alpha: .6),
+                      header: Text('字幕下载', style: IosText.caption(p)),
+                      footer: Text(
+                        '在线字幕搜索使用默认字幕语言；留空时只使用 Podnapisi。',
+                        style: IosText.caption(p).copyWith(fontSize: 11.5),
+                      ),
+                      children: [
+                        _IosSettingPickerTile(
+                          key: const ValueKey(
+                            'ios-playback-online-subtitle-key',
+                          ),
+                          title: 'OpenSubtitles API Key',
+                          subtitle: '可选；留空时只使用 Podnapisi',
+                          value: _onlineKey.trim().isEmpty ? '未配置' : '已配置',
+                          enabled: !_busy,
+                          onTap: () => unawaited(_editOnlineKey()),
+                        ),
+                      ],
+                    ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                       child: Text(
                         '全局默认用于之后打开的视频；播放器内调整只作用于本次播放。',
                         style: IosText.caption(p).copyWith(fontSize: 11.5),
@@ -873,6 +941,106 @@ class _IosStepButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Icon(icon, size: 13, color: p.label),
+        ),
+      ),
+    );
+  }
+}
+
+class _IosOnlineKeySheet extends StatefulWidget {
+  const _IosOnlineKeySheet({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_IosOnlineKeySheet> createState() => _IosOnlineKeySheetState();
+}
+
+class _IosOnlineKeySheetState extends State<_IosOnlineKeySheet> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: IosBottomSheetPanel(
+        title: 'OpenSubtitles API Key',
+        subtitle: '可选；留空时只使用 Podnapisi',
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CupertinoTextField(
+                key: const ValueKey('ios-online-key-input'),
+                controller: _controller,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                placeholder: '输入 API Key',
+                style: IosText.callout(p).copyWith(fontSize: 14.5),
+                placeholderStyle: IosText.callout(
+                  p,
+                  color: p.tertiaryLabel,
+                ).copyWith(fontSize: 14.5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: p.fill,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: p.separator.withValues(alpha: .55),
+                    width: .5,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: IosSecondaryButton(
+                      key: const ValueKey('ios-online-key-cancel'),
+                      label: '取消',
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: IosSecondaryButton(
+                      key: const ValueKey('ios-online-key-clear'),
+                      label: '清除',
+                      onPressed: () => Navigator.of(context).pop(''),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: IosPrimaryButton(
+                      key: const ValueKey('ios-online-key-save'),
+                      label: '保存',
+                      onPressed: () =>
+                          Navigator.of(context).pop(_controller.text.trim()),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

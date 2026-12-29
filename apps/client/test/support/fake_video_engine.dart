@@ -197,6 +197,7 @@ class FakeVideoEngine
     double? rate,
     int? networkBytesPerSecond,
     bool clearNetworkSpeed = false,
+    bool? buffering,
   }) {
     value = VideoClock(
       position: position ?? value.position,
@@ -204,6 +205,7 @@ class FakeVideoEngine
       playing: playing ?? value.playing,
       playingBeforeError: playingBeforeError,
       completed: completed ?? value.completed,
+      buffering: buffering ?? value.buffering,
       volume: value.volume,
       rate: rate ?? value.rate,
       error: error,

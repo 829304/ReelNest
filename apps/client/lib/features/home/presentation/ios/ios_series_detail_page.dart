@@ -14,6 +14,7 @@ import '../../../../api/emby/emby_season.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../domain/playback_record.dart';
 import '../../../../domain/video_library.dart';
+import '../../../../platform/external_links.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../library/application/video_preferences_provider.dart';
@@ -30,8 +31,11 @@ import '../../application/ios_detail_providers.dart';
 import '../../domain/home_snapshot.dart';
 import '../../../playback/presentation/ios/ios_player_page.dart';
 import 'ios_home_navigation.dart';
+import 'ios_detail_links.dart';
+import 'ios_detail_rating_sheet.dart';
 import 'ios_home_widgets.dart';
 import 'ios_movie_detail_page.dart';
+import 'ios_person_page.dart';
 import 'ios_rating_row.dart';
 
 String _seasonName(int? number) => number == null
@@ -254,6 +258,84 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
         );
       });
 
+  Future<void> _markBatchWatched({
+    required bool wholeSeries,
+    int? season,
+    required bool watched,
+  }) => _runAction(() async {
+    final batch = await ref.read(
+      iosSeriesBatchWatchedProvider((
+        series: widget.root.identity,
+        season: wholeSeries ? null : season,
+      )).future,
+    );
+    if (batch.ids.isEmpty) {
+      if (mounted) _showToast('没有可操作的剧集', error: true);
+      return;
+    }
+    final failed = await ref.read(iosMarkPlayedProvider)(batch.ids, watched);
+    if (!mounted) return;
+    _showToast(
+      failed == 0
+          ? '已${watched ? '标记' : '取消'} ${batch.ids.length} 集为${watched ? '已观看' : '未观看'}'
+          : '有 $failed 集未能写回远程服务器，本机状态已保存，请检查连接后重新操作。',
+      error: failed > 0,
+    );
+  });
+
+  Future<void> _clearBatchHistory({required bool wholeSeries, int? season}) =>
+      _runAction(() async {
+        final batch = await ref.read(
+          iosSeriesBatchWatchedProvider((
+            series: widget.root.identity,
+            season: wholeSeries ? null : season,
+          )).future,
+        );
+        if (batch.ids.isEmpty) {
+          if (mounted) _showToast('没有可操作的剧集', error: true);
+          return;
+        }
+        final targets = wholeSeries
+            ? [widget.root.identity, ...batch.ids]
+            : batch.ids;
+        final failed = await ref.read(iosClearHistoryProvider)(targets);
+        if (!mounted) return;
+        _showToast(
+          failed == 0
+              ? '已清除 ${batch.ids.length} 集播放记录'
+              : '有 $failed 项未能清除远程播放记录，本机播放记录已清除。',
+          error: failed > 0,
+        );
+      });
+
+  Future<void> _rate(IndexedMedia? episode, double? current) =>
+      _runAction(() async {
+        final target = episode ?? widget.root;
+        final choice = await showIosRatingPicker(
+          context: context,
+          title: widget.root.title,
+          current: current,
+        );
+        if (choice == null || !mounted) return;
+        await ref.read(iosSetRatingProvider)([
+          target.identity,
+        ], choice.clear ? null : choice.rating);
+        if (!mounted) return;
+        _showToast(
+          choice.clear ? '已清除评级' : '已设为 ${choice.rating!.toStringAsFixed(0)} 星',
+        );
+      });
+
+  Future<void> _clearHistory(IndexedMedia? episode) => _runAction(() async {
+    final target = episode ?? widget.root;
+    final failed = await ref.read(iosClearHistoryProvider)([target.identity]);
+    if (!mounted) return;
+    _showToast(
+      failed == 0 ? '已清除播放记录' : '该条目未能清除远程播放记录，本机播放记录已清除。',
+      error: failed > 0,
+    );
+  });
+
   Future<void> _share(String title, String? episodeContext, String? overview) =>
       _runAction(() async {
         final year = widget.root.year;
@@ -278,11 +360,35 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
     unawaited(context.push('/player', extra: request));
   }
 
+  Future<void> _openLink(Uri uri) async {
+    try {
+      await ref.read(externalLinkOpenerProvider)(uri);
+    } catch (_) {
+      if (mounted) _showToast('无法打开浏览器，请重试。', error: true);
+    }
+  }
+
+  void _openPerson(EmbyPerson person, int revision) {
+    unawaited(
+      Navigator.of(context, rootNavigator: true).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => IosPersonPage(
+            source: widget.video.source,
+            person: person,
+            revision: revision,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openMoreMenu(
     IosDetailPalette colors,
     IndexedMedia? episode,
-    String? overview,
-  ) async {
+    String? overview, {
+    IosSeasonEntry? season,
+    double? userRating,
+  }) async {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final action = await showGeneralDialog<IosDetailMenuAction>(
       context: context,
@@ -299,6 +405,9 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
             right: 14,
             child: IosDetailMoreMenu(
               colors: colors,
+              showSeriesBatch: true,
+              hasSeason: season != null,
+              userRating: userRating,
               onSelected: (value) => Navigator.of(dialogContext).pop(value),
             ),
           ),
@@ -325,6 +434,30 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
         await _markWatched(episode, true);
       case IosDetailMenuAction.unwatched:
         await _markWatched(episode, false);
+      case IosDetailMenuAction.rating:
+        await _rate(episode, userRating);
+      case IosDetailMenuAction.clearHistory:
+        await _clearHistory(episode);
+      case IosDetailMenuAction.seasonWatched:
+        await _markBatchWatched(
+          wholeSeries: false,
+          season: season?.number,
+          watched: true,
+        );
+      case IosDetailMenuAction.seasonUnwatched:
+        await _markBatchWatched(
+          wholeSeries: false,
+          season: season?.number,
+          watched: false,
+        );
+      case IosDetailMenuAction.seasonClearHistory:
+        await _clearBatchHistory(wholeSeries: false, season: season?.number);
+      case IosDetailMenuAction.seriesWatched:
+        await _markBatchWatched(wholeSeries: true, watched: true);
+      case IosDetailMenuAction.seriesUnwatched:
+        await _markBatchWatched(wholeSeries: true, watched: false);
+      case IosDetailMenuAction.seriesClearHistory:
+        await _clearBatchHistory(wholeSeries: true);
       case IosDetailMenuAction.share:
         await _share(widget.root.title, episode?.episodeLabel, overview);
     }
@@ -555,6 +688,17 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
       iosSeriesSeasonsProvider((series: root.identity, revision: revision)),
     );
     final seasons = seasonsAsync.value ?? const <IosSeasonEntry>[];
+    final currentSource =
+        ref
+            .watch(sourcesProvider)
+            .value
+            ?.where((source) => source.id == root.identity.sourceId)
+            .firstOrNull ??
+        video.source;
+    final foregroundEpisodes =
+        currentSource.kind.isRemoteVideoSource && currentSource.lastScan == null
+        ? ref.watch(iosSeriesForegroundEpisodesProvider(root.identity))
+        : null;
     final resumeEpisode = ref
         .watch(iosSeriesResumeProvider(root.identity))
         .value;
@@ -587,7 +731,20 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
     final seriesStills = detail != null && detail.backdropCount > 0
         ? detail
         : null;
-    final stillDetail = episodeStills ?? seriesStills;
+    final posterOnlyDetail = episodeStills == null && seriesStills == null
+        ? (episodeDetail?.hasPoster == true
+              ? episodeDetail
+              : detail?.hasPoster == true
+              ? detail
+              : null)
+        : null;
+    final stillDetail = episodeStills ?? seriesStills ?? posterOnlyDetail;
+    final stillCount = stillDetail == null
+        ? 0
+        : stillDetail.backdropCount > 0
+        ? stillDetail.backdropCount
+        : (stillDetail.hasPoster ? 1 : 0);
+    final facts = detail == null ? const <String>[] : iosDetailFacts(detail);
     final stillRevision = math.max(
       episodeStills != null
           ? episodeSnapshot?.fetchedAt.millisecondsSinceEpoch ?? 0
@@ -701,6 +858,10 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
     final prefs = prefsAsync.value;
     final favorite = prefs?.favorite ?? root.remote?.favorite == true;
     final watchlist = prefs?.watchlist ?? video.entry.watchlist;
+    final ratingIdentity = (episode ?? root).identity;
+    final userRating = ratingIdentity == detailIdentity
+        ? prefs?.rating
+        : ref.watch(videoPreferencesProvider(ratingIdentity)).value?.rating;
 
     final genres = detail != null && detail.genres.isNotEmpty
         ? detail.genres
@@ -916,6 +1077,8 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                       identity: episode.identity,
                       title: root.title,
                       subtitle: _episodeContextLabel(episode, season),
+                      startAt: record.watched ? Duration.zero : null,
+                      remoteMedia: widget.video.source.kind.isRemoteVideoSource,
                     ),
                   );
                 },
@@ -1021,6 +1184,36 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
     }
 
     Widget episodeRail() {
+      if (seasonsAsync.hasValue && seasons.isEmpty) {
+        if (foregroundEpisodes?.isLoading == true) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Row(
+              children: [
+                const CupertinoActivityIndicator(radius: 9),
+                const SizedBox(width: 10),
+                Text(
+                  '正在读取服务端剧集…',
+                  style: IosText.footnote(IosPalette.of(context)),
+                ),
+              ],
+            ),
+          );
+        }
+        if (foregroundEpisodes?.hasError == true) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: IosNotice(
+              kind: IosNoticeKind.error,
+              message: '服务端剧集读取失败，请检查连接后重试。',
+              actionLabel: '重试',
+              onAction: () => ref.invalidate(
+                iosSeriesForegroundEpisodesProvider(root.identity),
+              ),
+            ),
+          );
+        }
+      }
       if (seasonsAsync.isLoading && !seasonsAsync.hasValue) {
         return Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
@@ -1366,6 +1559,25 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                           labelColor: colors.label,
                         ),
                       ],
+                      if (facts.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: IosDetailFacts(facts: facts, colors: colors),
+                        ),
+                      ],
+                      if (detail != null) ...[
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: IosDetailLinkChips(
+                            title: root.title,
+                            detail: detail,
+                            colors: colors,
+                            onOpen: _openLink,
+                          ),
+                        ),
+                      ],
                       if (detailAsync?.hasError == true && snapshot == null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
@@ -1379,7 +1591,11 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                       if (snapshot?.refreshError != null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-                          child: IosNotice(message: snapshot!.refreshError!),
+                          child: IosNotice(
+                            message: snapshot!.refreshError!,
+                            actionLabel: '重试',
+                            onAction: () => setState(() => _detailRefresh++),
+                          ),
                         ),
                       if (season != null) ...[
                         const SizedBox(height: 20),
@@ -1425,21 +1641,38 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                         episodeRail(),
                         const SizedBox(height: 24),
                       ] else if (seasonsAsync.isLoading ||
-                          seasonsAsync.hasError) ...[
+                          seasonsAsync.hasError ||
+                          foregroundEpisodes?.isLoading == true ||
+                          foregroundEpisodes?.hasError == true) ...[
                         const SizedBox(height: 16),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           child: episodeRail(),
                         ),
                       ],
-                      if (detail != null && detail.people.isNotEmpty) ...[
-                        IosDetailSectionTitle('演职人员', colors: colors),
+                      if (detail != null && detail.crew.isNotEmpty) ...[
+                        IosDetailSectionTitle('主创', colors: colors),
+                        const SizedBox(height: 12),
+                        IosDetailCastStrip(
+                          key: const ValueKey('ios-detail-crew-strip'),
+                          sourceId: video.source.id,
+                          people: detail.crew,
+                          revision: revision,
+                          colors: colors,
+                          keyPrefix: 'ios-detail-crew',
+                          onTap: (person) => _openPerson(person, revision),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+                      if (detail != null && detail.cast.isNotEmpty) ...[
+                        IosDetailSectionTitle('演员', colors: colors),
                         const SizedBox(height: 12),
                         IosDetailCastStrip(
                           sourceId: video.source.id,
-                          people: detail.people,
+                          people: detail.cast,
                           revision: revision,
                           colors: colors,
+                          onTap: (person) => _openPerson(person, revision),
                         ),
                         const SizedBox(height: 24),
                       ],
@@ -1448,7 +1681,7 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                           const SizedBox(height: 24),
                         IosDetailSectionHeader(
                           title: '剧照',
-                          trailing: '${stillDetail.backdropCount} 张',
+                          trailing: '$stillCount 张',
                           colors: colors,
                         ),
                         const SizedBox(height: 12),
@@ -1459,7 +1692,9 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                           sourceId: video.source.id,
                           itemId: stillDetail.itemId,
                           title: root.title,
-                          count: stillDetail.backdropCount,
+                          count: stillCount,
+                          backdropCount: stillDetail.backdropCount,
+                          hasPoster: stillDetail.hasPoster,
                           revision: stillRevision,
                           colors: colors,
                         ),
@@ -1511,7 +1746,13 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
               top: top,
               showScrim: _scrolled,
               onBack: () => context.canPop() ? context.pop() : context.go('/'),
-              onMore: () => _openMoreMenu(colors, episode, overviewText),
+              onMore: () => _openMoreMenu(
+                colors,
+                episode,
+                overviewText,
+                season: season,
+                userRating: userRating,
+              ),
             ),
           ],
         ),

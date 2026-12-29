@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Brightness, Theme;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import 'ios_theme.dart';
 
@@ -142,15 +143,24 @@ class IosGlassIconButton extends StatelessWidget {
   }
 }
 
+SystemUiOverlayStyle iosStatusStyleFor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? SystemUiOverlayStyle.light
+    : SystemUiOverlayStyle.dark;
+
 class IosPageScaffold extends StatelessWidget {
-  const IosPageScaffold({required this.child, super.key});
+  const IosPageScaffold({required this.child, this.statusStyle, super.key});
 
   final Widget child;
+  final SystemUiOverlayStyle? statusStyle;
 
   @override
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
-    return CupertinoPageScaffold(backgroundColor: p.background, child: child);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: statusStyle ?? iosStatusStyleFor(context),
+      child: CupertinoPageScaffold(backgroundColor: p.background, child: child),
+    );
   }
 }
 

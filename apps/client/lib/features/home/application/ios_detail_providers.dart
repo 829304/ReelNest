@@ -3,12 +3,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../api/emby/emby_season.dart';
 import '../../../domain/media_source.dart';
 import '../../playback/data/playback_repository.dart';
+import '../../playback/data/player_preferences_repository.dart';
 import '../../../platform/share_text.dart';
 import '../../library/application/video_preferences_provider.dart';
 import '../../playback/application/playback_providers.dart';
+import '../../sources/application/emby_library_providers.dart';
 import '../../sources/application/emby_providers.dart';
 import '../../sources/application/source_providers.dart';
 import '../domain/home_snapshot.dart';
+
+/// Foreground, on-demand episode fetch for a remote series whose full sync
+/// has not completed yet. Unlike the shared desktop helper this provider does
+/// not auto-retry: the iOS page exposes an explicit retry action instead of
+/// showing an endless spinner.
+final iosSeriesForegroundEpisodesProvider = FutureProvider.autoDispose
+    .family<void, MediaIdentity>((ref, identity) async {
+      final token = ScanCancellation();
+      ref.onDispose(token.cancel);
+      await ref
+          .watch(embyBrowseRepositoryProvider)
+          .loadEpisodes(identity, token);
+    }, retry: (_, _) => null);
 
 /// Root item for the one iOS work detail page.
 ///
@@ -152,6 +167,156 @@ final iosSeriesResumeProvider = FutureProvider.autoDispose
       } catch (_) {
         return null;
       }
+    });
+
+typedef IosSeriesBatchKey = ({MediaIdentity series, int? season});
+
+/// Episode identities for a whole series (season == null) or one season, plus
+/// whether every episode has reached the shared watched threshold.
+final iosSeriesBatchWatchedProvider = FutureProvider.autoDispose
+    .family<({List<MediaIdentity> ids, bool allWatched}), IosSeriesBatchKey>((
+      ref,
+      key,
+    ) async {
+      ref.watch(sourceChangesProvider);
+      final repository = ref.watch(sourceRepositoryProvider);
+      final source = await repository.source(
+        key.series.sourceId,
+        includeCounts: false,
+      );
+      if (source.kind.isRemoteVideoSource && source.lastScan == null) {
+        await ref.watch(iosSeriesForegroundEpisodesProvider(key.series).future);
+      }
+      final seasons = key.season == null
+          ? (await repository.seasons(key.series)).map((s) => s.number).toList()
+          : <int?>[key.season];
+      final ids = <MediaIdentity>{};
+      for (final season in seasons) {
+        var offset = 0;
+        while (true) {
+          final page = await repository.episodes(
+            key.series,
+            seasonNumber: season,
+            offset: offset,
+            limit: 200,
+          );
+          ids.addAll(page.items.map((item) => item.identity));
+          offset += page.items.length;
+          if (page.items.isEmpty || offset >= page.total) break;
+        }
+      }
+      final ordered = ids.toList(growable: false);
+      final records = await PlaybackRepository(repository.database)
+          .readMany(ordered);
+      final threshold = await PlayerPreferencesRepository(repository.database)
+          .watchedThreshold;
+      var watched = 0;
+      for (final id in ordered) {
+        final record = records[id];
+        if (record == null) continue;
+        if (record.watched ||
+            (record.duration > Duration.zero &&
+                record.position.inMilliseconds /
+                        record.duration.inMilliseconds >=
+                    threshold)) {
+          watched++;
+        }
+      }
+      return (
+        ids: ordered,
+        allWatched: ordered.isNotEmpty && watched == ordered.length,
+      );
+    });
+
+/// Shared remote writeback used by iOS bulk watched actions; kept behind a
+/// provider so widget tests can record the selected episode batch.
+final iosMarkPlayedProvider =
+    Provider<Future<int> Function(Iterable<MediaIdentity>, bool)>((ref) {
+      return (ids, watched) =>
+          ref.read(embyConnectionProvider).markPlayed(ids, watched);
+    });
+
+/// Clear playback records/history through the shared remote trace action.
+final iosClearHistoryProvider =
+    Provider<Future<int> Function(Iterable<MediaIdentity>)>((ref) {
+      return (ids) => ref
+          .read(embyConnectionProvider)
+          .markPlayed(ids, false, clearHistory: true);
+    });
+
+/// Expands selected remote items with their series descendants, matching the
+/// desktop `prepareEmbySeries` + `targets(descendants: true)` semantics used by
+/// watched/clear-history batch actions.
+final iosExpandSeriesTargetsProvider =
+    Provider<Future<List<MediaIdentity>> Function(Iterable<MediaIdentity>)>((
+      ref,
+    ) {
+      return (identities) async {
+        final ids = identities.toSet().toList(growable: false);
+        if (ids.isEmpty) return const <MediaIdentity>[];
+        final sources = ref.read(sourceRepositoryProvider);
+        final browser = ref.read(embyBrowseRepositoryProvider);
+        for (final id in ids) {
+          final item = await sources.media(id);
+          if (item.isSeries && item.remote != null) {
+            await browser.loadEpisodes(id, ScanCancellation());
+          }
+        }
+        final targets = await ref
+            .read(embyLibraryRepositoryProvider)
+            .targets(ids, descendants: true);
+        return [for (final item in targets) item.identity];
+      };
+    });
+
+typedef IosBatchMarkPlayed = Future<int> Function(
+  Iterable<MediaIdentity> ids,
+  bool watched, {
+  ScanCancellation? cancellation,
+  void Function(int processed, int total)? onProgress,
+});
+
+/// Cancellable/progress-aware bulk mark used by the iOS library selection bar.
+final iosMarkPlayedBatchProvider = Provider<IosBatchMarkPlayed>((ref) {
+  return (ids, watched, {cancellation, onProgress}) => ref
+      .read(embyConnectionProvider)
+      .markPlayed(
+        ids,
+        watched,
+        cancellation: cancellation,
+        onProgress: onProgress,
+      );
+});
+
+typedef IosBatchClearHistory = Future<int> Function(
+  Iterable<MediaIdentity> ids, {
+  ScanCancellation? cancellation,
+  void Function(int processed, int total)? onProgress,
+});
+
+/// Cancellable/progress-aware bulk clear history for the library selection bar.
+final iosClearHistoryBatchProvider = Provider<IosBatchClearHistory>((ref) {
+  return (ids, {cancellation, onProgress}) => ref
+      .read(embyConnectionProvider)
+      .markPlayed(
+        ids,
+        false,
+        clearHistory: true,
+        cancellation: cancellation,
+        onProgress: onProgress,
+      );
+});
+
+/// Local personal rating (1-5 stars, null clears) for remote entries, matching
+/// the desktop library repository and its preference refresh notifications.
+final iosSetRatingProvider =
+    Provider<Future<void> Function(Iterable<MediaIdentity>, double?)>((ref) {
+      return (ids, rating) async {
+        await ref.read(embyLibraryRepositoryProvider).setRating(ids, rating);
+        for (final id in ids) {
+          ref.invalidate(videoPreferencesProvider(id));
+        }
+      };
     });
 
 typedef IosRelatedKey = ({MediaIdentity identity, int revision});

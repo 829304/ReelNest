@@ -634,6 +634,7 @@ class PlexClient implements RemoteMediaClient {
     String itemId, {
     required bool favorite,
     required bool value,
+    ScanCancellation? cancellation,
   }) async {
     if (favorite) throw const SourceFailure('Plex 收藏仅保存在本机。');
     await _bytes(
@@ -641,6 +642,7 @@ class PlexClient implements RemoteMediaClient {
       value ? '/:/scrobble' : '/:/unscrobble',
       session.token,
       query: {'key': _id(itemId), 'identifier': 'com.plexapp.plugins.library'},
+      cancellation: cancellation,
     );
   }
 

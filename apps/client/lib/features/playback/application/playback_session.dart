@@ -84,6 +84,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     this.diagnostics,
     this.authorizeVault,
     this.persistPlaybackAdjustments = true,
+    this.resumeWatchedFromStart = false,
     Future<List<String>> Function()? subtitleFonts,
     VideoPreviewGenerator? previewGenerator,
     VideoScreenshotStore? screenshotStore,
@@ -104,6 +105,11 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   /// defaults on open and keeps player changes for the current playback only.
   @override
   final bool persistPlaybackAdjustments;
+
+  /// When enabled, queue advancement into a watched item starts at zero
+  /// instead of rewinding from the stored end position. Desktop keeps the
+  /// original behavior; iOS opts in for its replay rule.
+  final bool resumeWatchedFromStart;
 
   final Future<bool> Function(MediaIdentity)? authorizeVault;
   bool _openingPrivate = false;
@@ -868,7 +874,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   bool get _onlineRemote => item?.remote != null && filePath == null;
 
-  Future<void> open(MediaIdentity identity) => _serialize(() {
+  Future<void> open(MediaIdentity identity, {Duration? at}) => _serialize(() {
     if (_onlineRemote &&
         error != null &&
         engine != null &&
@@ -876,7 +882,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         item?.identity == identity) {
       return _open(
         identity,
-        at: clock.position,
+        at: at ?? clock.position,
         force: true,
         targetQuality: emby?.policyFor(identity.sourceId).canTranscode == false
             ? EmbyVideoQuality.source
@@ -886,6 +892,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     }
     return _open(
       identity,
+      at: at,
       transientTarget:
           _failedTransientTarget?.identity == identity ||
               (engine == null && error != null && item?.identity == identity)
@@ -911,6 +918,18 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         item?.identity == identity &&
         error == null &&
         engine != null) {
+      if (at != null) {
+        if ((clock.position - at).abs() > const Duration(milliseconds: 300)) {
+          await _seek(at);
+        }
+        if (!clock.playing) {
+          try {
+            await engine!.play();
+          } catch (_) {
+            /* Keep the existing session usable if play fails. */
+          }
+        }
+      }
       lastOpenSucceeded = true;
       return;
     }
@@ -1070,10 +1089,12 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       });
       final resume =
           at ??
-          record.resume(
-            remember: nextOptions.rememberPosition,
-            rewindSeconds: nextOptions.rewindSeconds,
-          );
+          (resumeWatchedFromStart && record.watched
+              ? Duration.zero
+              : record.resume(
+                  remember: nextOptions.rememberPosition,
+                  rewindSeconds: nextOptions.rewindSeconds,
+                ));
       final sameStream =
           force &&
           previous != null &&

@@ -18,6 +18,7 @@ import '../data/emby_offline_repository.dart';
 import '../data/artwork_image_pipeline.dart';
 import '../data/artwork_decode_queue.dart';
 import '../../../domain/media_source.dart';
+import 'remote_source_rules.dart';
 import 'source_providers.dart';
 
 final embyCredentialStoresProvider = Provider<EmbyCredentialStores>(
@@ -98,6 +99,7 @@ final embySyncProvider = Provider<EmbySyncRepository>(
   (ref) => EmbySyncRepository(
     sources: ref.watch(sourceRepositoryProvider),
     connections: ref.watch(embyConnectionProvider),
+    libraryFilter: ref.watch(remoteLibraryFilterProvider),
     onSynced: (id) async {
       final repository = ref.read(sourceRepositoryProvider);
       final items = await repository.indexedSource(id);

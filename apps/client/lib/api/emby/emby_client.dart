@@ -292,6 +292,7 @@ class EmbyClient implements RemoteMediaClient {
     String itemId, {
     required bool favorite,
     required bool value,
+    ScanCancellation? cancellation,
   }) async {
     await _requestBytes(
       session.server,
@@ -309,6 +310,7 @@ class EmbyClient implements RemoteMediaClient {
       query: {
         if (session.kind == MediaSourceKind.jellyfin) 'UserId': session.userId,
       },
+      cancellation: cancellation,
     );
   }
 
@@ -349,10 +351,7 @@ class EmbyClient implements RemoteMediaClient {
     kind: session.kind,
     cancellation: cancellation,
     maxBytes: maxArtworkBytes,
-    query: {
-      'maxWidth': '${(maxWidth ?? 900).clamp(1, 2048)}',
-      'quality': '90',
-    },
+    query: {'maxWidth': '${(maxWidth ?? 900).clamp(1, 2048)}', 'quality': '90'},
   );
 
   @override
@@ -392,8 +391,7 @@ class EmbyClient implements RemoteMediaClient {
       cancellation: cancellation,
       query: {
         'UserId': session.userId,
-        'Fields':
-            'Overview,PremiereDate,EndDate,ImageTags,BackdropImageTags,ProviderIds',
+        'Fields': 'Overview,PremiereDate,EndDate,ImageTags,BackdropImageTags,ProviderIds',
       },
     );
     final raw = value['Items'];
@@ -424,8 +422,7 @@ class EmbyClient implements RemoteMediaClient {
       query: {
         'UserId': session.userId,
         'Limit': '12',
-        'Fields':
-            'ProductionYear,CommunityRating,ImageTags,BackdropImageTags,ProviderIds',
+        'Fields': 'ProductionYear,CommunityRating,ImageTags,BackdropImageTags,ProviderIds',
       },
     );
     final raw = value['Items'];

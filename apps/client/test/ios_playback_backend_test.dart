@@ -195,4 +195,44 @@ void main() {
       greaterThanOrEqualTo(2),
     );
   });
+
+  test(
+    'iOS backend restarts watched items at zero and honors explicit startAt',
+    () async {
+      await records.save(
+        film(),
+        position: const Duration(seconds: 95),
+        duration: const Duration(seconds: 100),
+      );
+      var record = await records.read(film());
+      expect(record.watched, isTrue);
+      expect(record.position, const Duration(seconds: 95));
+
+      await backend.open(film());
+      expect(engines.single.openedAt, Duration.zero);
+      expect(await backend.close(), isNull);
+
+      await backend.open(film(), startAt: const Duration(seconds: 12));
+      expect(engines.last.openedAt, const Duration(seconds: 12));
+    },
+  );
+  test(
+    'iOS backend seeks an active same item when explicit startAt is given',
+    () async {
+      await backend.open(film());
+      final engine = engines.single;
+      final session = backend.session!;
+      engine.emit(position: const Duration(seconds: 48), playing: true);
+      await waitUntil(
+        () => session.clock.position == const Duration(seconds: 48),
+      );
+      await backend.open(film(), startAt: Duration.zero);
+      expect(backend.session, same(session));
+      expect(session.item!.identity, film());
+      expect(engine.openedAt, Duration.zero);
+      expect(engine.clock.position, Duration.zero);
+      expect(session.clock.position, Duration.zero);
+      expect(await backend.close(), isNull);
+    },
+  );
 }

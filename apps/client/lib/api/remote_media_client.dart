@@ -61,6 +61,7 @@ abstract interface class RemoteMediaClient {
     String itemId, {
     required bool favorite,
     required bool value,
+    ScanCancellation? cancellation,
   });
 
   Future<EmbyDetail> detail(

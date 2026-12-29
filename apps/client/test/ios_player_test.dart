@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
@@ -10,10 +11,13 @@ import 'package:reelnest/api/emby/emby_quality.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
+import 'package:reelnest/features/playback/data/online_subtitle_payload.dart';
 import 'package:reelnest/features/playback/data/online_subtitle_service.dart';
+import 'package:reelnest/features/playback/data/playback_marker_repository.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/domain/online_subtitle.dart';
+import 'package:reelnest/features/playback/domain/playback_marker.dart';
 import 'package:reelnest/features/playback/domain/video_display_settings.dart';
 import 'package:reelnest/features/playback/domain/video_queue.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_pip_overlay.dart';
@@ -31,13 +35,35 @@ import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_video_engine.dart';
 import 'support/test_database.dart';
 
-class _EmptySubtitleService extends OnlineSubtitleService {
+class _TestOnlineSubtitleService extends OnlineSubtitleService {
+  List<OnlineSubtitleResult> results = const [];
+  int searchCalls = 0;
+  int downloadCalls = 0;
+
   @override
   Future<OnlineSubtitleSearch> search(
     OnlineSubtitleQuery query,
     OnlineSubtitleSettings settings,
     ScanCancellation cancellation,
-  ) async => const OnlineSubtitleSearch([], []);
+  ) async {
+    searchCalls++;
+    return OnlineSubtitleSearch(results, const []);
+  }
+
+  @override
+  Future<OnlineSubtitlePayload> download(
+    OnlineSubtitleResult result,
+    OnlineSubtitleSettings settings,
+    ScanCancellation token,
+  ) async {
+    downloadCalls++;
+    return OnlineSubtitlePayload(
+      Uint8List.fromList(
+        utf8.encode('1\n00:00:00,000 --> 00:00:01,000\nHello\n'),
+      ),
+      'srt',
+    );
+  }
 }
 
 class _StatsVideoEngine extends FakeVideoEngine
@@ -105,6 +131,16 @@ class _TestPlaybackSession extends PlaybackSession {
     quality = value;
     notifyListeners();
   }
+
+  void showNoticeError(String message) {
+    controlError = message;
+    notifyListeners();
+  }
+
+  void clearNoticeError() {
+    controlError = null;
+    notifyListeners();
+  }
 }
 
 class _FakeCoordinator implements IosPlaybackCoordinator {
@@ -114,6 +150,9 @@ class _FakeCoordinator implements IosPlaybackCoordinator {
   final _sessionListenable = ValueNotifier<PlaybackSession?>(null);
   final _checkpoints = StreamController<MediaIdentity>.broadcast();
   int closeCalls = 0;
+  int openCalls = 0;
+  Completer<void>? openGate;
+  Object? openError;
   bool failSave = false;
   bool discardUsed = false;
 
@@ -134,10 +173,16 @@ class _FakeCoordinator implements IosPlaybackCoordinator {
   Future<PlaybackSession> open(
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
+    Duration? startAt,
   }) async {
+    openCalls++;
+    final gate = openGate;
+    if (gate != null) await gate.future;
+    final failure = openError;
+    if (failure != null) throw failure;
     _sessionListenable.value = _session;
     _session.waitForSurface = waitForSurface;
-    await _session.open(identity);
+    await _session.open(identity, at: startAt);
     return _session;
   }
 
@@ -166,6 +211,7 @@ void main() {
   VideoQueue? queueOverride;
   late _TestPlaybackSession session;
   late _FakeCoordinator coordinator;
+  late _TestOnlineSubtitleService subtitleService;
   var cleaned = false;
 
   Future<void> waitUntil(
@@ -234,6 +280,7 @@ void main() {
     engine = _StatsVideoEngine();
     engines = [engine];
     queueOverride = null;
+    subtitleService = _TestOnlineSubtitleService();
     var nextEngine = 0;
     late _FakeCoordinator created;
     session = _TestPlaybackSession(
@@ -242,7 +289,7 @@ void main() {
       onlineSubtitleSettings: FakeOnlineSubtitleSettingsRepository(
         PlayerPreferencesRepository(sources.database),
       ),
-      onlineSubtitleService: _EmptySubtitleService(),
+      onlineSubtitleService: subtitleService,
       persistPlaybackAdjustments: false,
       onCheckpoint: (id) => created.emitCheckpoint(id),
       queueResolver: (selected) async =>
@@ -277,6 +324,17 @@ void main() {
       expect(p.isWithin(Directory.systemTemp.path, sandbox.path), isTrue);
       await sandbox.delete(recursive: true);
     });
+  }
+
+  Future<void> closeViaBack(WidgetTester tester) async {
+    await ensureControls(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-player-back')));
+    await tester.pump();
+    await waitUntil(
+      tester,
+      () => coordinator.closeCalls == 1 && session.isClosed,
+    );
+    await tester.pump(const Duration(milliseconds: 400));
   }
 
   Widget hostPage({IosPlaybackRequest? request, Widget? home}) {
@@ -1565,6 +1623,137 @@ void main() {
     await cleanup(tester);
   });
 
+  testWidgets('iOS player shows a buffering indicator while waiting for data', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(hostPage());
+    await waitUntil(
+      tester,
+      () =>
+          session.engine != null &&
+          !session.loading &&
+          find
+              .byKey(const ValueKey('ios-player-surface'))
+              .evaluate()
+              .isNotEmpty,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const ValueKey('ios-player-buffering')), findsNothing);
+    engine.emit(
+      position: const Duration(seconds: 20),
+      playing: true,
+      buffering: true,
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ios-player-buffering')), findsOneWidget);
+    expect(find.text('正在缓冲…'), findsOneWidget);
+    engine.emit(buffering: false);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ios-player-buffering')), findsNothing);
+    await ensureControls(tester);
+    await closeViaBack(tester);
+    await cleanup(tester);
+  });
+
+  testWidgets('iOS player retry hides the stale error while reopening', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(hostPage());
+    await waitUntil(
+      tester,
+      () =>
+          session.engine != null &&
+          !session.loading &&
+          find
+              .byKey(const ValueKey('ios-player-surface'))
+              .evaluate()
+              .isNotEmpty,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    session.error = '播放失败';
+    session.notifyListeners();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ios-player-error')), findsOneWidget);
+    expect(coordinator.openCalls, 1);
+
+    coordinator.openGate = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('ios-player-retry')));
+    await tester.pump();
+    expect(coordinator.openCalls, 2);
+    expect(find.byKey(const ValueKey('ios-player-error')), findsNothing);
+    expect(find.byKey(const ValueKey('ios-player-loading')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-player-retry')), findsNothing);
+
+    coordinator.openGate!.complete();
+    await waitUntil(
+      tester,
+      () =>
+          session.error == null &&
+          !session.loading &&
+          find.byKey(const ValueKey('ios-player-error')).evaluate().isEmpty &&
+          find.byKey(const ValueKey('ios-player-loading')).evaluate().isEmpty,
+    );
+    expect(find.byKey(const ValueKey('ios-player-loading')), findsNothing);
+    await ensureControls(tester);
+    await closeViaBack(tester);
+    await cleanup(tester);
+  });
+
+  testWidgets(
+    'iOS player shows -- KB/s during initial remote loading and failure',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      double speedOpacity() => tester
+          .widget<AnimatedOpacity>(
+            find.byKey(const ValueKey('ios-player-speed-hud')),
+          )
+          .opacity;
+
+      coordinator.openGate = Completer<void>();
+      await tester.pumpWidget(
+        hostPage(
+          request: IosPlaybackRequest(
+            identity: film,
+            title: '远程电影',
+            remoteMedia: true,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('ios-player-loading')), findsOneWidget);
+      expect(speedOpacity(), 1);
+      expect(find.text('-- KB/s'), findsOneWidget);
+
+      coordinator.openError = const SourceFailure('连接失败');
+      coordinator.openGate!.complete();
+      await waitUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey('ios-player-error'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(speedOpacity(), 1);
+      expect(find.text('-- KB/s'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-player-error-close')));
+      await tester.pump();
+      await waitUntil(tester, () => coordinator.closeCalls == 1);
+      await tester.pump(const Duration(milliseconds: 400));
+      await cleanup(tester);
+    },
+  );
+
   testWidgets(
     'iOS speed HUD shows remote readings only and follows control visibility',
     (tester) async {
@@ -1794,6 +1983,210 @@ void main() {
       expect(coordinator.discardUsed, isTrue);
       expect(find.byKey(const ValueKey('ios-pip-overlay')), findsNothing);
       expect(find.byKey(const ValueKey('launch-player')), findsOneWidget);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'iOS player shows session notices and restarts from the beginning',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(hostPage());
+      await waitUntil(
+        tester,
+        () =>
+            session.engine != null &&
+            !session.loading &&
+            find
+                .byKey(const ValueKey('ios-player-surface'))
+                .evaluate()
+                .isNotEmpty,
+      );
+      engine.emit(position: const Duration(seconds: 42), playing: true);
+      await waitUntil(
+        tester,
+        () => session.clock.position == const Duration(seconds: 42),
+      );
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      final restart = find.byKey(const ValueKey('ios-player-restart'));
+      await tester.ensureVisible(restart);
+      await tester.pump();
+      await tester.tap(restart);
+      await tester.pump();
+      await waitUntil(tester, () => engine.clock.position == Duration.zero);
+
+      session.showNoticeError('服务端进度写回失败');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('ios-player-notice')), findsOneWidget);
+      expect(find.text('服务端进度写回失败'), findsOneWidget);
+      session.clearNoticeError();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('ios-player-notice')), findsNothing);
+      await closeViaBack(tester);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'iOS player skips an active intro marker and manages markers in a sheet',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final marker = PlaybackMarker(
+        id: 'intro-marker',
+        identity: film,
+        kind: PlaybackMarkerKind.intro,
+        title: '测试片头',
+        start: const Duration(seconds: 10),
+        end: const Duration(seconds: 30),
+      );
+      await tester.runAsync(() async {
+        await PlayerPreferencesRepository(sources.database)
+            .rememberMarkerSkipBehavior(VideoMarkerSkipBehavior.prompt);
+        await PlaybackMarkerRepository(sources.database).save(marker);
+      });
+      await tester.pumpWidget(hostPage());
+      await waitUntil(
+        tester,
+        () =>
+            session.engine != null &&
+            !session.loading &&
+            find
+                .byKey(const ValueKey('ios-player-surface'))
+                .evaluate()
+                .isNotEmpty,
+      );
+      engine.emit(position: const Duration(seconds: 15), playing: true);
+      await waitUntil(
+        tester,
+        () => session.precision.value.activeSkipMarker?.id == marker.id,
+        reason: 'intro marker did not become active',
+      );
+      await tester.pump();
+      final skip = find.byKey(const ValueKey('ios-player-skip-marker'));
+      expect(skip, findsOneWidget);
+      expect(find.text('跳过片头'), findsOneWidget);
+      await tester.tap(skip);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => engine.clock.position == const Duration(seconds: 30),
+        reason: 'skip did not seek past the intro',
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(skip, findsNothing);
+
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-chapters')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      final manage = find.byKey(const ValueKey('ios-player-markers-manage'));
+      expect(manage, findsOneWidget);
+      await tester.tap(manage);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('ios-markers-sheet')), findsOneWidget);
+      expect(find.text('测试片头'), findsOneWidget);
+      expect(find.byKey(ValueKey('ios-marker-${marker.id}')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-marker-add-bookmark')));
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => session.precision.value.markers.any(
+          (item) =>
+              item.kind == PlaybackMarkerKind.bookmark &&
+              item.origin == PlaybackMarkerOrigin.manual,
+        ),
+        reason: 'bookmark was not added',
+      );
+      await tester.pump();
+      expect(find.text('已添加书签'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('ios-markers-close')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const ValueKey('ios-markers-sheet')), findsNothing);
+      await closeViaBack(tester);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'iOS subtitles popover searches and downloads an online subtitle',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      subtitleService.results = const [
+        OnlineSubtitleResult(
+          id: 'pod-1',
+          provider: OnlineSubtitleProvider.podnapisi,
+          fileId: 101,
+          displayName: '测试电影.Podnapisi.zh.srt',
+          language: 'zh-CN',
+          downloads: 7,
+        ),
+      ];
+      await tester.pumpWidget(hostPage());
+      await waitUntil(
+        tester,
+        () =>
+            session.engine != null &&
+            !session.loading &&
+            find
+                .byKey(const ValueKey('ios-player-surface'))
+                .evaluate()
+                .isNotEmpty,
+      );
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-subtitles')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await waitUntil(
+        tester,
+        () =>
+            subtitleService.searchCalls > 0 &&
+            session.onlineSubtitleResults.isNotEmpty,
+      );
+      await tester.pump();
+      final toggle = find.byKey(
+        const ValueKey('ios-player-online-subtitles-toggle'),
+      );
+      await tester.ensureVisible(toggle);
+      await tester.pump();
+      await tester.tap(toggle);
+      await tester.pump();
+      final result = find.byKey(
+        const ValueKey('ios-player-online-subtitle-pod-1'),
+      );
+      await tester.ensureVisible(result);
+      await tester.pump();
+      expect(find.text('测试电影.Podnapisi.zh.srt'), findsOneWidget);
+      await tester.tap(result);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () =>
+            session.downloadedOnlineSubtitlePaths.containsKey('pod-1') &&
+            subtitleService.downloadCalls == 1,
+        reason: 'online subtitle was not downloaded',
+      );
+      await tester.pump();
+      expect(session.onlineSubtitleError, isNull);
+      expect(engine.addedSubtitles, isNotEmpty);
+      await tester.tapAt(const Offset(8, 250));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      await closeViaBack(tester);
       await cleanup(tester);
     },
   );

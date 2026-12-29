@@ -673,6 +673,120 @@
   - 临时预览测试与截图脚本已删除，本轮未新增真实服务器凭据或敏感数据。
 - 未处理/后续：本轮为 iOS 视觉密度调整，未重新用真实 Emby 服务器联调；未逐一截取暗色模式下的来源表单与筛选弹层（沿用同一 `IosPalette` 令牌）；系统超大字号下的极端排版尚未单独验证；三级以上页面（媒体详情、搜索、我的首页）与播放器浮动玻璃弹层不在此轮紧凑化范围内。
 
+### iOS P1 核心缺口修复（2026-12-25）
+
+- 背景：按桌面/macOS 端核对后，用户确认“开始修复 P1”。本轮不等待 Jellyfin/Plex 服务器，先修复现有 Emby 与通用远程链路上的首期核心缺口；未改变桌面端默认行为。
+- 刷新与同步：
+  - `ios_home_page.dart` 的菜单刷新/下拉刷新与 `ios_media_browse_page.dart` 的下拉刷新会等待 `sourceScansProvider.scan` 后再重载内容；首页已有内容时展示当前来源同步失败提示并可重试。
+  - `ios_library_page.dart` 头部新增 `ios-sync-all-sources`“同步全部媒体服务器”，复用 `SourceScans.scanAll`（仅远程来源）；来源卡片展示已读取条目数/同步中提示；同步中仅提供“取消同步”，隐藏选库/重新认证/移除；可达性未知显示“检测中”而非误报在线。
+  - 浏览页在 `scan.busy` 时显示“正在同步媒体库 / 已读取 N 个媒体条目”提示。
+  - iOS 选库与同步过滤音乐库：新增 `remoteLibraryFilterProvider`（默认桌面不过滤）、`isIosVideoLibrary` 与 `selectableIosVideoLibraries`；`EmbyLibrarySynchronizer`/`EmbySyncRepository` 增加可选 `libraryFilter`（默认 null 保持桌面行为），`bootstrap.dart` 在 iOS 根 `ProviderScope` 注入 `isIosVideoLibrary`，使“同步全部”跳过音乐库且不会在仅音乐库时回退根目录拉取 Audio。
+- 剧集按需加载与批量已看：
+  - 新增 `iosSeriesForegroundEpisodesProvider`（`retry: null`），未完成同步的远程剧集详情按需调用 `EmbyBrowseRepository.loadEpisodes` 写入本地索引；页面显示“正在读取服务端剧集…”，失败提供明确“重试”，避免 Riverpod 自动重试导致无限加载。
+  - 新增 `iosSeriesBatchWatchedProvider`（按整部或单季分页读取剧集并计算已看阈值）与 `iosMarkPlayedProvider`；剧集详情更多菜单新增“标记本季为已观看/未观看”“标记整部为已观看/未观看”，复用共享 `markPlayed` 写回与失败提示。
+- 重播起点与播放状态：
+  - 共享 `PlaybackSession.open` 增加可选 `at` 参数（桌面调用不传时行为不变）；`IosPlaybackRequest` 增加 `startAt`；`IosPlaybackBackend.open` 对已看完（`watched`）且未指定 `startAt` 的条目从 0 开始，避免从结尾前 5 秒开始并立刻结束；错误重试仍保留当前错误位置。详情“重新播放”、目录切集与显式 `startAt` 均遵循该规则。
+  - iOS 播放器“更多设置”新增 `ios-player-restart`“从头播放”（跳回 0）。
+  - 新增 `ios-player-notice` 玻璃提示条与 `_playbackNotice`，显示 `syncError`/`controlError`/`transitionMessage`/`cacheWarning`/`saveError`，不再静默吞掉服务端写回或切集失败。
+  - 修复保存“已看判定”阈值后未调用 `sources.traceChanged()` 导致首页已看状态可能未及时刷新的问题。
+- 片头片尾跳过与标记管理：
+  - 新增 `ios_player_markers.dart`：`IosPlayerMarkerSkipPrompt` 在 prompt 模式进入已接受片头/片尾范围时显示紧凑“跳过片头/片尾”玻璃按钮（`ios-player-skip-marker`，样式/位置随控制栏显隐调整，锁定/分集目录打开时隐藏）；点击调用共享 `skipPlaybackMarker`。
+  - 章节弹层新增“管理标记”入口，打开深色底部面板 `ios-markers-sheet`：跳过行为三选一、片头/片尾开始结束边界、检测片头片尾（共享候选生成）、添加书签/章节、标记列表（点击跳转、自动候选采用/忽略、手动标记删除）；继续复用共享 `PlaybackSession` 标记方法与本地 SQLite。
+- 在线字幕：
+  - 打开 iOS 字幕弹层时自动调用 `searchOnlineSubtitles`，关闭时取消搜索；新增可折叠“在线字幕”区（`ios-player-online-subtitles-toggle`），显示 Podnapisi/可选 OpenSubtitles 来源、刷新、搜索/错误状态与最多 20 条结果；点击通过共享 `downloadOnlineSubtitle` 下载并加载字幕。
+  - 全局播放设置新增“字幕下载”分区与 `ios-playback-online-subtitle-key` 行，显示已配置/未配置；底部弹层 `ios-online-key-sheet`（`ios-online-key-input/save/clear/cancel`）保存/清除 OpenSubtitles API Key，写入共享 `OnlineSubtitleSettingsRepository`（Keychain）；在线字幕搜索沿用默认字幕语言。
+- 范围文档统一：
+  - `SCOPE.zh-CN.md` 明确首页为 VidHub 式单激活媒体库（当前媒体库浏览、顶部切换来源、搜索跨全部远程来源），跨来源首页聚合列入暂缓；将在线字幕纳入首期播放字幕范围。
+  - `UI_GUIDELINES.zh-CN.md` 同步当前 4 Tab + 搜索圆钮、媒体库管理职责、独立浏览页、最近页、更多菜单批量已看、播放器标记/在线字幕与状态提示。
+- 验证：
+  - `flutter analyze --fatal-infos`：无问题。
+  - 全量 `flutter test`：**1692 通过、48 跳过、0 失败**（较上轮新增 12 项测试）。
+  - 新增/扩展测试：
+    - `test/ios_playback_backend_test.dart`（+1）：已看完条目重播从 0 开始、显式 `startAt` 生效。
+    - `test/emby_sync_test.dart`（+2）：库过滤排除过滤库；仅过滤库时返回空快照而不回退根目录。
+    - `test/ios_playback_settings_test.dart`（+1）：在线字幕 Key 保存与清除。
+    - `test/ios_home_test.dart`（+3）：首页菜单/下拉刷新触发远程同步；未完成同步剧集按需加载的加载/失败/重试；整季/整部批量已看菜单与回传。
+    - `test/ios_library_test.dart`（+1）：浏览页下拉刷新触发远程同步。
+    - `test/ios_shell_test.dart`（+1）：媒体库“同步全部”向所有远程来源发起同步。
+    - `test/ios_player_test.dart`（+3）：状态提示与“从头播放”；片头跳过提示、标记面板添加书签；在线字幕搜索与下载。
+    - `test/ios_source_sheets_test.dart`：补充断言选库隐藏音乐库。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：
+    - 临时 `integration_test/_ios_p1_preview_test.dart` 通过并抓取 `build/ui-review/p1/`：`ios-player-skip-prompt.png`、`ios-player-status-notice.png`、`ios-player-markers-sheet.png`（修正为一行紧凑边界按钮）、`ios-player-online-subtitles.png`、`ios-playback-settings-online.png`、`ios-playback-online-key-sheet.png`（均为夹具/假引擎数据）。
+    - `integration_test/ios_shell_smoke_test.dart` 通过（真实应用启动、设置、首页、搜索、最近、添加服务器表单流程）。
+  - 临时预览测试、截图脚本和临时日志已删除。
+- 未处理/限制：
+  - 本轮未重新用真实 Emby 服务器联调；真实服务器刷新同步/全部同步、未完成同步剧集按需拉取、在线字幕真实 Podnapisi/OpenSubtitles 网络与 Key、真实视频片头片尾标记/检测/跳过仍需真实环境复验。
+  - 上一轮列出的其余 P2（来源别名、播放信息/截图/A-B 循环/逐帧/字幕字体、清播放记录、评级、人物页、外链、全局画面/字幕默认完善、iPad 设备门禁、深链路由、最近页错误/分页等）未在本轮 P1 范围处理。
+  - Jellyfin/Plex 仍待服务器环境；真实转码、MDBList 真实 Key、iPhone 16 Pro 真机验收仍待完成。
+
+### 真实 Emby 复验 P1 修复（2026-12-25）
+
+- 环境：iPhone 16 Pro / iOS 27.2 模拟器；用户此前提供的真实 Emby 4.10.1.0，普通测试账号；沿用历史库选择 `EMBY_LIBRARY_ID=3`（动画电影）。临时测试 `integration_test/_real_emby_p1_test.dart` 与权限 600 的 `/tmp/reelnest_emby_defines.json` 通过 `--dart-define-from-file` 注入；测试使用内存 SQLite 与内存凭据仓库覆盖来源存储，避免把真实凭据写入模拟器数据库/Keychain；来源 `RemoteTraceSyncMode.disabled`，未执行收藏/已看/进度写回或选库保存，属于只读联调。
+- 通过项：
+  - **首次同步与首页**：真实连接并同步“动画电影”库后 `lastScan` 非空、同步状态无失败；首页渲染真实 Hero、继续观看（101忠狗、超级小怪兽）与“我的媒体”文件夹卡片，截图 `build/ui-review/real-p1/real-p1-home-light.png`。
+  - **P1 刷新触发同步**：首页来源菜单点击“刷新首页”后，真实同步完成且 `lastScan` 前移、无失败状态，首页内容保持。
+  - **P1 同步全部**：媒体库 Tab 点击 `ios-sync-all-sources` 后再次完成真实同步，`lastScan` 前移、无失败。
+  - **P1 来源设置库列表**：打开媒体源设置读取真实服务器媒体库，已选“动画电影”，行数与 iOS 过滤后的可同步视频库数量一致（动画电影、儿童节目、国产剧、国漫、华语电影、纪录片、欧美剧、日番、日韩剧、外语电影、播放列表等；截图 `real-p1-source-settings-light.png`）。
+  - **真实媒体库浏览**：从首页导航到 `/browse/:sourceId?library=3`，真实海报/平台评分/观看进度网格正常渲染；截图 `real-p1-browse-light.png`。
+  - **P1 剧集按需加载**：所选“动画电影”库没有剧集条目，因此测试从真实“国产剧”库用 `itemPage` 取到真实剧集《阿莫吉本的怪奇日常》并写入内存索引（只读服务器请求），随后将来源范围设为全部使 `lastScan=null`（保留索引），调用 `iosSeriesForegroundEpisodesProvider` 向真实服务器按需拉取剧集：返回 2 季，第一季前 10 集成功写入本地索引。限制：该剧集条目来自真实 `itemPage` 而非完整同步“国产剧”库，且未通过 UI 打开该剧详情页，仅验证真实网络/写入链路。
+  - **在线字幕网络检查**：直接调用共享 `OnlineSubtitleService` 以“阿基拉”1988 / `zh-CN` 无 Key 搜索 Podnapisi，返回 0 条并提示“Podnapisi：字幕服务连接或响应异常，请稍后重试。”——当前测试环境无法确认在线字幕服务可达，在线字幕真实网络未验证（搜索/下载 UI 与解析流程由夹具和单测覆盖）。
+- 清理：临时测试、defines 文件、日志和截图脚本全部删除；卸载模拟器应用；扫描整个 worktree 命中 7 个含真实凭据字符串的构建缓存（3 个 `build/ios/.../kernel_blob.bin` 与 4 个 `.dart_tool/flutter_build/.../app.dill`）并删除，仓库及其他源码位置 0 处命中；测试使用内存凭据仓库，未在模拟器 Keychain 留下连接凭据。
+- 未验证/限制：真实 UI 打开剧集详情页并按需展示；批量已看/未看的真实服务器写回（只读要求，未写服务器）；真实流播放与 P1“已看完从 0 重播/从头播放/状态提示”的真机/真实流复验（重播逻辑由单测覆盖，播放器界面由假引擎预览覆盖，上一轮真实 Emby 播放记录见前文）；在线字幕真实服务；Jellyfin/Plex；真实转码、MDBList 真实 Key、iPhone 16 Pro 真机验收。
+
+### iOS P2-A 媒体操作与详情/最近页收口（2026-12-27）
+
+- 背景：按桌面/macOS 核对结果推进 P2-A，补齐详情/媒体浏览的常用媒体操作、详情信息与人物入口、最近页分页与清除、搜索历史持久化及来源重命名；未改变桌面端默认行为与 UI。
+- 变更：
+  - 详情个人操作：`ios_detail_providers.dart` 新增 `iosClearHistoryProvider`（共享 `markPlayed(..., clearHistory: true)`）与 `iosSetRatingProvider`（共享 `EmbyLibraryRepository.setRating` 并刷新 `videoPreferencesProvider`）；新增紧凑底部评级面板 `ios_detail_rating_sheet.dart`（`ios-rating-sheet`、`ios-rating-star-1..5`、`ios-rating-clear`、`ios-rating-cancel`）。电影与剧集详情更多菜单新增 `ios-detail-more-rating`（显示“评级”或“我的评级 N 星”）与 `ios-detail-more-clear-history`（`清除播放记录`），沿用共享动作/本地记录刷新与错误反馈。
+  - 详情信息、外链与人物：新增 `iosDetailFacts` / `IosDetailFacts`（状态/制作公司/播出平台/地区，键 `ios-detail-facts`、`ios-detail-fact-N`）与 `IosDetailLinkChips`（复用共享 `detailLinks`：豆瓣/IMDb/TMDB/维基百科，键 `ios-detail-link-*`）；iOS `external_links.dart` 与 `AppDelegate.swift` 通过 `reelnest/external_links` 通道校验 http(s)/host/无 userInfo 后调用 `UIApplication.shared.open`。主创与演员拆为“主创”“演员”两区（`ios-detail-crew-*`、`ios-detail-cast-*`），点击进入 `IosPersonPage`（`ios-person-page`、`ios-person-back`、`ios-person-work-*`，复用 `embyPersonWorksProvider` 并支持错误重试/空态/作品详情跳转）。
+  - 仅海报剧目：无横幅剧照但有海报时，剧照条回退为 2:3 海报条目（`backdropCount == 0`），查看器以 2:3 显示并包入 `InteractiveViewer`（`ios-still-zoom-N`，1–4 倍缩放；原有横幅剧照行为不变）。
+  - 媒体浏览批量选择：`ios_media_browse_page.dart` 新增选择模式（`ios-library-select-button`、`ios-library-selection-bar`、`ios-library-selected-count`、`ios-library-select-all`、`ios-library-batch-actions`）；网格/列表长按或点击进入并切换选中，支持全选/清除、批量标记已看/未看、批量个人评级与清除播放记录；结果反馈条 `ios-library-batch-feedback`，失败保留本机状态提示，操作后刷新快照并退出选择。
+  - 最近页：`ios_recent_page.dart` 重写为按远程来源分页（每页 36，`HomeRepository.page(recentlyPlayed)`，`HomeVideoPolicy.merge` 去重排序）、下拉刷新、自动/手动“加载更多”、错误展示与重试；保留本次会话“最近浏览”与清除浏览；新增 `ios-recent-clear-played` 确认弹窗（`ios-recent-clear-played-confirm`），拉取最多 5000 条并按来源调用 `iosClearHistoryProvider`，部分写回失败时显示提示。
+  - 搜索历史：`ios_search_page.dart` 将最近搜索写入 `preferences` 的 `ios.search.history`（JSON，最多 8 条，损坏/不可用不影响搜索），新页面加载恢复，清空时删除键。
+  - 来源重命名：`ios_library_page.dart` 来源操作面板新增 `重命名…`（`ios-source-action-rename`，同步中隐藏），底部原生样式面板 `ios-source-rename-sheet`（输入 `ios-source-rename-input` 最长 32 字，空名禁用保存，取消/保存键 `ios-source-rename-cancel/save`），保存调用 `sourceRepository.updateSettings(name: ..., allowDuringScan: true)`。
+  - 状态栏与清理：新增 `iosStatusStyleFor`，`IosPageScaffold` 统一按主题明暗标注状态栏样式（首页仍按主图动态传入），人物页/媒体浏览页显式标注，修复浅色页面继承深色详情后出现白字状态栏；移除 `ios_server_backend.dart` 中未使用的死代码，iOS 跳过桌面离线轮询 `embyOfflineProvider`，iOS 使用原生 `external_links` 通道。
+- 验证：
+  - `flutter analyze --fatal-infos`：无问题。
+  - 全量 `flutter test`：**1700 通过、48 跳过、0 失败**（较 P1 新增 8 项）。
+  - 新增/扩展测试：
+    - `test/ios_home_test.dart`（+5）：电影详情设置个人评级与清除播放记录；详情事实/外链、主创/演员分区、人物页（含浅色状态栏标注）与仅海报查看器回退；详情刷新失败重试；最近页分页（页 1/页 2 合并、加载更多、清除 40 条播放记录）；最近页错误状态与重试。
+    - `test/ios_library_test.dart`（+1）：长按进入选择、点击多选、全选、批量已看、批量 4 星评级与批量清除播放记录及反馈/退出。
+    - `test/ios_shell_test.dart`（+2）：来源管理重命名面板（空名校验、取消、保存持久化）；搜索历史写入、跨新启动恢复与清空删除。
+  - 模拟器（iPhone 16 Pro / iOS 27.2，ProviderScope 注入合成数据与内存数据库/提供者，不联网、不读写真实服务器凭据）：临时预览测试通过并抓取 `apps/client/build/ui-review/p2a/` 共 15 张截图：`p2a-detail-facts-links.png`、`p2a-detail-crew-cast.png`、`p2a-person-page.png`、`p2a-detail-more-menu.png`、`p2a-detail-rating-sheet.png`、`p2a-detail-poster-strip.png`、`p2a-poster-viewer.png`、`p2a-browse-selection.png`、`p2a-browse-batch-sheet.png`、`p2a-browse-batch-rating-sheet.png`、`p2a-source-actions.png`、`p2a-source-rename-sheet.png`、`p2a-recent-page.png`、`p2a-recent-loaded.png`、`p2a-recent-clear-confirm.png`。人工核对事实标签/外链、主创与演员分区、人物页作品网格、评级/清除菜单项与评级面板、2:3 海报回退和可缩放查看器、批量选择/操作/评级面板、来源操作与重命名面板、最近页首屏/第二页/清除确认，以及浅色页面状态栏黑色图标正常。
+  - 临时预览测试 `integration_test/_ios_p2a_preview_test.dart` 与 `/tmp` 日志已删除；本轮未使用真实服务器凭据。
+- 未处理/限制：
+  - 本轮模拟器验证为合成数据，未重新联调真实 Emby/Jellyfin/Plex；真实服务器上的个人评级/清除历史/批量已看写回、外链唤起 Safari 或系统浏览器仅由单测/通道代码覆盖，尚未实机验证。
+  - 最近页真实多来源分页、服务器清除后刷新与部分失败提示依赖真实服务器，尚待联调；搜索历史跨重启仅内存数据库测试覆盖。
+  - 真机（iPhone 16 Pro）侧载与 iPad 仍未验证；Jellyfin/Plex 仍待服务器环境。
+
+### iOS P2-A/P1 残留修复（2026-12-29）
+
+- 背景：按审计结果修复 P2-A 与 P1 遗留的代码缺口；未改变桌面端默认行为，共享接口新增参数均为可选。
+- 修复内容：
+  - **最近页分页**：`ios_recent_page.dart` 先合并旧页与新页再替换 `_items`，修复 `_loadMore` 级联清空旧页导致第二页替换第一页的问题；回归测试断言加载第二页后第一页仍保留。
+  - **剧集后代批量与清除**：新增 `iosExpandSeriesTargetsProvider`（按需调用 `loadEpisodes` 后使用共享 `EmbyLibraryRepository.targets(descendants: true)`，等价桌面 `prepareEmbySeries`）；媒体浏览批量已看/未看/清除记录与最近页清除播放记录先展开剧集子项再写回；剧集详情更多菜单新增 `ios-detail-more-season-clear-history`（清除本季播放记录）与 `ios-detail-more-series-clear-history`（清除整部播放记录，含剧集根条目与全部子集）。
+  - **播放起点与状态**：`PlaybackSession` 新增可选 `resumeWatchedFromStart`（iOS 后端开启），使“下一集”和自动下一集进入已看完条目前往 0 秒；`_open` 同媒体快速路径在显式 `at` 时执行 seek/恢复播放，修复画中画活跃时同媒体“从头播放”被忽略；`IosPlaybackRequest` 新增 `remoteMedia` 用于首次加载/失败识别远程媒体。`ios_player_page.dart` 监听 `clock.buffering` 显示 `ios-player-buffering`“正在缓冲…”玻璃提示；重试期间隐藏旧错误覆盖层并禁用重复重试（`_starting` 门禁与可空重试回调）；首次远程加载/失败在无会话 item 时也按规则显示 `-- KB/s` HUD。
+  - **来源设置与同步**：`showIosSourceSettings` 返回 `null`（取消）/`false`（保存未改库）/`true`（库范围变化）；首页菜单取消/未改范围不再触发完整同步，仅保存未改范围时本地刷新；同步中禁用首页“媒体库设置”项与来源卡片点击进入设置（取消同步菜单仍可用）。`ios_source_sheets.dart` 拆分 `_loadError` 与 `_saveError`：列表读取失败仍显示重试列表，保存失败保留库列表并在列表下方显示可重试错误。重命名改为面板内异步保存（`onSave`），失败保留输入与面板并显示 `ios-source-rename-error`，成功后再关闭。
+  - **批量写回进度/取消**：`RemoteMediaClient.setUserFlag`、`EmbyConnectionRepository.markPlayed` 增加可选 `ScanCancellation` 与进度回调；HTTP 客户端（Emby/Jellyfin/Plex）透传取消令牌，逐条写回前检查取消、取消时中止请求且不误计入失败、每次完成回调 `(processed,total)`（保留未完成项本机状态已保存）。新增 `iosMarkPlayedBatchProvider` / `iosClearHistoryBatchProvider`；媒体浏览选择栏写回时显示“处理中 x/y”与取消按钮（`ios-library-batch-progress`、`ios-library-batch-cancel`），取消后显示“已取消批量操作，已写回 x / y 项，本机状态已保存。”并退出选择。剧集详情整季/整部批量操作仍使用原有忙碌状态，未提供独立取消入口（复用同一可取消写回能力待后续 UI 接入）。
+- 验证：
+  - `flutter analyze --fatal-infos`：无问题。
+  - 全量 `flutter test`：**1712 通过、48 跳过、0 失败**（较上轮新增 12 项）。
+  - 新增/扩展测试：
+    - `test/ios_home_test.dart`：最近页加载更多后第一页仍在且清除 40 条；首页媒体库设置取消不触发远程同步；同步中设置入口禁用；剧集详情整季/整部清除播放记录调用与提示。
+    - `test/ios_library_test.dart`：批量操作走剧集展开与进度回调；新增批量写回进度显示/取消/取消反馈测试。
+    - `test/ios_player_test.dart`：缓冲提示显示/消失；重试期间隐藏旧错误与加载层且防重复重试；首次远程加载/失败显示 `-- KB/s`。
+    - `test/ios_playback_backend_test.dart`：活跃同媒体显式 `startAt: 0` 立即 seek 到 0。
+    - `test/video_queue_test.dart`：`resumeWatchedFromStart` 下相邻下一集和自动下一集进入已看完集从 0 开始。
+    - `test/ios_source_sheets_test.dart`：保存失败保留媒体库列表并可重试；加载失败与保存错误分离。
+    - `test/ios_shell_test.dart`：重命名失败保留输入与错误提示，修改后可成功重试。
+    - `test/emby_library_actions_test.dart`：`markPlayed` 上报进度；取消令牌在写回中生效且不继续后续请求。
+    - `test/smart_video_collection_ui_test.dart`：测试子类同步 `markPlayed` 可选参数签名。
+  - 模拟器（iPhone 16 Pro / iOS 27.2，合成数据/假引擎与受控批量提供者）主体修复预览通过，截图位于 `apps/client/build/ui-review/fixes/`：`fix-series-more-menu.png`（剧集菜单包含整季/整部清除项且完整显示）、`fix-batch-progress.png`（处理中 0/2 与取消按钮）、`fix-batch-cancelled.png`（取消反馈）、`fix-player-buffering.png`（正在缓冲提示）。
+  - 临时预览测试（`_ios_fix_*`）与 `/tmp` 日志已删除；本轮未接入真实服务器或凭据。
+- 未处理/限制：
+  - 本轮所有验证均为单元测试与模拟器合成夹具/假引擎/受控提供者，未重新用真实 Emby/Jellyfin/Plex 服务器联调；真实网络取消正在进行的 HTTP、真实片源缓冲、真机行为仍待验证。
+  - 剧集详情整季/整部批量写回与清除暂未显示逐条进度/取消按钮；后续可复用 `iosMarkPlayedBatchProvider`/`iosClearHistoryBatchProvider` 接入。
+
 ## 记录模板
 
 ```text

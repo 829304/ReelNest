@@ -71,7 +71,8 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
   List<EmbyLibrary> _libraries = const [];
   bool _loading = true;
   bool _saving = false;
-  String? _error;
+  String? _loadError;
+  String? _saveError;
 
   @override
   void initState() {
@@ -88,17 +89,17 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
   Future<void> _load() async {
     setState(() {
       _loading = true;
-      _error = null;
+      _loadError = null;
     });
     try {
       final libraries = await widget.repository.libraries(widget.source.id);
       if (mounted) {
         setState(() {
-          _libraries = selectableEmbyLibraries(libraries);
+          _libraries = selectableIosVideoLibraries(libraries);
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _error = sourceErrorMessage(error));
+      if (mounted) setState(() => _loadError = sourceErrorMessage(error));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -111,7 +112,10 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
   }
 
   Future<void> _save() async {
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
     try {
       await widget.repository.selectLibraries(
         widget.source.id,
@@ -129,7 +133,7 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = sourceErrorMessage(error);
+          _saveError = sourceErrorMessage(error);
         });
       }
     }
@@ -187,12 +191,12 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
               onTrace: (value) => setState(() => _trace = value),
             ),
           ),
-          if (_error != null && !_loading) ...[
+          if (_saveError != null) ...[
             const SizedBox(height: 8),
             IosNotice(
               key: const ValueKey('ios-source-settings-error'),
               kind: IosNoticeKind.error,
-              message: _error!,
+              message: _saveError!,
             ),
           ],
         ],
@@ -241,7 +245,7 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
         ),
       );
     }
-    if (_error case final error?) {
+    if (_loadError case final error?) {
       return _IosSourceStateBox(
         key: const ValueKey('remote-libraries-error'),
         child: Column(
@@ -279,10 +283,10 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
               color: p.tertiaryLabel,
             ),
             const SizedBox(height: 8),
-            Text('服务器未返回媒体库', style: IosText.callout(p)),
+            Text('服务器未返回可同步的视频媒体库', style: IosText.callout(p)),
             const SizedBox(height: 4),
             Text(
-              '确认账号有权访问媒体库，或稍后重试。',
+              '确认账号有权访问电影或剧集媒体库，或稍后重试。',
               textAlign: TextAlign.center,
               style: IosText.footnote(p),
             ),

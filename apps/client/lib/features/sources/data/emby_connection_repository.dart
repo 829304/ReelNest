@@ -568,11 +568,8 @@ class EmbyConnectionRepository {
     if (remote == null) return const [];
     return _foreground(
       item.identity.sourceId,
-      (api, session) => api.seasons(
-        session,
-        remote.externalId,
-        cancellation: cancellation,
-      ),
+      (api, session) =>
+          api.seasons(session, remote.externalId, cancellation: cancellation),
       cancellation: cancellation,
     );
   }
@@ -587,11 +584,8 @@ class EmbyConnectionRepository {
     if (remote == null) return const [];
     return _foreground(
       item.identity.sourceId,
-      (api, session) => api.similar(
-        session,
-        remote.externalId,
-        cancellation: cancellation,
-      ),
+      (api, session) =>
+          api.similar(session, remote.externalId, cancellation: cancellation),
       cancellation: cancellation,
     );
   }
@@ -668,7 +662,10 @@ class EmbyConnectionRepository {
     Iterable<MediaIdentity> identities,
     bool played, {
     bool clearHistory = false,
+    ScanCancellation? cancellation,
+    void Function(int processed, int total)? onProgress,
   }) async {
+    cancellation?.check();
     final ids = identities.toSet().toList();
     if (ids.isEmpty) return 0;
     final sourceId = ids.first.sourceId;
@@ -732,7 +729,11 @@ class EmbyConnectionRepository {
       var failed = 0;
       if (source.options.remoteTraceSyncMode ==
           RemoteTraceSyncMode.bidirectional) {
+        final total = items.length;
+        onProgress?.call(0, total);
+        var processed = 0;
         for (final item in items) {
+          cancellation?.check();
           try {
             await _authenticated(
               sourceId,
@@ -741,11 +742,18 @@ class EmbyConnectionRepository {
                 item.remote!.externalId,
                 favorite: false,
                 value: played,
+                cancellation: cancellation,
               ),
+              cancellation: cancellation,
             );
+          } on ScanCancelled {
+            rethrow;
           } catch (_) {
             failed++;
           }
+          cancellation?.check();
+          processed++;
+          onProgress?.call(processed, total);
         }
       }
       return failed;

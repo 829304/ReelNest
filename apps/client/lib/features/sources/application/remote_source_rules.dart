@@ -1,3 +1,5 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../api/remote_media_models.dart';
 import '../../../domain/media_source.dart';
 import '../../../domain/source_options.dart';
@@ -53,6 +55,26 @@ List<EmbyLibrary> selectableEmbyLibraries(Iterable<EmbyLibrary> libraries) =>
     libraries
         .where((library) => library.collectionType?.toLowerCase() != 'photos')
         .toList(growable: false);
+
+/// Platform overridable remote-library inclusion filter. Desktop keeps every
+/// selectable library (including music). iOS has no music module, so it hides
+/// and skips music libraries during sync while retaining the shared default.
+typedef RemoteLibraryFilter = bool Function(EmbyLibrary library);
+
+bool includeEveryRemoteLibrary(EmbyLibrary library) => true;
+
+bool isIosVideoLibrary(EmbyLibrary library) {
+  final type = library.collectionType?.toLowerCase();
+  return type != 'music' && type != 'photos';
+}
+
+final remoteLibraryFilterProvider = Provider<RemoteLibraryFilter>(
+  (_) => includeEveryRemoteLibrary,
+);
+
+List<EmbyLibrary> selectableIosVideoLibraries(
+  Iterable<EmbyLibrary> libraries,
+) => selectableEmbyLibraries(libraries.where(isIosVideoLibrary));
 
 /// Whether a library-selection save changes the synced library scope.
 bool remoteLibraryScopeChanged(SourceOptions previous, SourceOptions next) {

@@ -557,6 +557,41 @@ void main() {
       throwsA(isA<SourceFailure>()),
     );
   });
+  test(
+    'platform library filter excludes filtered libraries from all-library sync',
+    () async {
+      final fetcher = EmbyLibrarySynchronizer(
+        libraries: (_) async => const [
+          EmbyLibrary(id: 'movies', name: '电影', collectionType: 'movies'),
+          EmbyLibrary(id: 'music', name: '音乐', collectionType: 'music'),
+        ],
+        libraryFilter: (library) => library.collectionType != 'music',
+        page: (parent, _, _) async {
+          if (parent != 'movies') {
+            throw StateError('filtered library should not be fetched');
+          }
+          return EmbyItemPage([EmbyItem.fromJson(movie('m1'))], 1);
+        },
+      );
+      final items = await fetcher.fetch(source, ScanCancellation());
+      expect(items.map((item) => item.identity.localId), ['m1']);
+    },
+  );
+  test(
+    'platform library filter returns an empty snapshot without root fallback',
+    () async {
+      final fetcher = EmbyLibrarySynchronizer(
+        libraries: (_) async => const [
+          EmbyLibrary(id: 'music', name: '音乐', collectionType: 'music'),
+        ],
+        libraryFilter: (library) => library.collectionType != 'music',
+        page: (_, _, _) =>
+            throw StateError('filtered library should not be fetched'),
+      );
+      final items = await fetcher.fetch(source, ScanCancellation());
+      expect(items, isEmpty);
+    },
+  );
   test('dangling series relations reject the snapshot instead of inventing standalone episodes', () async {
     server.catalog['movies'] = [movie('old')];
     await sync.synchronize(source.id);

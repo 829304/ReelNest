@@ -59,7 +59,9 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
       ref.read(automaticScanIntervalProvider);
       ref.read(automaticTmdbMatcherProvider);
     }
-    unawaited(ref.read(embyOfflineProvider).start());
+    if (!usesIosInterface) {
+      unawaited(ref.read(embyOfflineProvider).start());
+    }
     if (widget.enableOnboarding) ref.read(traktProvider);
   }
 
@@ -78,7 +80,7 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
     releaseWindowsTextInputOnFocusLoss(state);
     if (state == AppLifecycleState.hidden) _releaseSearchCaches();
     if (state == AppLifecycleState.resumed) {
-      ref.read(embyOfflineProvider).request();
+      if (!usesIosInterface) ref.read(embyOfflineProvider).request();
       if (widget.enableOnboarding) {
         ref.read(traktProvider.notifier).requestDrain();
       }
@@ -210,6 +212,7 @@ class _IosPipLayer extends ConsumerWidget {
           identity: pip.session.item?.identity ?? pip.request.identity,
           title: pip.request.title,
           subtitle: pip.request.subtitle,
+          remoteMedia: pip.request.remoteMedia,
         );
         unawaited(router.push('/player', extra: request));
       },

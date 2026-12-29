@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../domain/media.dart';
 import '../../../../domain/media_source.dart';
+import '../../../../storage/preference_store.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../home/application/home_search_providers.dart';
@@ -29,12 +31,68 @@ class IosSearchPage extends ConsumerStatefulWidget {
 
 class _IosSearchPageState extends ConsumerState<IosSearchPage> {
   static const _maxHistory = 8;
+  static const _historyPreferenceKey = 'ios.search.history';
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
   String _query = '';
   String? _sourceFilterId;
   HomeSearchGroup? _typeFilter;
   final List<String> _history = [];
+  bool _historyDirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadHistory());
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final value = await ref
+          .read(sourceRepositoryProvider)
+          .database
+          .preferenceValue(_historyPreferenceKey);
+      if (!mounted || _historyDirty || value == null || value.isEmpty) return;
+      final decoded = jsonDecode(value);
+      if (decoded is! List) return;
+      final restored = decoded
+          .whereType<String>()
+          .map((entry) => entry.trim())
+          .where((entry) => entry.isNotEmpty)
+          .toSet()
+          .take(_maxHistory)
+          .toList(growable: false);
+      if (restored.isEmpty) return;
+      setState(() {
+        _history
+          ..clear()
+          ..addAll(restored);
+      });
+    } catch (_) {
+      // A corrupt or unavailable search history must not break search.
+    }
+  }
+
+  Future<void> _persistHistory() async {
+    try {
+      await ref
+          .read(sourceRepositoryProvider)
+          .database
+          .writePreference(
+            _historyPreferenceKey,
+            _history.isEmpty ? null : jsonEncode(_history),
+          );
+    } catch (_) {
+      // Keep the in-session history usable if persistence fails.
+    }
+  }
+
+  void _clearHistory() {
+    if (_history.isEmpty) return;
+    _historyDirty = true;
+    setState(_history.clear);
+    unawaited(_persistHistory());
+  }
 
   @override
   void dispose() {
@@ -64,6 +122,7 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
   void _submit(String value) {
     final query = value.trim();
     if (query.isEmpty) return;
+    _historyDirty = true;
     setState(() {
       _history
         ..remove(query)
@@ -72,6 +131,7 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
         _history.removeRange(_maxHistory, _history.length);
       }
     });
+    unawaited(_persistHistory());
   }
 
   void _useHistory(String query) {
@@ -438,7 +498,7 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
                   IosInlineAction(
                     key: const ValueKey('ios-search-clear-history'),
                     label: '清空',
-                    onPressed: () => setState(() => _history.clear()),
+                    onPressed: _clearHistory,
                   ),
                 ],
               ),

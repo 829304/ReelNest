@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/remote_media_models.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/playback_record.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
+import 'package:reelnest/features/home/application/ios_detail_providers.dart';
 import 'package:reelnest/features/home/presentation/ios/ios_home_widgets.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
@@ -14,6 +18,7 @@ import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/sources/presentation/ios/ios_media_browse_page.dart';
 
+import 'support/recording_source_scans.dart';
 import 'support/test_database.dart';
 
 MediaSource _source() => MediaSource(
@@ -141,6 +146,7 @@ Future<void> _pumpLibrary(
   required SourceRepository repository,
   required MediaSource source,
   required EmbyVideoSnapshot snapshot,
+  List<Override> extraOverrides = const [],
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(393, 852);
@@ -165,6 +171,7 @@ Future<void> _pumpLibrary(
             .9,
           ),
         ),
+        ...extraOverrides,
       ],
       child: CupertinoApp(home: IosMediaBrowsePage(sourceId: source.id)),
     ),
@@ -508,5 +515,237 @@ void main() {
       (value) => value.reverse && value.sort == VideoLibrarySort.title,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('iOS media browse refresh triggers remote server sync', (
+    tester,
+  ) async {
+    await _pumpLibrary(
+      tester,
+      repository: repository,
+      source: source,
+      snapshot: snapshot,
+      extraOverrides: [
+        sourceScansProvider.overrideWith(RecordingSourceScans.new),
+      ],
+    );
+    final scans = ProviderScope.containerOf(
+      tester.element(find.byType(IosMediaBrowsePage)),
+    ).read(sourceScansProvider.notifier) as RecordingSourceScans;
+    final scroll = tester.widget<CustomScrollView>(
+      find.byKey(const PageStorageKey<String>('ios-browse-scroll')),
+    );
+    final refreshControl = scroll.slivers
+        .whereType<CupertinoSliverRefreshControl>()
+        .single;
+    await refreshControl.onRefresh!();
+    await tester.pump();
+    expect(scans.scanned, [source.id]);
+  });
+
+  testWidgets('iOS media browse batch selection marks, rates and clears', (
+    tester,
+  ) async {
+    final marked = <(List<MediaIdentity>, bool)>[];
+    final cleared = <List<MediaIdentity>>[];
+    final rated = <(List<MediaIdentity>, double?)>[];
+    final expanded = <List<MediaIdentity>>[];
+    await _pumpLibrary(
+      tester,
+      repository: repository,
+      source: source,
+      snapshot: snapshot,
+      extraOverrides: [
+        iosExpandSeriesTargetsProvider.overrideWithValue((ids) async {
+          expanded.add(ids.toList());
+          return [
+            for (final id in ids) ...[
+              id,
+              if (id.localId == 'series-c')
+                (sourceId: source.id, localId: 'series-c-episode-1'),
+            ],
+          ];
+        }),
+        iosMarkPlayedBatchProvider.overrideWithValue((
+          ids,
+          watched, {
+          cancellation,
+          onProgress,
+        }) async {
+          final list = ids.toList();
+          onProgress?.call(0, list.length);
+          marked.add((list, watched));
+          onProgress?.call(list.length, list.length);
+          return 0;
+        }),
+        iosClearHistoryBatchProvider.overrideWithValue((
+          ids, {
+          cancellation,
+          onProgress,
+        }) async {
+          final list = ids.toList();
+          onProgress?.call(0, list.length);
+          cleared.add(list);
+          onProgress?.call(list.length, list.length);
+          return 0;
+        }),
+        iosSetRatingProvider.overrideWithValue((ids, rating) async {
+          rated.add((ids.toList(), rating));
+        }),
+      ],
+    );
+    final movieA = find.byKey(
+      const ValueKey('ios-library-item-emby-1-movie-a'),
+    );
+    final movieB = find.byKey(
+      const ValueKey('ios-library-item-emby-1-movie-b'),
+    );
+
+    await tester.longPress(movieA);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('ios-library-selection-bar')),
+      findsOneWidget,
+    );
+    expect(find.text('已选 1 项'), findsOneWidget);
+    await tester.tap(movieB);
+    await tester.pump();
+    expect(find.text('已选 2 项'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-library-batch-actions')));
+    await _settleOverlay(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-batch-watched')));
+    await tester.pumpAndSettle();
+    expect(expanded, hasLength(1));
+    expect(marked, hasLength(1));
+    expect(marked.single.$2, isTrue);
+    expect(marked.single.$1.toSet(), {
+      (sourceId: source.id, localId: 'movie-a'),
+      (sourceId: source.id, localId: 'movie-b'),
+    });
+    expect(find.text('已标记 2 项为已观看'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-selection-bar')),
+      findsNothing,
+    );
+    await _waitFor(
+      tester,
+      () => movieA.evaluate().isNotEmpty && movieB.evaluate().isNotEmpty,
+      reason: 'grid did not restore after batch action',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('ios-library-select-button')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-library-select-all')));
+    await tester.pump();
+    expect(find.text('已选 4 项'), findsOneWidget);
+    expect(find.text('清除'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-library-batch-actions')));
+    await _settleOverlay(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-batch-rate')));
+    await _settleOverlay(tester);
+    expect(find.byKey(const ValueKey('ios-rating-sheet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-rating-star-4')));
+    await tester.pumpAndSettle();
+    expect(rated, hasLength(1));
+    expect(rated.single.$2, 4);
+    expect(rated.single.$1, hasLength(4));
+    expect(find.text('已设为 4 星'), findsOneWidget);
+    await _waitFor(
+      tester,
+      () => movieA.evaluate().isNotEmpty,
+      reason: 'grid did not restore after rating',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('ios-library-select-button')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-library-select-all')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-library-batch-actions')));
+    await _settleOverlay(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-batch-clear-history')));
+    await tester.pumpAndSettle();
+    expect(expanded, hasLength(2));
+    expect(cleared, hasLength(1));
+    expect(cleared.single, hasLength(5));
+    expect(
+      cleared.single,
+      contains((sourceId: source.id, localId: 'series-c-episode-1')),
+    );
+    expect(find.text('已清除 5 项的播放记录'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-selection-bar')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('iOS media browse batch write reports progress and cancels', (
+    tester,
+  ) async {
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    var completed = false;
+    await _pumpLibrary(
+      tester,
+      repository: repository,
+      source: source,
+      snapshot: snapshot,
+      extraOverrides: [
+        iosExpandSeriesTargetsProvider.overrideWithValue(
+          (ids) async => ids.toList(),
+        ),
+        iosMarkPlayedBatchProvider.overrideWithValue((
+          ids,
+          watched, {
+          cancellation,
+          onProgress,
+        }) async {
+          final list = ids.toList();
+          onProgress?.call(0, list.length);
+          final unlisten = cancellation?.listen(() {
+            if (!gate.isCompleted) gate.complete();
+          });
+          if (!started.isCompleted) started.complete();
+          await gate.future;
+          unlisten?.call();
+          cancellation?.check();
+          completed = true;
+          onProgress?.call(list.length, list.length);
+          return 0;
+        }),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-library-select-button')));
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('ios-library-item-emby-1-movie-a')),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('ios-library-item-emby-1-movie-b')),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('ios-library-batch-actions')));
+    await _settleOverlay(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-batch-watched')));
+    await tester.pump();
+    expect(started.isCompleted, isTrue);
+    expect(
+      find.byKey(const ValueKey('ios-library-batch-progress')),
+      findsOneWidget,
+    );
+    expect(find.text('处理中 0/2'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-batch-cancel')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('ios-library-batch-cancel')));
+    await tester.pumpAndSettle();
+    expect(completed, isFalse);
+    expect(find.textContaining('已取消批量操作'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-library-selection-bar')),
+      findsNothing,
+    );
   });
 }

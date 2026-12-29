@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,7 +10,9 @@ import '../../../../domain/media.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
+import '../../../home/application/ios_detail_providers.dart';
 import '../../../home/domain/home_snapshot.dart';
+import '../../../home/presentation/ios/ios_detail_rating_sheet.dart';
 import '../../../home/presentation/ios/ios_home_navigation.dart';
 import '../../../home/presentation/ios/ios_home_widgets.dart';
 import '../../application/emby_library_providers.dart';
@@ -26,6 +29,8 @@ EmbyVideoDestination _libraryDestination(String sourceId, String? libraryId) =>
       section: EmbyVideoSection.videos,
       libraryId: libraryId,
     );
+
+enum _IosBatchAction { watched, unwatched, rate, clearHistory }
 
 /// Full library browse page reached from home category cards/rows and
 /// “查看全部”. It is not a tab: source/library management stays in 媒体库.
@@ -63,6 +68,14 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
   bool _loadingSettings = false;
   String? _settingsNotice;
   bool _listView = false;
+  bool _selectionMode = false;
+  final Set<MediaIdentity> _selected = {};
+  bool _batchBusy = false;
+  String? _batchNotice;
+  bool _batchNoticeError = false;
+  ScanCancellation? _batchCancel;
+  int _batchProcessed = 0;
+  int _batchTotal = 0;
 
   @override
   void initState() {
@@ -103,6 +116,8 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
       _settings = null;
       _loadingSettings = true;
       _settingsNotice = null;
+      _selectionMode = false;
+      _selected.clear();
     });
     try {
       final loaded = await ref
@@ -141,6 +156,8 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
     setState(() {
       _settings = next;
       _settingsNotice = null;
+      _selectionMode = false;
+      _selected.clear();
     });
     if (persist) {
       _persistSettings(_libraryDestination(widget.sourceId, _libraryId), next);
@@ -196,6 +213,14 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
   }
 
   Future<void> _refresh(MediaSource source) async {
+    if (_selectionMode || _selected.isNotEmpty) {
+      setState(() {
+        _selectionMode = false;
+        _selected.clear();
+      });
+    }
+    await ref.read(sourceScansProvider.notifier).scan(source.id);
+    if (!mounted) return;
     ref.invalidate(embyBrowseCatalogProvider(source.id));
     ref.invalidate(embyVideoContentProvider(source.id));
     ref.invalidate(embyVideoSnapshotProvider(source.id));
@@ -249,56 +274,59 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
         : libraryName ?? widget.title ?? '媒体库';
     final subtitle = source?.name ?? '媒体库浏览';
 
-    return CupertinoPageScaffold(
-      backgroundColor: p.background,
-      child: CustomScrollView(
-        key: const PageStorageKey<String>('ios-browse-scroll'),
-        controller: _scroll,
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
-        ),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        slivers: [
-          if (source != null)
-            CupertinoSliverRefreshControl(
-              onRefresh: () => _refresh(source),
-              refreshIndicatorExtent: 52,
-            ),
-          SliverToBoxAdapter(child: _header(context, p, title, subtitle)),
-          if (source != null)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: CupertinoSearchTextField(
-                  key: const ValueKey('ios-library-search-field'),
-                  controller: _searchController,
-                  enabled: _settings != null,
-                  placeholder: '搜索片名、演员或题材',
-                  style: IosText.body(p),
-                  placeholderStyle: IosText.body(p, color: p.tertiaryLabel),
-                  backgroundColor: p.fill,
-                  borderRadius: BorderRadius.circular(14),
-                  itemColor: p.secondaryLabel,
-                  cursorColor: p.accent,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 11,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: iosStatusStyleFor(context),
+      child: CupertinoPageScaffold(
+        backgroundColor: p.background,
+        child: CustomScrollView(
+          key: const PageStorageKey<String>('ios-browse-scroll'),
+          controller: _scroll,
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            if (source != null)
+              CupertinoSliverRefreshControl(
+                onRefresh: () => _refresh(source),
+                refreshIndicatorExtent: 52,
+              ),
+            SliverToBoxAdapter(child: _header(context, p, title, subtitle)),
+            if (source != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: CupertinoSearchTextField(
+                    key: const ValueKey('ios-library-search-field'),
+                    controller: _searchController,
+                    enabled: _settings != null,
+                    placeholder: '搜索片名、演员或题材',
+                    style: IosText.body(p),
+                    placeholderStyle: IosText.body(p, color: p.tertiaryLabel),
+                    backgroundColor: p.fill,
+                    borderRadius: BorderRadius.circular(14),
+                    itemColor: p.secondaryLabel,
+                    cursorColor: p.accent,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 11,
+                    ),
+                    autocorrect: false,
+                    onChanged: _onSearchChanged,
+                    onSubmitted: _commitSearch,
                   ),
-                  autocorrect: false,
-                  onChanged: _onSearchChanged,
-                  onSubmitted: _commitSearch,
                 ),
               ),
+            ..._buildBody(
+              context,
+              remoteAsync,
+              source,
+              libraries,
+              snapshotAsync,
+              snapshot,
             ),
-          ..._buildBody(
-            context,
-            remoteAsync,
-            source,
-            libraries,
-            snapshotAsync,
-            snapshot,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -462,11 +490,20 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
             ),
           ),
         ),
-      if (scan.busy && scan.message != null)
+      if (scan.busy)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-            child: IosNotice(kind: IosNoticeKind.info, message: scan.message!),
+            child: IosNotice(
+              kind: IosNoticeKind.info,
+              message:
+                  scan.message ??
+                  (scan.queued
+                      ? '等待同步媒体库…'
+                      : scan.progress.processedFiles > 0
+                      ? '正在同步媒体库：已读取 ${scan.progress.processedFiles} 个媒体条目'
+                      : '正在同步媒体库…'),
+            ),
           ),
         )
       else if (scan.failed)
@@ -492,6 +529,21 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
               message: _settingsNotice!,
               actionLabel: '知道了',
               onAction: () => setState(() => _settingsNotice = null),
+            ),
+          ),
+        ),
+      if (_batchNotice != null)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: IosNotice(
+              key: const ValueKey('ios-library-batch-feedback'),
+              kind: _batchNoticeError
+                  ? IosNoticeKind.error
+                  : IosNoticeKind.info,
+              message: _batchNotice!,
+              actionLabel: '知道了',
+              onAction: () => setState(() => _batchNotice = null),
             ),
           ),
         ),
@@ -572,12 +624,14 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
           settings: settings,
           genres: genres,
           listView: _listView,
+          selectionMode: _selectionMode,
           onFilter: () => unawaited(_showFilterSheet(settings, genres)),
           onSort: () => unawaited(_showSortSheet(settings, sorts)),
           onGenre: genres.isEmpty
               ? null
               : () => unawaited(_showGenreSheet(settings, genres)),
           onToggleLayout: () => setState(() => _listView = !_listView),
+          onToggleSelection: _toggleSelectionMode,
         ),
       ),
     );
@@ -670,6 +724,26 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
       return slivers;
     }
 
+    if (_selectionMode) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: _IosBatchSelectionBar(
+            selectedCount: _selected.length,
+            totalCount: entries.length,
+            busy: _batchBusy,
+            processed: _batchProcessed,
+            total: _batchTotal,
+            onSelectAll: () => _selectAllEntries(entries),
+            onClear: _clearSelection,
+            onCancel: _cancelBatch,
+            onActions: _selected.isEmpty || _batchBusy
+                ? null
+                : () => unawaited(_showBatchActions()),
+          ),
+        ),
+      );
+    }
+
     final videos = [
       for (final entry in entries)
         HomeVideo(
@@ -699,9 +773,19 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
                   'ios-library-item-${identity.sourceId}-${identity.localId}',
                 ),
                 video: video,
-                onTap: () => unawaited(
-                  context.push(iosWorkDetailLocation(video), extra: video),
-                ),
+                selectionMode: _selectionMode,
+                selected: _selected.contains(identity),
+                onLongPress: _batchBusy
+                    ? null
+                    : () => _toggleSelected(identity),
+                onTap: _selectionMode
+                    ? () => _toggleSelected(identity)
+                    : () => unawaited(
+                        context.push(
+                          iosWorkDetailLocation(video),
+                          extra: video,
+                        ),
+                      ),
               );
             },
           ),
@@ -747,9 +831,19 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
                     ),
                     video: video,
                     width: width,
-                    onTap: () => unawaited(
-                      context.push(iosWorkDetailLocation(video), extra: video),
-                    ),
+                    selectionMode: _selectionMode,
+                    selected: _selected.contains(identity),
+                    onLongPress: _batchBusy
+                        ? null
+                        : () => _toggleSelected(identity),
+                    onTap: _selectionMode
+                        ? () => _toggleSelected(identity)
+                        : () => unawaited(
+                            context.push(
+                              iosWorkDetailLocation(video),
+                              extra: video,
+                            ),
+                          ),
                   );
                 },
               );
@@ -759,6 +853,216 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
       );
     }
     return slivers;
+  }
+
+  void _toggleSelectionMode() {
+    if (_batchBusy) return;
+    setState(() {
+      _selectionMode = !_selectionMode;
+      if (!_selectionMode) _selected.clear();
+      _batchNotice = null;
+    });
+  }
+
+  void _toggleSelected(MediaIdentity id) {
+    if (_batchBusy) return;
+    setState(() {
+      _selectionMode = true;
+      if (!_selected.add(id)) _selected.remove(id);
+    });
+  }
+
+  void _selectAllEntries(List<VideoLibraryEntry> entries) {
+    if (_batchBusy) return;
+    setState(() {
+      _selectionMode = true;
+      _selected
+        ..clear()
+        ..addAll(entries.map((entry) => entry.item.identity));
+    });
+  }
+
+  void _clearSelection() {
+    if (_batchBusy) return;
+    setState(() {
+      _selected.clear();
+      _batchNotice = null;
+    });
+  }
+
+  Future<void> _showBatchActions() async {
+    if (_batchBusy || _selected.isEmpty) return;
+    final ids = _selected.toList(growable: false);
+    final action = await showCupertinoModalPopup<_IosBatchAction>(
+      context: context,
+      builder: (sheetContext) => CupertinoActionSheet(
+        title: Text('已选 ${ids.length} 项'),
+        message: const Text('批量操作只影响当前选中的媒体条目'),
+        actions: [
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-batch-watched'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosBatchAction.watched),
+            child: const Text('标记为已观看'),
+          ),
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-batch-unwatched'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosBatchAction.unwatched),
+            child: const Text('标记为未观看'),
+          ),
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-batch-rate'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosBatchAction.rate),
+            child: const Text('个人评级…'),
+          ),
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-batch-clear-history'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosBatchAction.clearHistory),
+            child: const Text('清除播放记录'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(sheetContext).pop(),
+          child: const Text('取消'),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == _IosBatchAction.rate) {
+      final choice = await showIosRatingPicker(
+        context: context,
+        title: '已选 ${ids.length} 项',
+      );
+      if (!mounted || choice == null) return;
+      await _runBatch((_, _) async {
+        await ref.read(iosSetRatingProvider)(
+          ids,
+          choice.clear ? null : choice.rating,
+        );
+        return (
+          message: choice.clear
+              ? '已清除 ${ids.length} 项的评级'
+              : '已设为 ${choice.rating!.toStringAsFixed(0)} 星',
+          error: false,
+        );
+      });
+      return;
+    }
+    await _runBatch((cancellation, onProgress) async {
+      switch (action) {
+        case _IosBatchAction.watched:
+        case _IosBatchAction.unwatched:
+          final watched = action == _IosBatchAction.watched;
+          final targets = await ref.read(iosExpandSeriesTargetsProvider)(ids);
+          cancellation.check();
+          final failed = await ref.read(iosMarkPlayedBatchProvider)(
+            targets,
+            watched,
+            cancellation: cancellation,
+            onProgress: onProgress,
+          );
+          return (
+            message: failed == 0
+                ? (watched
+                      ? '已标记 ${targets.length} 项为已观看'
+                      : '已标记 ${targets.length} 项为未观看')
+                : '有 $failed 项未能写回远程服务器，本机状态已保存。',
+            error: failed > 0,
+          );
+        case _IosBatchAction.clearHistory:
+          final targets = await ref.read(iosExpandSeriesTargetsProvider)(ids);
+          cancellation.check();
+          final failed = await ref.read(iosClearHistoryBatchProvider)(
+            targets,
+            cancellation: cancellation,
+            onProgress: onProgress,
+          );
+          return (
+            message: failed == 0
+                ? '已清除 ${targets.length} 项的播放记录'
+                : '有 $failed 项未能清除远程播放记录，本机记录已清除。',
+            error: failed > 0,
+          );
+        case _IosBatchAction.rate:
+          throw StateError('Rating is handled before batch execution');
+      }
+    });
+  }
+
+  void _cancelBatch() {
+    _batchCancel?.cancel();
+  }
+
+  Future<void> _runBatch(
+    Future<({String message, bool error})> Function(
+      ScanCancellation cancellation,
+      void Function(int processed, int total) onProgress,
+    )
+    action,
+  ) async {
+    if (_batchBusy) return;
+    final cancellation = ScanCancellation();
+    setState(() {
+      _batchBusy = true;
+      _batchCancel = cancellation;
+      _batchProcessed = 0;
+      _batchTotal = 0;
+      _batchNotice = null;
+    });
+    void updateProgress(int processed, int total) {
+      if (!mounted || !identical(_batchCancel, cancellation)) return;
+      if (processed == _batchProcessed && total == _batchTotal) return;
+      setState(() {
+        _batchProcessed = processed;
+        _batchTotal = total;
+      });
+    }
+
+    try {
+      final result = await action(cancellation, updateProgress);
+      if (!mounted) return;
+      setState(() {
+        _batchBusy = false;
+        _batchCancel = null;
+        _batchProcessed = 0;
+        _batchTotal = 0;
+        _batchNotice = result.message;
+        _batchNoticeError = result.error;
+        _selected.clear();
+        _selectionMode = false;
+      });
+      ref.invalidate(embyVideoSnapshotProvider(widget.sourceId));
+    } on ScanCancelled {
+      if (!mounted) return;
+      final processed = _batchProcessed;
+      final total = _batchTotal;
+      setState(() {
+        _batchBusy = false;
+        _batchCancel = null;
+        _batchProcessed = 0;
+        _batchTotal = 0;
+        _batchNotice = total > 0
+            ? '已取消批量操作，已写回 $processed / $total 项，本机状态已保存。'
+            : '已取消批量操作。';
+        _batchNoticeError = false;
+        _selected.clear();
+        _selectionMode = false;
+      });
+      ref.invalidate(embyVideoSnapshotProvider(widget.sourceId));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _batchBusy = false;
+        _batchCancel = null;
+        _batchProcessed = 0;
+        _batchTotal = 0;
+        _batchNotice = sourceErrorMessage(error);
+        _batchNoticeError = true;
+      });
+    }
   }
 
   Future<void> _showFilterSheet(
@@ -957,18 +1261,22 @@ class _IosLibraryToolbar extends StatelessWidget {
     required this.settings,
     required this.genres,
     required this.listView,
+    required this.selectionMode,
     required this.onFilter,
     required this.onSort,
     required this.onGenre,
     required this.onToggleLayout,
+    required this.onToggleSelection,
   });
 
   final VideoLibrarySettings settings;
   final List<String> genres;
   final bool listView;
+  final bool selectionMode;
   final VoidCallback onFilter, onSort;
   final VoidCallback? onGenre;
   final VoidCallback onToggleLayout;
+  final VoidCallback onToggleSelection;
 
   @override
   Widget build(BuildContext context) {
@@ -1016,6 +1324,39 @@ class _IosLibraryToolbar extends StatelessWidget {
           const SizedBox(width: 4),
           Semantics(
             button: true,
+            selected: selectionMode,
+            label: selectionMode ? '完成选择' : '选择媒体',
+            child: CupertinoButton(
+              key: const ValueKey('ios-library-select-button'),
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(44, 44),
+              onPressed: onToggleSelection,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: selectionMode ? p.accent : p.card,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selectionMode
+                        ? p.accent
+                        : p.separator.withValues(alpha: .65),
+                    width: .7,
+                  ),
+                ),
+                child: Icon(
+                  selectionMode
+                      ? CupertinoIcons.checkmark
+                      : CupertinoIcons.checkmark_circle,
+                  size: 18,
+                  color: selectionMode ? p.onAccent : p.label,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          Semantics(
+            button: true,
             label: listView ? '切换为海报网格' : '切换为列表',
             child: CupertinoButton(
               key: const ValueKey('ios-library-layout-button'),
@@ -1044,6 +1385,112 @@ class _IosLibraryToolbar extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _IosBatchSelectionBar extends StatelessWidget {
+  const _IosBatchSelectionBar({
+    required this.selectedCount,
+    required this.totalCount,
+    required this.busy,
+    required this.processed,
+    required this.total,
+    required this.onSelectAll,
+    required this.onClear,
+    required this.onCancel,
+    required this.onActions,
+  });
+
+  final int selectedCount, totalCount, processed, total;
+  final bool busy;
+  final VoidCallback onSelectAll, onClear, onCancel;
+  final VoidCallback? onActions;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = IosPalette.of(context);
+    final allSelected = totalCount > 0 && selectedCount == totalCount;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+      child: Container(
+        key: const ValueKey('ios-library-selection-bar'),
+        padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+        decoration: BoxDecoration(
+          color: p.card,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: p.separator.withValues(alpha: .65),
+            width: .6,
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '已选 $selectedCount 项',
+                key: const ValueKey('ios-library-selected-count'),
+                style: IosText.footnote(
+                  p,
+                  color: selectedCount > 0 ? p.accent : p.secondaryLabel,
+                ).copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (busy) ...[
+              Text(
+                total > 0 ? '处理中 $processed/$total' : '处理中…',
+                key: const ValueKey('ios-library-batch-progress'),
+                style: IosText.caption(p, color: p.secondaryLabel),
+              ),
+              const SizedBox(width: 4),
+              CupertinoButton(
+                key: const ValueKey('ios-library-batch-cancel'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                minimumSize: const Size(44, 34),
+                color: p.fill,
+                borderRadius: BorderRadius.circular(10),
+                onPressed: onCancel,
+                child: Text(
+                  '取消',
+                  style: IosText.footnote(
+                    p,
+                    color: p.accent,
+                  ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ] else ...[
+              IosInlineAction(
+                key: const ValueKey('ios-library-select-all'),
+                label: allSelected ? '清除' : '全选',
+                onPressed: allSelected ? onClear : onSelectAll,
+              ),
+              const SizedBox(width: 4),
+              CupertinoButton(
+                key: const ValueKey('ios-library-batch-actions'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                minimumSize: const Size(44, 34),
+                color: p.accent,
+                disabledColor: p.accent.withValues(alpha: .35),
+                borderRadius: BorderRadius.circular(10),
+                onPressed: onActions,
+                child: Text(
+                  '批量操作',
+                  style: IosText.footnote(
+                    p,
+                    color: p.onAccent,
+                  ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -1124,11 +1571,17 @@ class _IosLibraryListItem extends StatelessWidget {
   const _IosLibraryListItem({
     required this.video,
     required this.onTap,
+    this.selectionMode = false,
+    this.selected = false,
+    this.onLongPress,
     super.key,
   });
 
   final HomeVideo video;
   final VoidCallback onTap;
+  final bool selectionMode;
+  final bool selected;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -1153,102 +1606,132 @@ class _IosLibraryListItem extends StatelessWidget {
       meta,
       if (genres.isNotEmpty) genres,
     ].join('，');
-    return IosCard(
-      onTap: onTap,
-      semanticLabel: semantic,
-      padding: const EdgeInsets.all(10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: SizedBox(
-              width: 60,
-              height: 90,
-              child: LocalMediaArtwork(
-                source: video.source,
-                item: item,
-                minimumDecodeWidth: homePosterDecodeWidth,
-                placeholder: IosHomeArtworkPlaceholder(
-                  video: video,
-                  landscape: false,
+    return GestureDetector(
+      onLongPress: onLongPress,
+      behavior: HitTestBehavior.opaque,
+      child: IosCard(
+        onTap: onTap,
+        semanticLabel: semantic,
+        padding: const EdgeInsets.all(10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (selectionMode) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 33, right: 8),
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: selected ? p.accent : p.fill,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: selected
+                          ? p.accent
+                          : p.separator.withValues(alpha: .9),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: selected
+                      ? Icon(
+                          CupertinoIcons.checkmark,
+                          size: 13,
+                          color: p.onAccent,
+                        )
+                      : null,
+                ),
+              ),
+            ],
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: SizedBox(
+                width: 60,
+                height: 90,
+                child: LocalMediaArtwork(
+                  source: video.source,
+                  item: item,
+                  minimumDecodeWidth: homePosterDecodeWidth,
+                  placeholder: IosHomeArtworkPlaceholder(
+                    video: video,
+                    landscape: false,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: IosText.headline(p),
-                      ),
-                    ),
-                    if (watched) ...[
-                      const SizedBox(width: 6),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Icon(
-                          CupertinoIcons.checkmark_circle_fill,
-                          size: 17,
-                          color: p.accent,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: IosText.headline(p),
                         ),
                       ),
+                      if (watched) ...[
+                        const SizedBox(width: 6),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Icon(
+                            CupertinoIcons.checkmark_circle_fill,
+                            size: 17,
+                            color: p.accent,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-                const SizedBox(height: 3),
-                if (meta.isNotEmpty)
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: IosText.footnote(p),
                   ),
-                if (genres.isNotEmpty) ...[
                   const SizedBox(height: 3),
-                  Text(
-                    genres,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: IosText.caption(p, color: p.tertiaryLabel),
-                  ),
-                ],
-                if (!watched && progress > .02 && progress < .98) ...[
-                  const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: Container(
-                      height: 3,
-                      color: p.fill,
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: progress,
-                        child: Container(color: p.accent),
+                  if (meta.isNotEmpty)
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: IosText.footnote(p),
+                    ),
+                  if (genres.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      genres,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: IosText.caption(p, color: p.tertiaryLabel),
+                    ),
+                  ],
+                  if (!watched && progress > .02 && progress < .98) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        height: 3,
+                        color: p.fill,
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: progress,
+                          child: Container(color: p.accent),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(left: 4, top: 28),
-            child: Icon(
-              CupertinoIcons.chevron_right,
-              size: 15,
-              color: p.tertiaryLabel,
+            Padding(
+              padding: const EdgeInsets.only(left: 4, top: 28),
+              child: Icon(
+                CupertinoIcons.chevron_right,
+                size: 15,
+                color: p.tertiaryLabel,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

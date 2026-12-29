@@ -35,7 +35,7 @@ String _chapterRange(PlaybackMarker chapter, Duration duration) {
   return '${formatIosPopoverTime(chapter.start)} - ${formatIosPopoverTime(end)}';
 }
 
-Future<void> showIosAnchoredPopover({
+Future<T?> showIosAnchoredPopover<T>({
   required BuildContext context,
   required GlobalKey anchorKey,
   required String title,
@@ -46,10 +46,10 @@ Future<void> showIosAnchoredPopover({
   IosPopoverPlacement placement = IosPopoverPlacement.below,
 }) async {
   final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
-  if (box == null || !box.hasSize) return;
+  if (box == null || !box.hasSize) return null;
   final anchor = box.localToGlobal(Offset.zero) & box.size;
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
-  await showGeneralDialog<void>(
+  return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: '关闭弹层',
@@ -409,19 +409,19 @@ class IosPopoverHint extends StatelessWidget {
   );
 }
 
-Future<void> showIosChaptersPopover({
+Future<bool?> showIosChaptersPopover({
   required BuildContext context,
   required GlobalKey anchorKey,
   required PlaybackSession session,
 }) {
   unawaited(session.refreshTimeline());
-  return showIosAnchoredPopover(
+  return showIosAnchoredPopover<bool>(
     context: context,
     anchorKey: anchorKey,
     title: '章节',
     popoverKey: const ValueKey('ios-player-popover-chapters'),
     maxWidth: 292,
-    maxHeight: 300,
+    maxHeight: 360,
     builder: (_) => _ChaptersPopoverContent(session: session),
   );
 }
@@ -446,25 +446,33 @@ class _ChaptersPopoverContent extends StatelessWidget {
     animation: Listenable.merge([session, session.precision, session.timeline]),
     builder: (context, _) {
       final chapters = session.precision.value.chapters;
-      if (chapters.isEmpty) {
-        return const IosPopoverHint('当前媒体没有章节信息。');
-      }
       final current = _currentIndex(chapters, session.clock.position);
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (var i = 0; i < chapters.length; i++)
-            IosPopoverRow(
-              key: ValueKey('ios-player-chapter-$i'),
-              title: chapters[i].title,
-              subtitle: _chapterRange(chapters[i], session.clock.duration),
-              selected: i == current,
-              onTap: () {
-                final id = chapters[i].id;
-                Navigator.of(context).pop();
-                unawaited(session.seekPlaybackMarker(id));
-              },
-            ),
+          if (chapters.isEmpty)
+            const IosPopoverHint('当前媒体没有章节信息。')
+          else
+            for (var i = 0; i < chapters.length; i++)
+              IosPopoverRow(
+                key: ValueKey('ios-player-chapter-$i'),
+                title: chapters[i].title,
+                subtitle: _chapterRange(chapters[i], session.clock.duration),
+                selected: i == current,
+                onTap: () {
+                  final id = chapters[i].id;
+                  Navigator.of(context).pop();
+                  unawaited(session.seekPlaybackMarker(id));
+                },
+              ),
+          Container(height: .5, color: _popoverDivider),
+          IosPopoverRow(
+            key: const ValueKey('ios-player-markers-manage'),
+            title: '管理标记',
+            subtitle: '片头片尾、书签与章节',
+            selected: false,
+            onTap: () => Navigator.of(context).pop(true),
+          ),
         ],
       );
     },

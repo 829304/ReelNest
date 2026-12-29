@@ -11,11 +11,13 @@ class EmbySyncRepository {
   const EmbySyncRepository({
     required this.sources,
     required this.connections,
+    this.libraryFilter,
     this.onSynced,
   });
   final Future<void> Function(String)? onSynced;
   final SourceRepository sources;
   final EmbyConnectionRepository connections;
+  final bool Function(EmbyLibrary library)? libraryFilter;
   Future<SourceScanSummary> synchronize(
     String id, {
     void Function(SourceScanProgress)? onProgress,
@@ -27,6 +29,7 @@ class EmbySyncRepository {
           (source, cancellation) => EmbyLibrarySynchronizer(
             libraries: (token) async =>
                 views = await connections.libraries(id, cancellation: token),
+            libraryFilter: libraryFilter,
             page: (parent, start, token) => connections.itemPage(
               id,
               parentId: parent,
