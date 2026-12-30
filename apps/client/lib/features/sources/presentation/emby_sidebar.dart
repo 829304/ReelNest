@@ -5,9 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../domain/source_media_type.dart';
+import '../../home/application/home_source.dart';
 import '../../music/application/emby_music_providers.dart';
 import '../../../shell/sidebar_components.dart';
 import '../../../ui/theme/app_palette.dart';
+import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../application/emby_library_providers.dart';
 import '../application/source_providers.dart';
@@ -87,15 +90,39 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
   Future<void> _showSourceMenu(MediaSource source, Offset position) async {
     final choice = await showMenu<String>(
       context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
-      items: const [PopupMenuItem(value: 'rename', child: Text('重命名'))],
+      position: contextMenuPosition(context, position),
+      requestFocus: true,
+      items: [
+        for (final section in EmbyVideoSection.values)
+          appContextItem(
+            value: section.name,
+            label: section.label,
+            icon: switch (section) {
+              EmbyVideoSection.favorites => Icons.favorite_border_rounded,
+              EmbyVideoSection.watchlist => Icons.bookmark_outline_rounded,
+              EmbyVideoSection.videos => Icons.video_library_outlined,
+            },
+          ),
+        const PopupMenuDivider(),
+        appContextItem(
+          value: 'rename',
+          label: '重命名',
+          icon: Icons.edit_outlined,
+        ),
+      ],
     );
-    if (choice == 'rename' && mounted) await _rename(source);
+    if (!mounted || choice == null) return;
+    if (choice == 'rename') {
+      await _rename(source);
+      return;
+    }
+    context.go(
+      embyVideoLocation((
+        sourceId: source.id,
+        section: EmbyVideoSection.values.byName(choice),
+        libraryId: null,
+      )),
+    );
   }
 
   @override
@@ -110,10 +137,45 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
       ),
       data: (values) => Column(
         children: [
-          for (final source in values.where((s) => s.kind.isRemoteVideoSource))
-            _group(source),
+          for (final source in values.where(isHomeSource))
+            if (source.kind.isRemoteVideoSource)
+              _group(source)
+            else
+              _directory(source),
         ],
       ),
+    );
+  }
+
+  Widget _directory(MediaSource source) {
+    final path = Uri(pathSegments: ['', 'sources', source.id]).toString();
+    final expanded = !_collapsed.contains(source.id);
+    final music = source.mediaType == SourceMediaType.music;
+    return Column(
+      children: [
+        AppSidebarGroupHeader(
+          key: ValueKey('sidebar-source-${source.id}'),
+          label: source.name,
+          expanded: expanded,
+          leading: const Icon(Icons.folder_outlined),
+          onTap: _ready ? () => _toggle(source.id) : null,
+        ),
+        if (expanded)
+          AppSidebarRow(
+            key: ValueKey('sidebar-directory-${source.id}'),
+            label: music
+                ? '音乐'
+                : source.mediaType == SourceMediaType.auto
+                ? '全部视频'
+                : source.mediaType.label,
+            leading: Icon(
+              music ? Icons.music_note_outlined : Icons.video_library_outlined,
+            ),
+            indented: true,
+            selected: GoRouterState.of(context).uri.path == path,
+            onTap: () => context.go(music ? '$path?section=albums' : path),
+          ),
+      ],
     );
   }
 
@@ -125,25 +187,22 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
     final rows =
         <({String label, IconData icon, EmbyVideoDestination destination})>[];
     final selected = source.options.selectedEmbyLibraryIDs;
-    final libraries =
-        (catalog.value ?? [])
-            .where(
-              (view) =>
-                  (selected.isEmpty || selected.contains(view.id)) &&
-                  view.collectionType?.toLowerCase() != 'music' &&
-                  view.collectionType?.toLowerCase() != 'photos',
-            )
-            .toList()
-          ..sort((a, b) => libraryTitleCompare(a.name, b.name));
-    {
+    final libraries = (catalog.value ?? [])
+        .where(
+          (view) =>
+              (selected.isEmpty || selected.contains(view.id)) &&
+              view.collectionType?.toLowerCase() != 'music' &&
+              view.collectionType?.toLowerCase() != 'photos',
+        )
+        .toList();
+    if (libraries.isEmpty) {
       for (final section in EmbyVideoSection.values) {
         final destination = (
           sourceId: source.id,
           section: section,
           libraryId: null as String?,
         );
-        if ((sections.value?.contains(section) ?? false) ||
-            (section == EmbyVideoSection.videos && libraries.isNotEmpty)) {
+        if (sections.value?.contains(section) ?? false) {
           rows.add((
             label: section.label,
             icon: switch (section) {
@@ -155,17 +214,19 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
           ));
         }
       }
-      for (final view in libraries) {
-        rows.add((
-          label: view.name,
-          icon: Icons.video_library_outlined,
-          destination: (
-            sourceId: source.id,
-            section: EmbyVideoSection.videos,
-            libraryId: view.id,
-          ),
-        ));
-      }
+    }
+    for (final view in libraries) {
+      rows.add((
+        label: view.name,
+        icon: view.collectionType?.toLowerCase() == 'tvshows'
+            ? Icons.tv_outlined
+            : Icons.movie_outlined,
+        destination: (
+          sourceId: source.id,
+          section: EmbyVideoSection.videos,
+          libraryId: view.id,
+        ),
+      ));
     }
     final uri = GoRouterState.of(context).uri;
     final sourceSelected =
@@ -182,6 +243,7 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
       child: Column(
         children: [
           AppSidebarGroupHeader(
+            key: ValueKey('sidebar-source-${source.id}'),
             label: source.name,
             expanded: expanded,
             count: catalog.hasValue && sections.hasValue
@@ -213,6 +275,18 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
                   ref.invalidate(embyMusicAvailableProvider(source.id));
                 },
               ),
+            for (final row in rows)
+              _row(
+                row.label,
+                row.icon,
+                row.destination,
+                sourceSelected &&
+                    uri.pathSegments.length == 2 &&
+                    uri.queryParameters['library'] ==
+                        row.destination.libraryId &&
+                    (uri.queryParameters['section'] ?? 'videos') ==
+                        row.destination.section.name,
+              ),
             if (hasMusic)
               AppSidebarRow(
                 key: ValueKey('emby-sidebar-${source.id}-music'),
@@ -225,21 +299,11 @@ class _EmbySidebarState extends ConsumerState<EmbySidebar> {
                   color: context.appPalette.secondary,
                 ),
                 onTap: () => context.go(
-                  Uri(pathSegments: ['', 'sources', source.id, 'music'])
-                      .toString(),
+                  Uri(
+                    pathSegments: ['', 'sources', source.id, 'music'],
+                    queryParameters: const {'section': 'albums'},
+                  ).toString(),
                 ),
-              ),
-            for (final row in rows)
-              _row(
-                row.label,
-                row.icon,
-                row.destination,
-                sourceSelected &&
-                    uri.pathSegments.length == 2 &&
-                    uri.queryParameters['library'] ==
-                        row.destination.libraryId &&
-                    (uri.queryParameters['section'] ?? 'videos') ==
-                        row.destination.section.name,
               ),
           ],
         ],

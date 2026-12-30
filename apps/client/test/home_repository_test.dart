@@ -20,6 +20,7 @@ import 'package:reelnest/features/sources/data/url_video_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 
 import 'support/test_database.dart';
+import 'support/query_counter.dart';
 
 void main() {
   late SourceRepository sources;
@@ -119,6 +120,102 @@ void main() {
   List<String> ids(HomeVideoPage page) =>
       page.items.map((v) => v.item.identity.localId).toList();
 
+  test('concurrent home sections share classification only within the same source and request', () async {
+    final counter = QueryCounter();
+    final repo = SourceRepository(
+      database: memoryLibraryDatabase(interceptor: counter),
+      adapters: {},
+    );
+    addTearDown(repo.close);
+    final board = HomeRepository(repo);
+    for (final id in ['one', 'two']) {
+      await repo.add(
+        sourceId: id,
+        kind: MediaSourceKind.emby,
+        name: id,
+        location: 'emby://fixture/$id',
+      );
+    }
+    counter.reads.clear();
+    int configs() =>
+        counter.reads.where((r) => r.sql.contains('0 AS item_count')).length;
+    int scans() => counter.reads
+        .where((r) => r.sql.contains('AS classification_key'))
+        .length;
+    await Future.wait([
+      board.stats('one', .9),
+      board.libraryPreviews('one'),
+      board.recommendationCandidates('one'),
+      board.page('one', HomeCollection.recentSeries),
+      board.page('one', HomeCollection.continueWatching),
+      board.page('two', HomeCollection.recentSeries),
+    ]);
+    expect(configs(), 2);
+    expect(scans(), 2);
+    await board.page('one', HomeCollection.recentSeries);
+    expect(configs(), 3);
+    expect(scans(), 3);
+  });
+
+  test('desktop rows isolate libraries and order by addition independently of playback', () async {
+    await seed(
+      remote,
+      'show',
+      library: 'series',
+      type: 'tvShow',
+      series: true,
+      date: 6000,
+    );
+    await seed(
+      remote,
+      'ep',
+      library: 'series',
+      parent: 'show',
+      type: 'episode',
+      date: 7000,
+      position: 3000,
+    );
+    for (var i = 0; i < 16; i++) {
+      await seed(remote, 'movie-$i', date: 1000 + i);
+    }
+    await seed(remote, 'excluded', library: 'other', date: 10000);
+    await seed(remote, 'audio', type: 'music', date: 12000);
+    await seed(local, 'elsewhere', date: 20000);
+    await sources.updateSettings(
+      remote.id,
+      options: SourceOptions(selectedEmbyLibraryIDs: ['movies', 'series']),
+    );
+    await sources.database.customStatement(
+      "UPDATE media SET modified=90000 WHERE local_id='movie-0'",
+    );
+    final previews = await home.libraryPreviews(remote.id);
+    expect(previews.keys, unorderedEquals(['movies', 'series']));
+    expect(
+      previews['movies']!.map((v) => v.item.title),
+      List.generate(12, (n) => 'movie-${15 - n}'),
+    );
+    expect(previews['series']!.single.item.title, 'show');
+    final first = await home.page(
+      remote.id,
+      HomeCollection.recentlyAdded,
+      limit: 2,
+    );
+    expect(ids(first), ['show', 'movie-15']);
+    expect(
+      ids(
+        await home.page(
+          remote.id,
+          HomeCollection.recentlyAdded,
+          offset: first.nextOffset,
+          limit: 1,
+        ),
+      ),
+      ['movie-14'],
+    );
+    expect(ids(await home.page(remote.id, HomeCollection.recentlyPlayed)), [
+      'ep',
+    ]);
+  });
   test(
     'mixed home uses local metadata for recommendations, search and page cards',
     () async {

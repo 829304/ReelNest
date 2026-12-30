@@ -25,7 +25,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [项目边界与一致性要求](PROJECT_SCOPE.zh-CN.md) | 权威范围、三桌面端、功能/UI 一致性及数据库原则 |
+| [项目边界与一致性要求](PROJECT_SCOPE.zh-CN.md) | 产品范围、功能一致性及数据库原则 |
+| [桌面界面设计规范](design/DESKTOP_UI.zh-CN.md) | Apple 与 VidHub 设计方向、iOS 暖色主题、导航、关键页面和 U0 样稿 |
 | [照片范围决定](modules/system/PHOTO_SCOPE_DECISION.zh-CN.md) | 已移出产品和验收的范围与数据保留要求 |
 | [文档维护规范](DOCUMENTATION_GUIDE.zh-CN.md) | 文档类型、状态、验证等级、更新与归档规则 |
 | [模块规格模板](templates/MODULE_SPEC_TEMPLATE.zh-CN.md) | 新模块或重大补齐使用的统一规格模板 |

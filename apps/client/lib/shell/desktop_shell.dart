@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -15,9 +16,9 @@ import '../features/vault/application/vault_controller.dart';
 import '../features/vault/presentation/vault_page.dart';
 import '../ui/theme/app_palette.dart';
 import '../ui/theme/design_tokens.dart';
-import '../ui/widgets/source_icons.dart';
+import '../features/home/domain/home_snapshot.dart';
 import '../ui/widgets/app_feedback.dart';
-import 'destinations.dart';
+import 'desktop_toolbar.dart';
 import 'sidebar_components.dart';
 import 'sidebar_status_card.dart';
 
@@ -53,6 +54,7 @@ class _DesktopShellState extends State<DesktopShell> {
   @override
   void dispose() {
     _revealSidebarFocusNode.dispose();
+    _searchFocus.dispose();
     _sidebarScrollController.dispose();
     super.dispose();
   }
@@ -65,209 +67,333 @@ class _DesktopShellState extends State<DesktopShell> {
     });
   }
 
-  void _setSidebarVisible(bool visible) {
-    if (_sidebarVisible == visible) return;
-    setState(() => _sidebarVisible = visible);
-    if (!visible) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _revealSidebarFocusNode.requestFocus();
-      });
-    }
-  }
+  final _searchFocus = FocusNode(debugLabel: 'desktop-search');
+  Uri? _openedAt;
+  bool _more = false;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => _layout(context, constraints.maxWidth),
+  );
+
+  Widget _layout(BuildContext context, double width) {
     final palette = context.appPalette;
     final uri = GoRouterState.of(context).uri;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return Scaffold(
-      backgroundColor: palette.page,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Row(
-              children: [
-                AnimatedSize(
-                  duration: reduceMotion
-                      ? Duration.zero
-                      : DesignTokens.sidebarMotion,
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.centerLeft,
-                  clipBehavior: Clip.hardEdge,
-                  child: Visibility(
-                    visible: _sidebarVisible,
-                    maintainState: true,
-                    maintainAnimation: true,
-                    maintainSemantics: false,
-                    child: SizedBox(
-                      key: const ValueKey('desktop-sidebar'),
-                      width: _sidebarWidth,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [palette.sidebarTop, palette.sidebarBottom],
-                          ),
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: AppSidebarHoverRegion(
-                            child: FocusTraversalGroup(
-                              policy: ReadingOrderTraversalPolicy(),
-                              child: Column(
-                                children: [
-                                  Expanded(
-                                    child: ListView(
-                                      controller: _sidebarScrollController,
-                                      key: const PageStorageKey<String>(
-                                        'desktop-sidebar-scroll',
-                                      ),
-                                      padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        0,
-                                        14,
-                                        0,
-                                      ),
-                                      children: [
-                                        _BrandHeader(
-                                          onOpenFile: widget.onOpenFile,
-                                          onOpenStream: widget.onOpenStream,
-                                          onHideSidebar: () =>
-                                              _setSidebarVisible(false),
-                                        ),
-                                        const AppSidebarSectionHeader('媒体库'),
-                                        AppSidebarRow(
-                                          key: const ValueKey('nav-首页'),
-                                          label: appDestinations[0].label,
-                                          leading: Icon(
-                                            appDestinations[0].icon,
-                                          ),
-                                          selected: widget.selectedIndex == 0,
-                                          onTap: () => widget.onSelected(0),
-                                        ),
-                                        const PublicVideoSidebar(),
-                                        Consumer(
-                                          builder: (context, ref, _) {
-                                            final vault = ref
-                                                .watch(vaultProvider)
-                                                .asData
-                                                ?.value;
-                                            final privateSources = ref
-                                                .watch(sidebarSourcesProvider)
-                                                .value
-                                                ?.where(
-                                                  (source) =>
-                                                      source.mediaType ==
-                                                      SourceMediaType
-                                                          .privateCollection,
-                                                );
-                                            final path = uri.pathSegments;
-                                            final sourceId =
-                                                path.length >= 2 &&
-                                                    path.first == 'sources' &&
-                                                    path[1] != 'vault'
-                                                ? path[1]
-                                                : null;
-                                            final selected =
-                                                uri.path == vaultPath ||
-                                                (sourceId != null &&
-                                                    privateSources?.any(
-                                                          (source) =>
-                                                              source.id ==
-                                                              sourceId,
-                                                        ) ==
-                                                        true);
-                                            return AppSidebarRow(
-                                              key: const ValueKey('nav-保险库'),
-                                              label: vault?.name ?? '保险库',
-                                              leading: Icon(
-                                                vault?.unlocked == true
-                                                    ? Icons.lock_open
-                                                    : Icons.lock_outline,
-                                              ),
-                                              selected: selected,
-                                              onTap: () =>
-                                                  context.go(vaultPath),
-                                            );
-                                          },
-                                        ),
-                                        _MusicSidebarGroup(
-                                          expanded: _musicExpanded,
-                                          path: uri.path,
-                                          onToggle: () => setState(
-                                            () => _musicExpanded =
-                                                !_musicExpanded,
-                                          ),
-                                        ),
-                                        const EmbySidebar(),
-                                        const SizedBox(height: 4),
-                                      ],
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const AppSidebarSectionHeader('管理'),
-                                        for (
-                                          var index = 1;
-                                          index < appDestinations.length;
-                                          index++
-                                        )
-                                          if (index != 2)
-                                            AppSidebarRow(
-                                              key: ValueKey(
-                                                'nav-${appDestinations[index].label}',
-                                              ),
-                                              label:
-                                                  appDestinations[index].label,
-                                              leading: _destinationIcon(index),
-                                              selected:
-                                                  widget.selectedIndex ==
-                                                      index &&
-                                                  (index != 1 ||
-                                                      uri.path == '/sources'),
-                                              onTap: () =>
-                                                  widget.onSelected(index),
-                                            ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SidebarStatusCard(),
-                                ],
+    final narrow = width <= DesignTokens.sidebarBreakpoint;
+    if (!narrow || _openedAt != uri) _openedAt = null;
+    final visible = narrow ? _openedAt != null : _sidebarVisible;
+    void toggle() {
+      setState(() {
+        if (narrow) {
+          _openedAt = visible ? null : uri;
+        } else {
+          _sidebarVisible = !visible;
+        }
+      });
+      _revealSidebarFocusNode.requestFocus();
+    }
+
+    Widget nav(
+      String label,
+      IconData icon,
+      String path, {
+      int? branch,
+      String? key,
+    }) {
+      final selected = uri.toString() == path;
+      void open() {
+        if (branch != null) {
+          widget.onSelected(branch);
+        } else {
+          context.go(path);
+        }
+      }
+
+      return AppSidebarRow(
+        key: ValueKey('nav-${key ?? label}'),
+        label: label,
+        leading: Icon(icon),
+        selected: selected,
+        onTap: open,
+      );
+    }
+
+    final links = [
+      ('最近', Icons.history, HomeCollection.recentlyPlayed),
+      ('收藏', Icons.favorite_border, HomeCollection.favorites),
+      ('想看', Icons.bookmark_outline, HomeCollection.watchlist),
+    ];
+    String global(HomeCollection c) =>
+        '/home/collection/${c.name}?scope=global';
+    final logo = ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Image.asset(
+        'assets/branding/reelnest_logo.png',
+        width: 38,
+        height: 38,
+        key: const ValueKey('reelnest-brand-logo'),
+        semanticLabel: 'ReelNest',
+      ),
+    );
+    final sidebar = ColoredBox(
+      color: palette.sidebarTop,
+      child: AppSidebarHoverRegion(
+        child: FocusTraversalGroup(
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  key: const PageStorageKey<String>('desktop-sidebar-scroll'),
+                  controller: _sidebarScrollController,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 24, 0, 24),
+                      child: Row(
+                        children: [
+                          logo,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'ReelNest',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 20,
+                                letterSpacing: -.7,
+                                color: palette.title,
                               ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
-                  ),
+                    nav('首页', Icons.home_outlined, '/', branch: 0),
+                    for (final item in links)
+                      nav(item.$1, item.$2, global(item.$3)),
+                    const AppSidebarSectionHeader('媒体库'),
+                    const EmbySidebar(),
+                    const AppSidebarSectionHeader('合集'),
+                    const PublicVideoSidebar(collectionsOnly: true),
+                    AppSidebarGroupHeader(
+                      label: '更多',
+                      leading: const Icon(Icons.more_horiz),
+                      expanded: _more,
+                      onTap: () => setState(() => _more = !_more),
+                    ),
+                    if (_more) ...[
+                      const PublicVideoSidebar(),
+                      _MusicSidebarGroup(
+                        expanded: _musicExpanded,
+                        path: uri.path,
+                        onToggle: () =>
+                            setState(() => _musicExpanded = !_musicExpanded),
+                      ),
+                    ],
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final vault = ref.watch(vaultProvider).asData?.value;
+                        final privateSources = ref
+                            .watch(sidebarSourcesProvider)
+                            .value
+                            ?.where(
+                              (source) =>
+                                  source.mediaType ==
+                                  SourceMediaType.privateCollection,
+                            );
+                        final path = uri.pathSegments;
+                        final sourceId =
+                            path.length >= 2 &&
+                                path.first == 'sources' &&
+                                path[1] != 'vault'
+                            ? path[1]
+                            : null;
+                        final selected =
+                            uri.path == vaultPath ||
+                            (sourceId != null &&
+                                privateSources?.any(
+                                      (source) => source.id == sourceId,
+                                    ) ==
+                                    true);
+                        return AppSidebarRow(
+                          key: const ValueKey('nav-保险库'),
+                          label: vault?.name ?? '保险库',
+                          leading: Icon(
+                            vault?.unlocked == true
+                                ? Icons.lock_open
+                                : Icons.lock_outline,
+                          ),
+                          selected: selected,
+                          onTap: () => context.go(vaultPath),
+                        );
+                      },
+                    ),
+                  ],
                 ),
-                if (_sidebarVisible)
-                  MouseRegion(
-                    cursor: SystemMouseCursors.resizeColumn,
-                    child: GestureDetector(
-                      key: const ValueKey('desktop-sidebar-resizer'),
-                      behavior: HitTestBehavior.opaque,
-                      onHorizontalDragUpdate: (details) =>
-                          _resizeSidebar(details.delta.dx),
-                      child: SizedBox(
-                        width: 5,
-                        child: Center(
-                          child: VerticalDivider(
-                            width: 1,
-                            thickness: .8,
-                            color: palette.border,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(
+                  children: [
+                    nav(
+                      '来源管理',
+                      Icons.dns_outlined,
+                      '/sources',
+                      branch: 1,
+                      key: '媒体源',
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: nav(
+                            '任务中心',
+                            Icons.fact_check_outlined,
+                            '/health/tasks',
                           ),
                         ),
+                        IconButton(
+                          key: const ValueKey('nav-仪表盘'),
+                          tooltip: '仪表盘',
+                          icon: const Icon(Icons.dashboard_outlined, size: 18),
+                          isSelected: uri.path == '/health',
+                          onPressed: () => widget.onSelected(3),
+                        ),
+                      ],
+                    ),
+                    nav('设置', Icons.settings_outlined, '/settings', branch: 4),
+                  ],
+                ),
+              ),
+              const SidebarStatusCard(),
+            ],
+          ),
+        ),
+      ),
+    );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+            _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _searchFocus.requestFocus,
+        if (narrow && visible)
+          const SingleActivator(LogicalKeyboardKey.escape): toggle,
+      },
+      child: Scaffold(
+        backgroundColor: palette.page,
+        body: SafeArea(
+          child: Row(
+            children: [
+              AnimatedSize(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : DesignTokens.sidebarMotion,
+                alignment: Alignment.centerLeft,
+                curve: Curves.easeOutCubic,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Visibility(
+                      visible: visible,
+                      maintainState: true,
+                      child: SizedBox(
+                        key: const ValueKey('desktop-sidebar'),
+                        width: _sidebarWidth,
+                        child: sidebar,
                       ),
                     ),
+                    if (!visible)
+                      Container(
+                        key: const ValueKey('desktop-rail'),
+                        width: DesignTokens.sidebarRail,
+                        color: palette.sidebarTop,
+                        child: ListView(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          children: [
+                            Center(child: logo),
+                            const SizedBox(height: 22),
+                            IconButton(
+                              key: const ValueKey('nav-首页'),
+                              tooltip: '首页',
+                              isSelected: uri.path == '/',
+                              onPressed: () => widget.onSelected(0),
+                              icon: const Icon(Icons.home_outlined),
+                            ),
+                            for (final item in links)
+                              IconButton(
+                                tooltip: item.$1,
+                                onPressed: () => context.go(global(item.$3)),
+                                icon: Icon(item.$2),
+                              ),
+                            IconButton(
+                              tooltip: '展开媒体库',
+                              onPressed: toggle,
+                              icon: const Icon(Icons.video_library_outlined),
+                            ),
+                            IconButton(
+                              key: const ValueKey('nav-媒体源'),
+                              tooltip: '来源管理',
+                              onPressed: () => widget.onSelected(1),
+                              icon: const Icon(Icons.dns_outlined),
+                            ),
+                            IconButton(
+                              key: const ValueKey('nav-任务中心'),
+                              tooltip: '任务中心',
+                              onPressed: () => context.go('/health/tasks'),
+                              icon: const Icon(Icons.fact_check_outlined),
+                            ),
+                            IconButton(
+                              key: const ValueKey('nav-仪表盘'),
+                              tooltip: '仪表盘',
+                              onPressed: () => widget.onSelected(3),
+                              icon: const Icon(Icons.dashboard_outlined),
+                            ),
+                            IconButton(
+                              key: const ValueKey('nav-设置'),
+                              tooltip: '设置',
+                              onPressed: () => widget.onSelected(4),
+                              icon: const Icon(Icons.settings_outlined),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              MouseRegion(
+                cursor: visible
+                    ? SystemMouseCursors.resizeColumn
+                    : MouseCursor.defer,
+                child: GestureDetector(
+                  key: const ValueKey('desktop-sidebar-resizer'),
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragUpdate: visible
+                      ? (d) => _resizeSidebar(d.delta.dx)
+                      : null,
+                  child: VerticalDivider(
+                    width: visible ? 5 : 1,
+                    thickness: .8,
+                    color: palette.border,
                   ),
-                Expanded(
+                ),
+              ),
+              Expanded(
+                child: DesktopToolbar(
+                  searchFocus: _searchFocus,
+                  toggle: IconButton(
+                    key: ValueKey(
+                      visible ? 'sidebar-toggle-hide' : 'sidebar-toggle-show',
+                    ),
+                    tooltip: visible ? '收起侧边栏' : '显示侧边栏',
+                    focusNode: _revealSidebarFocusNode,
+                    onPressed: toggle,
+                    icon: const Icon(Icons.view_sidebar_outlined, size: 19),
+                  ),
+                  menu: TransientPlaybackMenuButton(
+                    onOpenFile: widget.onOpenFile,
+                    onOpenStream: widget.onOpenStream,
+                  ),
                   child: Stack(
                     children: [
                       Positioned.fill(
@@ -287,45 +413,13 @@ class _DesktopShellState extends State<DesktopShell> {
                     ],
                   ),
                 ),
-              ],
-            ),
-            if (!_sidebarVisible)
-              Positioned(
-                left: 12,
-                top: 12,
-                child: Tooltip(
-                  message: '显示侧边栏',
-                  child: IconButton(
-                    key: const ValueKey('sidebar-toggle-show'),
-                    focusNode: _revealSidebarFocusNode,
-                    onPressed: () => _setSidebarVisible(true),
-                    icon: const Icon(Icons.view_sidebar_outlined, size: 19),
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size.square(36),
-                      maximumSize: const Size.square(36),
-                      foregroundColor: palette.secondary,
-                      backgroundColor: palette.surface.withValues(alpha: .92),
-                      side: BorderSide(
-                        color: palette.border.withValues(alpha: .82),
-                        width: .8,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                    ),
-                  ),
-                ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
-
-  Widget _destinationIcon(int index) => switch (appDestinations[index].label) {
-    '仪表盘' => const SourceLineIcon(SourceGlyph.dashboard, size: 18),
-    _ => Icon(appDestinations[index].icon),
-  };
 }
 
 class _MusicSidebarGroup extends ConsumerWidget {
@@ -400,99 +494,6 @@ class _MusicSidebarGroup extends ConsumerWidget {
             onTap: () => context.go('/music/playlists'),
           ),
       ],
-    );
-  }
-}
-
-class _BrandHeader extends StatelessWidget {
-  const _BrandHeader({
-    required this.onOpenFile,
-    required this.onOpenStream,
-    required this.onHideSidebar,
-  });
-
-  final VoidCallback onOpenFile;
-  final VoidCallback onOpenStream;
-  final VoidCallback onHideSidebar;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.appPalette;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 18, 8, 14),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 38,
-            height: 38,
-            child: Image.asset(
-              'assets/branding/reelnest_logo.png',
-              key: const ValueKey('reelnest-brand-logo'),
-              fit: BoxFit.contain,
-              filterQuality: FilterQuality.high,
-              semanticLabel: 'ReelNest',
-            ),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ReelNest',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.title,
-                    fontSize: 16,
-                    height: 1.15,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '家庭影音库',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.subtle,
-                    fontSize: DesignTokens.caption,
-                    height: 1.15,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 7),
-          Tooltip(
-            message: '隐藏侧边栏',
-            child: IconButton(
-              key: const ValueKey('sidebar-toggle-hide'),
-              onPressed: onHideSidebar,
-              icon: const Icon(Icons.view_sidebar_outlined, size: 18),
-              style: IconButton.styleFrom(
-                minimumSize: const Size.square(34),
-                maximumSize: const Size.square(34),
-                padding: EdgeInsets.zero,
-                foregroundColor: palette.secondary,
-                backgroundColor: Colors.transparent,
-                hoverColor: palette.hoverFill,
-                focusColor: palette.hoverFill,
-                side: BorderSide(color: palette.border.withValues(alpha: .72)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(11),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 5),
-          TransientPlaybackMenuButton(
-            onOpenFile: onOpenFile,
-            onOpenStream: onOpenStream,
-          ),
-        ],
-      ),
     );
   }
 }

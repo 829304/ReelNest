@@ -14,6 +14,7 @@ class VideoLibraryPageHeader extends StatelessWidget {
     required this.subtitle,
     required this.actions,
     this.leading,
+    this.browse = false,
     super.key,
   });
 
@@ -21,6 +22,7 @@ class VideoLibraryPageHeader extends StatelessWidget {
   final String subtitle;
   final Widget actions;
   final Widget? leading;
+  final bool browse;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -31,19 +33,22 @@ class VideoLibraryPageHeader extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final titleCluster = ConstrainedBox(
-          constraints: BoxConstraints(minHeight: leading == null ? 68 : 82),
+          constraints: BoxConstraints(
+            minHeight: leading == null ? (browse ? 50 : 68) : 82,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              SizedBox(
-                width: leading == null ? 62 : 84,
-                height: leading == null ? 68 : 82,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: leading ?? const VideoLibraryTitleIcon(),
+              if (!browse || leading != null)
+                SizedBox(
+                  width: leading == null ? 62 : 84,
+                  height: leading == null ? 68 : 82,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: leading ?? const VideoLibraryTitleIcon(),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
+              if (!browse || leading != null) const SizedBox(width: 8),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 1),
@@ -55,10 +60,12 @@ class VideoLibraryPageHeader extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: DesignTokens.largeTitle,
+                        style: TextStyle(
+                          fontSize: browse ? 25 : DesignTokens.largeTitle,
                           height: 1.08,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: browse
+                              ? FontWeight.w700
+                              : FontWeight.w900,
                           letterSpacing: -.6,
                         ),
                       ),
@@ -82,7 +89,7 @@ class VideoLibraryPageHeader extends StatelessWidget {
           ),
         );
         final scaled = MediaQuery.textScalerOf(context).scale(13) > 19.5;
-        if (constraints.maxWidth < 720 || scaled) {
+        if (constraints.maxWidth < (browse ? 920 : 720) || scaled) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

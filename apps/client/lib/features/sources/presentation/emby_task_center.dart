@@ -1,3 +1,5 @@
+import '../../home/application/home_source.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -42,7 +44,7 @@ Color _taskStateTint(BuildContext context, String state, bool active) {
     return Color(dark ? 0xFF67E19A : 0xFF1F9D57);
   }
   return active
-      ? Color(dark ? 0xFF87D0F4 : 0xFF2E90FA)
+      ? Theme.of(context).colorScheme.primary
       : Theme.of(context).colorScheme.onSurfaceVariant;
 }
 
@@ -104,7 +106,66 @@ class EmbyTaskCenterPage extends ConsumerStatefulWidget {
   ConsumerState<EmbyTaskCenterPage> createState() => _EmbyTaskCenterPageState();
 }
 
+enum _Filter {
+  all('全部'),
+  active('进行中'),
+  paused('已暂停'),
+  failed('失败'),
+  done('已完成'),
+  stopped('已取消 / 中断');
+
+  const _Filter(this.label);
+  final String label;
+}
+
 class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
+  _Filter _filter = _Filter.all;
+  bool _downloads = false;
+  bool _matches(_Filter value) => _filter == _Filter.all || _filter == value;
+  Widget _filters() => Padding(
+    padding: const EdgeInsets.only(bottom: 18),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final downloads in [false, true])
+              ChoiceChip(
+                showCheckmark: false,
+                label: Text(downloads ? '下载管理' : '全部任务'),
+                selected: _downloads == downloads,
+                onSelected: (_) => setState(() {
+                  _downloads = downloads;
+                  _filter = _Filter.all;
+                }),
+              ),
+            TextButton.icon(
+              onPressed: () => context.go('/health'),
+              icon: const Icon(Icons.monitor_heart_outlined),
+              label: const Text('片库健康'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final f in _Filter.values)
+              ChoiceChip(
+                key: ValueKey('task-filter-${f.name}'),
+                label: Text(f.label),
+                selected: _filter == f,
+                showCheckmark: false,
+                onSelected: (_) => setState(() => _filter = f),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+
   String? _error;
   String? _retryingCleanupId;
   String? _retryingSpaceCleanupId;
@@ -230,16 +291,73 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                     (cacheTaskActive(b) ? 1 : 0) - (cacheTaskActive(a) ? 1 : 0);
                 return priority == 0 ? 0 : priority;
               });
+
+            final visibleScans = scans.entries
+                .where(
+                  (e) =>
+                      !_downloads &&
+                      _matches(
+                        e.value.busy
+                            ? _Filter.active
+                            : e.value.failed
+                            ? _Filter.failed
+                            : e.value.cancelled
+                            ? _Filter.stopped
+                            : _Filter.done,
+                      ),
+                )
+                .toList();
+            final visibleMarkers = sortedMarkers
+                .where(
+                  (t) =>
+                      !_downloads &&
+                      _matches(switch (t.state) {
+                        MarkerAnalysisState.failed => _Filter.failed,
+                        MarkerAnalysisState.cancelled => _Filter.stopped,
+                        MarkerAnalysisState.completed => _Filter.done,
+                        _ => _Filter.active,
+                      }),
+                )
+                .toList();
+            final visibleMaintenance = maintenanceTasks
+                .where(
+                  (t) =>
+                      !_downloads &&
+                      _matches(switch (t.status) {
+                        LibraryMaintenanceStatus.failed => _Filter.failed,
+                        LibraryMaintenanceStatus.completed => _Filter.done,
+                        LibraryMaintenanceStatus.running => _Filter.active,
+                        _ => _Filter.stopped,
+                      }),
+                )
+                .toList();
+            final visibleCache = sorted
+                .where(
+                  (t) => _matches(switch (t.state) {
+                    VideoCacheTaskState.failed => _Filter.failed,
+                    VideoCacheTaskState.paused => _Filter.paused,
+                    VideoCacheTaskState.complete => _Filter.done,
+                    VideoCacheTaskState.cancelled => _Filter.stopped,
+                    _ => _Filter.active,
+                  }),
+                )
+                .toList();
             final total =
-                tasks.length +
-                scans.length +
-                markerTasks.length +
-                maintenanceTasks.length;
+                visibleScans.length +
+                visibleMarkers.length +
+                visibleMaintenance.length +
+                visibleCache.length;
             final activeCount =
-                tasks.values.where(cacheTaskActive).length +
-                scans.values.where((scan) => scan.busy).length +
-                markerTasks.where((task) => task.active).length +
-                maintenanceTasks.where((task) => task.active).length;
+                visibleScans.where((e) => e.value.busy).length +
+                visibleMarkers.where((t) => t.active).length +
+                visibleMaintenance.where((t) => t.active).length +
+                visibleCache
+                    .where(
+                      (t) =>
+                          cacheTaskActive(t) &&
+                          t.state != VideoCacheTaskState.paused,
+                    )
+                    .length;
             final busyScanIds = scans.entries
                 .where((entry) => entry.value.busy)
                 .map((entry) => entry.key)
@@ -252,49 +370,55 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                 title: '任务中心',
                 subtitle: '查看扫描、文件更新和服务同步进度。',
                 icon: const _TaskCenterIcon(),
-                actions: [
-                  if (busyScanIds.isNotEmpty)
-                    SourceSheetButton(
-                      label: '取消扫描',
-                      icon: const Icon(Icons.stop_circle_outlined, size: 15),
-                      danger: true,
-                      outlined: true,
-                      onPressed: () {
-                        final controller = ref.read(
-                          sourceScansProvider.notifier,
-                        );
-                        for (final id in busyScanIds) {
-                          controller.cancel(id);
-                        }
-                      },
-                    ),
-                  if (tasks.values.any((t) => !cacheTaskActive(t)) ||
-                      scans.values.any((s) => !s.busy) ||
-                      markerTasks.any((task) => !task.active) ||
-                      maintenanceTasks.any((task) => !task.active))
-                    SourceSheetButton(
-                      label: '清除记录',
-                      danger: true,
-                      outlined: true,
-                      onPressed: () {
-                        final maintenanceController = ref.read(
-                          libraryMaintenanceProvider,
-                        );
-                        unawaited(
-                          _run(() async {
-                            cache.clearFinished();
-                            ref
-                                .read(sourceScansProvider.notifier)
-                                .clearFinished();
-                            await markerAnalysis.clearFinished();
-                            await maintenanceController.clearFinished();
-                          }),
-                        );
-                      },
-                    ),
-                ],
+                actions: _downloads || _filter != _Filter.all
+                    ? []
+                    : [
+                        if (busyScanIds.isNotEmpty)
+                          SourceSheetButton(
+                            label: '取消扫描',
+                            icon: const Icon(
+                              Icons.stop_circle_outlined,
+                              size: 15,
+                            ),
+                            danger: true,
+                            outlined: true,
+                            onPressed: () {
+                              final controller = ref.read(
+                                sourceScansProvider.notifier,
+                              );
+                              for (final id in busyScanIds) {
+                                controller.cancel(id);
+                              }
+                            },
+                          ),
+                        if (tasks.values.any((t) => !cacheTaskActive(t)) ||
+                            scans.values.any((s) => !s.busy) ||
+                            markerTasks.any((task) => !task.active) ||
+                            maintenanceTasks.any((task) => !task.active))
+                          SourceSheetButton(
+                            label: '清除记录',
+                            danger: true,
+                            outlined: true,
+                            onPressed: () {
+                              final maintenanceController = ref.read(
+                                libraryMaintenanceProvider,
+                              );
+                              unawaited(
+                                _run(() async {
+                                  cache.clearFinished();
+                                  ref
+                                      .read(sourceScansProvider.notifier)
+                                      .clearFinished();
+                                  await markerAnalysis.clearFinished();
+                                  await maintenanceController.clearFinished();
+                                }),
+                              );
+                            },
+                          ),
+                      ],
               ),
               children: [
+                if (usesDesktopShell) _filters(),
                 if (_error != null ||
                     markerAnalysis.historyError != null ||
                     maintenanceState?.historyError != null ||
@@ -320,10 +444,13 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                     icon: Icons.history_rounded,
                     busy: true,
                   )
-                else if (tasks.isEmpty &&
-                    scans.isEmpty &&
-                    markerTasks.isEmpty &&
-                    maintenanceTasks.isEmpty)
+                else if (total == 0 && (_downloads || _filter != _Filter.all))
+                  const DashboardEmptyState(
+                    title: '没有匹配的任务',
+                    message: '尝试其他任务状态。',
+                    icon: Icons.filter_list,
+                  )
+                else if (total == 0)
                   const DashboardEmptyState(
                     title: '暂无后台任务',
                     message: '扫描、同步和缓存任务会在运行时集中展示。',
@@ -337,7 +464,7 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                     badge: '$total 项${activeCount == 0 ? ' · 当前空闲' : ''}',
                   ),
                   for (final active in [true, false]) ...[
-                    for (final entry in scans.entries.where(
+                    for (final entry in visibleScans.where(
                       (e) => e.value.busy == active,
                     ))
                       _TaskRow(
@@ -388,7 +515,7 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                             ),
                         ],
                       ),
-                    for (final task in sortedMarkers.where(
+                    for (final task in visibleMarkers.where(
                       (task) => task.active == active,
                     ))
                       _TaskRow(
@@ -406,7 +533,7 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                           ),
                         ],
                       ),
-                    for (final task in maintenanceTasks.where(
+                    for (final task in visibleMaintenance.where(
                       (task) => task.active == active,
                     ))
                       _TaskRow(
@@ -464,7 +591,7 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                             ),
                         ],
                       ),
-                    for (final task in sorted.where(
+                    for (final task in visibleCache.where(
                       (t) => cacheTaskActive(t) == active,
                     ))
                       _TaskRow(
@@ -520,7 +647,7 @@ class _EmbyTaskCenterPageState extends ConsumerState<EmbyTaskCenterPage> {
                   ],
                 ],
                 const SizedBox(height: 22),
-                const OfflineSubscriptionsSection(),
+                if (_filter == _Filter.all) const OfflineSubscriptionsSection(),
               ],
             );
           },
@@ -641,7 +768,7 @@ class _TaskRow extends StatelessWidget {
               const SizedBox(height: 7),
               SizedBox(
                 height: 5,
-                child: active
+                child: active || (state.contains("暂停") && progress != null)
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: LinearProgressIndicator(

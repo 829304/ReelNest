@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../ui/widgets/visible_rotation.dart';
 import '../../../../ui/theme/source_sheet_palette.dart';
 import '../../../music/application/music_providers.dart';
 import '../../../music/domain/music_library.dart';
@@ -205,35 +206,47 @@ class _RecentMusicRail extends StatefulWidget {
   State<_RecentMusicRail> createState() => _RecentMusicRailState();
 }
 
-class _RecentMusicRailState extends State<_RecentMusicRail> {
+class _RecentMusicRailState extends State<_RecentMusicRail>
+    with WidgetsBindingObserver, VisibleRotation<_RecentMusicRail> {
   static const _cardWidth = 146.0, _gap = 18.0;
   final _scroll = ScrollController();
-  Timer? _timer;
-  bool _hovered = false, _focused = false, _pressed = false;
+  final _edges = ValueNotifier((previous: false, next: true));
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 4800), (_) {
-      final lifecycle = WidgetsBinding.instance.lifecycleState;
-      if (_hovered ||
-          _focused ||
-          _pressed ||
-          (lifecycle != null && lifecycle != AppLifecycleState.resumed) ||
-          !TickerMode.valuesOf(context).enabled ||
-          ModalRoute.of(context)?.isCurrent == false ||
-          MediaQuery.disableAnimationsOf(context) ||
-          !_scroll.hasClients ||
-          _scroll.position.maxScrollExtent <= 0) {
-        return;
-      }
-      final current = _scroll.offset;
-      _move(
-        current >= _scroll.position.maxScrollExtent - .5
-            ? 0
-            : current + _cardWidth + _gap,
-      );
-    });
+    _scroll.addListener(_updateEdges);
+  }
+
+  void _updateEdges() {
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    final position = _scroll.position;
+    _edges.value = (
+      previous: position.extentBefore > .5,
+      next: position.extentAfter > .5,
+    );
+  }
+
+  bool _hovered = false, _focused = false, _pressed = false;
+
+  @override
+  Duration get rotationInterval => const Duration(milliseconds: 4800);
+  @override
+  void advanceRotation() {
+    if (_hovered ||
+        _focused ||
+        _pressed ||
+        !_scroll.hasClients ||
+        !_scroll.position.hasContentDimensions ||
+        _scroll.position.maxScrollExtent <= 0) {
+      return;
+    }
+    final current = _scroll.offset;
+    _move(
+      current >= _scroll.position.maxScrollExtent - .5
+          ? 0
+          : current + _cardWidth + _gap,
+    );
   }
 
   void _move(double offset) {
@@ -253,79 +266,89 @@ class _RecentMusicRailState extends State<_RecentMusicRail> {
 
   @override
   void dispose() {
-    _timer?.cancel();
     _scroll.dispose();
+    _edges.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height:
-        196.0 +
-        (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 1).toDouble() *
-            36,
-    child: Focus(
-      skipTraversal: true,
-      onFocusChange: (value) => _focused = value,
-      child: MouseRegion(
-        onEnter: (_) => _hovered = true,
-        onExit: (_) => _hovered = false,
-        child: Listener(
-          onPointerDown: (_) => _pressed = true,
-          onPointerUp: (_) => _pressed = false,
-          onPointerCancel: (_) => _pressed = false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final behavior = ScrollConfiguration.of(context);
-              final maxOffset =
-                  (_cardWidth + _gap) * widget.tracks.length -
-                  _gap -
-                  constraints.maxWidth;
-              return Stack(
-                children: [
-                  ScrollConfiguration(
-                    behavior: behavior.copyWith(
-                      scrollbars: false,
-                      dragDevices: {
-                        ...behavior.dragDevices,
-                        PointerDeviceKind.mouse,
-                      },
+  Widget build(BuildContext context) {
+    syncRotation(enabled: widget.tracks.length > 1);
+    return SizedBox(
+      height:
+          196.0 +
+          (MediaQuery.textScalerOf(context).scale(1) - 1)
+                  .clamp(0, 1)
+                  .toDouble() *
+              36,
+      child: Focus(
+        skipTraversal: true,
+        onFocusChange: (value) => _focused = value,
+        child: MouseRegion(
+          onEnter: (_) => _hovered = true,
+          onExit: (_) => _hovered = false,
+          child: Listener(
+            onPointerDown: (_) => _pressed = true,
+            onPointerUp: (_) => _pressed = false,
+            onPointerCancel: (_) => _pressed = false,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final behavior = ScrollConfiguration.of(context);
+                final maxOffset =
+                    (_cardWidth + _gap) * widget.tracks.length -
+                    _gap -
+                    constraints.maxWidth;
+                return Stack(
+                  children: [
+                    ScrollConfiguration(
+                      behavior: behavior.copyWith(
+                        scrollbars: false,
+                        dragDevices: {
+                          ...behavior.dragDevices,
+                          PointerDeviceKind.mouse,
+                        },
+                      ),
+                      child: NotificationListener<ScrollMetricsNotification>(
+                        onNotification: (n) {
+                          if (n.depth == 0) _updateEdges();
+                          return false;
+                        },
+                        child: _cards(),
+                      ),
                     ),
-                    child: _cards(),
-                  ),
-                  if (maxOffset > 0)
-                    ListenableBuilder(
-                      listenable: _scroll,
-                      builder: (context, _) {
-                        final offset = _scroll.hasClients ? _scroll.offset : 0;
-                        return Stack(
-                          children: [
-                            if (offset > .5)
-                              _pageControl(
-                                alignment: Alignment.centerLeft,
-                                icon: Icons.chevron_left,
-                                label: '上一页曲目',
-                                direction: -1,
-                              ),
-                            if (offset < maxOffset - .5)
-                              _pageControl(
-                                alignment: Alignment.centerRight,
-                                icon: Icons.chevron_right,
-                                label: '下一页曲目',
-                                direction: 1,
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                ],
-              );
-            },
+                    if (maxOffset > 0)
+                      ValueListenableBuilder(
+                        valueListenable: _edges,
+                        builder: (context, edges, _) {
+                          return Stack(
+                            children: [
+                              if (edges.previous)
+                                _pageControl(
+                                  alignment: Alignment.centerLeft,
+                                  icon: Icons.chevron_left,
+                                  label: '上一页曲目',
+                                  direction: -1,
+                                ),
+                              if (edges.next)
+                                _pageControl(
+                                  alignment: Alignment.centerRight,
+                                  icon: Icons.chevron_right,
+                                  label: '下一页曲目',
+                                  direction: 1,
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _pageControl({
     required Alignment alignment,

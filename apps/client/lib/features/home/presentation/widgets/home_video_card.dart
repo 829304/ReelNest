@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../ui/theme/design_tokens.dart';
 import '../../../sources/data/artwork_image_pipeline.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
 import '../../../playback/application/marker_analysis_providers.dart';
@@ -9,16 +10,24 @@ import '../../../playback/application/playback_providers.dart';
 import '../../../../domain/media.dart';
 import '../../../../domain/media_source.dart';
 import '../../domain/home_snapshot.dart';
+import '../../application/home_source.dart';
 import '../../application/home_actions.dart';
+import '../../application/home_providers.dart';
 import '../../../../ui/theme/source_sheet_palette.dart';
 import '../../../../ui/widgets/app_feedback.dart';
 import '../../../../ui/widgets/context_menu_shortcut.dart';
 
-/// HomeVividPosterCard: 158x236 posters / 236x138 progress cards, radius 18.
+/// Shared portrait and landscape cards for home and collection rails.
 class HomeVideoCard extends ConsumerStatefulWidget {
-  const HomeVideoCard({required this.video, this.progress = false, super.key});
+  const HomeVideoCard({
+    required this.video,
+    this.progress = false,
+    this.stripWidth,
+    super.key,
+  });
   final HomeVideo video;
   final bool progress;
+  final double? stripWidth;
   @override
   ConsumerState<HomeVideoCard> createState() => _HomeVideoCardState();
 }
@@ -26,10 +35,37 @@ class HomeVideoCard extends ConsumerStatefulWidget {
 class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
   bool _hover = false, _focused = false, _busy = false;
   var _menuRequest = 0;
+  late Widget _artwork = _buildArtwork();
+
+  Widget _buildArtwork() {
+    final video = widget.video;
+    final item = video.item;
+    return RepaintBoundary(
+      child: LocalMediaArtwork(
+        source: video.source,
+        item: item,
+        backdrop: widget.progress,
+        minimumDecodeWidth: widget.progress
+            ? homeBackdropDecodeWidth
+            : homePosterDecodeWidth,
+        placeholder: usesDesktopShell
+            ? LocalPosterPlaceholder(
+                title: item.cardTitle,
+                type: item.displayType,
+                showCaption: false,
+              )
+            : _GlyphPlaceholder(video: video, landscape: widget.progress),
+      ),
+    );
+  }
 
   @override
   void didUpdateWidget(covariant HomeVideoCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.video, widget.video) ||
+        oldWidget.progress != widget.progress) {
+      _artwork = _buildArtwork();
+    }
     if (oldWidget.video.item.identity != widget.video.item.identity) {
       _menuRequest++;
     }
@@ -44,14 +80,15 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
   Future<void> _action(String action) async {
     if (_busy) return;
     setState(() => _busy = true);
-    await homeVideoAction(context, ref, widget.video, action);
-    if (mounted) setState(() => _busy = false);
+    try {
+      await homeVideoAction(context, ref, widget.video, action);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _menu([Offset? anchor]) async {
     final video = widget.video;
-    final box = context.findRenderObject()! as RenderBox;
-    final position = anchor ?? box.localToGlobal(box.size.center(Offset.zero));
     if (_busy) return;
     final request = ++_menuRequest;
     final identity = video.item.identity;
@@ -77,16 +114,23 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
         identity != widget.video.item.identity) {
       return;
     }
+    final box = context.findRenderObject() as RenderBox?;
+    if (_busy ||
+        box == null ||
+        !box.attached ||
+        !box.hasSize ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    final position = anchor ?? box.localToGlobal(box.size.center(Offset.zero));
     final action = await showMenu<String>(
       context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+      position: contextMenuPosition(context, position),
+      requestFocus: true,
       items: [
         _menuItem(value: 'play', icon: Icons.play_arrow_rounded, label: '播放'),
+        if (widget.progress)
+          _menuItem(value: 'details', icon: Icons.info_outline, label: '查看详情'),
         const PopupMenuDivider(),
         _menuItem(
           value: 'watchlist',
@@ -121,7 +165,11 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
         mounted &&
         request == _menuRequest &&
         identity == widget.video.item.identity) {
-      await _action(action);
+      if (action == 'details') {
+        await context.push(homeDetailLocation(video));
+      } else {
+        await _action(action);
+      }
     }
   }
 
@@ -133,26 +181,50 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
       playbackCheckpointProvider.select((id) => id == item.identity),
     );
     final progress = activeItem
-        ? ref.watch(playbackRecordProvider(item.identity)).value?.progress ??
+        ? ref.watch(
+                playbackRecordProvider(item.identity)
+                    .select((v) => v.value?.progress),
+              ) ??
               video.entry.progress
         : video.entry.progress;
     final palette = SourceSheetPalette.of(context);
-    final width = widget.progress ? 236.0 : 158.0;
-    final height = widget.progress ? 138.0 : 236.0;
+    final strip = widget.stripWidth != null;
+    final width = widget.stripWidth ?? (widget.progress ? 236.0 : 158.0);
+    final height = strip
+        ? width * (widget.progress ? 9 / 16 : 1.5)
+        : widget.progress
+        ? 138.0
+        : 236.0;
+    final resume =
+        progress > 0 &&
+        progress < (ref.watch(homeThresholdProvider).value ?? .9) &&
+        !video.entry.record.watched;
+    final remaining =
+        (video.entry.record.duration.inSeconds * (1 - progress) / 60).ceil();
+    final details = [
+      if (item.type == 'episode')
+        item.episodeLabel
+      else if (!widget.progress)
+        mediaTypes[item.displayType] ?? '媒体',
+      if (item.year != null && !widget.progress) '${item.year}',
+      if (widget.progress && resume && remaining > 0) '剩余 $remaining 分钟',
+      if (resume)
+        '已看 ${(progress * 100).round()}%'
+      else if (widget.progress)
+        video.entry.record.watched || progress > 0 ? '已看完' : '待播放',
+    ].join(' · ');
     final highlighted = _hover || _focused;
     final active = highlighted && !MediaQuery.disableAnimationsOf(context);
     final card = AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 140),
+          : DesignTokens.hoverMotion,
       transform: Matrix4.translationValues(0, active ? -5 : 0, 0),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: _focused
-              ? palette.accent.withValues(alpha: .82)
-              : Colors.transparent,
-          width: _focused ? 1.5 : 1,
+        borderRadius: BorderRadius.circular(DesignTokens.posterRadius),
+        border: DesignTokens.focusBorder(
+          focused: _focused,
+          accent: palette.accent,
         ),
         boxShadow: highlighted
             ? [
@@ -164,8 +236,6 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
               ]
             : const [],
       ),
-      width: width,
-      height: height,
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
@@ -177,92 +247,68 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
           child: GestureDetector(
             onSecondaryTapUp: (details) => _menu(details.globalPosition),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(DesignTokens.posterRadius),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  LocalMediaArtwork(
-                    source: video.source,
-                    item: item,
-                    backdrop: widget.progress,
-                    minimumDecodeWidth: widget.progress
-                        ? homeBackdropDecodeWidth
-                        : homePosterDecodeWidth,
-                    placeholder: _GlyphPlaceholder(
-                      video: video,
-                      landscape: widget.progress,
-                    ),
-                  ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.center,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          Color(0x1F000000),
-                          Color(0xC7000000),
+                  _artwork,
+                  if (!strip || widget.progress)
+                    Positioned(
+                      left: 10,
+                      right: 10,
+                      bottom: 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!strip)
+                            Container(
+                              decoration: BoxDecoration(
+                                color: Colors.black54,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              padding: const EdgeInsets.all(6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.cardTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    details,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (widget.progress || (strip && resume))
+                            LinearProgressIndicator(
+                              value: progress.clamp(0, 1),
+                              minHeight: 4,
+                              borderRadius: BorderRadius.circular(4),
+                              backgroundColor: Colors.white38,
+                              color: palette.accent,
+                            ),
                         ],
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.cardTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: widget.progress ? 15 : 14,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          [
-                            item.type == 'episode'
-                                ? item.episodeLabel
-                                : (mediaTypes[item.displayType] ?? '媒体'),
-                            if (item.year != null) '${item.year}',
-                            if (progress > 0 && progress < .98)
-                              '已看 ${(progress * 100).round()}%',
-                          ].join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xCCFFFFFF),
-                          ),
-                        ),
-                        if (widget.progress &&
-                            progress > 0 &&
-                            progress < .98) ...[
-                          const SizedBox(height: 7),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(3),
-                            child: LinearProgressIndicator(
-                              value: progress,
-                              minHeight: 4,
-                              backgroundColor: const Color(0x4DFFFFFF),
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
                   Material(
                     color: Colors.transparent,
                     child: InkWell(
                       key: ValueKey('home-open-${item.identity}'),
-                      onTap: () => context.push(homeDetailLocation(video)),
+                      onTap: widget.progress
+                          ? () => _action('play')
+                          : () => context.push(homeDetailLocation(video)),
                       child: Semantics(
                         button: true,
                         label: item.cardTitle,
@@ -270,7 +316,46 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
                       ),
                     ),
                   ),
-                  if (item.remote?.rating case final rating? when rating > 0)
+                  if (highlighted && strip)
+                    Positioned(
+                      right: 8,
+                      bottom: widget.progress ? 20 : 8,
+                      child: IconButton.filled(
+                        key: ValueKey('home-quick-play-${item.identity}'),
+                        tooltip: resume ? '继续播放' : '播放',
+                        onPressed: _busy ? null : () => _action('play'),
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      ),
+                    ),
+                  if (strip && !widget.progress && !resume)
+                    Positioned(
+                      left: 10,
+                      top: 10,
+                      child: IgnorePointer(
+                        child: video.entry.record.watched || progress > 0
+                            ? const Icon(
+                                Icons.check_circle,
+                                size: 17,
+                                color: Colors.white,
+                              )
+                            : Container(
+                                width: 9,
+                                height: 9,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: palette.accent,
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Colors.black38,
+                                      blurRadius: 4,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                    ),
+                  if (video.providerRating case final rating?
+                      when rating > 0 && !widget.progress)
                     Positioned(
                       right: 9,
                       top: 9,
@@ -302,7 +387,49 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
         ),
       ),
     );
-    return ContextMenuShortcut(onOpen: _menu, child: card);
+    // Keep artwork dimensions in sync with the rail during sidebar animation.
+    final artwork = SizedBox(width: width, height: height, child: card);
+    return ContextMenuShortcut(
+      onOpen: _menu,
+      child: !strip
+          ? artwork
+          : SizedBox(
+              width: width,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  artwork,
+                  const SizedBox(height: 8),
+                  Tooltip(
+                    message: item.title,
+                    excludeFromSemantics: true,
+                    child: Text(
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                        height: 1.25,
+                        color: palette.text,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    details,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.2,
+                      color: palette.secondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
   }
 
   PopupMenuItem<String> _menuItem({
@@ -310,25 +437,12 @@ class _HomeVideoCardState extends ConsumerState<HomeVideoCard> {
     required IconData icon,
     required String label,
     bool destructive = false,
-  }) => PopupMenuItem<String>(
+  }) => appContextItem(
     value: value,
-    height: 36,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icon,
-          key: ValueKey('home-context-$value-icon'),
-          size: 17,
-          color: destructive ? Colors.redAccent : null,
-        ),
-        const SizedBox(width: 9),
-        Text(
-          label,
-          style: destructive ? const TextStyle(color: Colors.redAccent) : null,
-        ),
-      ],
-    ),
+    label: label,
+    icon: icon,
+    destructive: destructive,
+    iconKey: ValueKey('home-context-$value-icon'),
   );
 }
 

@@ -18,59 +18,64 @@ String formatPlayerBytes(int value) {
   return '${number.toStringAsFixed(digits)} ${units[unit]}';
 }
 
+const playerFigures = [FontFeature.tabularFigures()];
+
+Widget playerInfoGroup(PlayerPalette palette, List<Widget> rows) =>
+    DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.rowFill,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: palette.rowStroke),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+        child: Column(
+          children: [
+            for (final (index, row) in rows.indexed) ...[
+              if (index > 0) Divider(height: 1, color: palette.rowStroke),
+              row,
+            ],
+          ],
+        ),
+      ),
+    );
+
 Widget playerInfoRow(
   PlayerPalette palette,
   String title,
   IconData icon,
   String value,
-) => Row(
-  spacing: 10,
-  children: [
-    SizedBox(
-      width: 112,
-      child: Row(
-        spacing: 7,
-        children: [
-          SizedBox(
-            width: 20,
-            child: Icon(icon, size: 14, color: palette.secondary),
+) => MergeSemantics(
+  child: Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Row(
+      spacing: 9,
+      children: [
+        Icon(icon, size: 16, color: palette.secondary),
+        Expanded(
+          flex: 5,
+          child: Text(
+            title,
+            style: TextStyle(color: palette.secondary, fontSize: 13),
           ),
-          Expanded(
+        ),
+        Flexible(
+          flex: 6,
+          child: Align(
+            alignment: Alignment.centerRight,
             child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              value,
+              textAlign: TextAlign.end,
               style: TextStyle(
-                color: palette.secondary,
-                fontSize: 11.5,
+                color: palette.primary,
+                fontFeatures: playerFigures,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-        ],
-      ),
-    ),
-    Expanded(
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 29),
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: palette.choiceFill,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: palette.rowStroke, width: .7),
         ),
-        child: Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: palette.primary,
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
+      ],
     ),
-  ],
+  ),
 );

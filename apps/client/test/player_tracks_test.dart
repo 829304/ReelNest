@@ -36,6 +36,43 @@ VideoTrack track(
   selected: selected,
 );
 void main() {
+  test('device-only events retain selections and ignore identical outputs', () {
+    const state = VideoTrackState(
+      audioId: 4,
+      subtitleId: 6,
+      secondarySubtitleId: 8,
+      autoSubtitles: true,
+      subtitleDelay: .25,
+      volumeBoost: 1.2,
+    );
+    const devices = [VideoAudioDevice('usb', 'USB')];
+    final next = state.withDevices(devices, 'usb');
+    expect(
+      next.withDevices([VideoAudioDevice('usb', 'USB')], 'usb'),
+      same(next),
+    );
+    expect(next.withDevices(devices, 'auto').audioDevice, 'auto');
+    expect(
+      next
+          .withDevices(const [VideoAudioDevice('usb', 'Headset')], 'usb')
+          .devices
+          .single
+          .description,
+      'Headset',
+    );
+    expect(
+      [
+        next.audioId,
+        next.subtitleId,
+        next.secondarySubtitleId,
+        next.autoSubtitles,
+        next.subtitleDelay,
+        next.volumeBoost,
+      ],
+      [4, 6, 8, true, .25, 1.2],
+    );
+  });
+
   group('original language policy', () {
     test('mpv Windows long-path and UNC sidecars match filesystem paths', () {
       final t = VideoTrack.fromMpv({
@@ -499,6 +536,15 @@ void main() {
         ),
       );
       expect(find.byKey(const ValueKey('video-volume')), findsOneWidget);
+      final slider = tester.widget<Slider>(
+        find.byKey(const ValueKey('video-volume')),
+      );
+      slider.onChangeStart!(37);
+      await tester.pump();
+      expect(find.text('37%'), findsOneWidget);
+      expect(slider.semanticFormatterCallback!(37), '音量 37%');
+      slider.onChangeEnd!(37);
+      await finish(session.refreshTracks());
       await tester.tap(find.byKey(const ValueKey('boost-1.5')));
       await finish(session.refreshTracks());
       expect(session.tracks.value.volumeBoost, 1.5);
@@ -562,6 +608,13 @@ void main() {
       expect(find.byKey(const ValueKey('audio-2')), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       expect(find.byKey(const ValueKey('audio-2')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('audio-2')),
+          matching: find.textContaining('ID 2'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('audio-2')));
       await finish(session.refreshTracks());
       expect(session.tracks.value.audioId, 2);

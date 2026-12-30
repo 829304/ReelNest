@@ -376,7 +376,7 @@ class _OnboardingPageBody extends StatelessWidget {
             ),
           ],
         ),
-        child: Icon(page.icon, size: 42, color: Colors.white),
+        child: Icon(page.icon, size: 42, color: palette.onAccent),
       ),
       const SizedBox(height: 20),
       Text(

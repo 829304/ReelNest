@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:reelnest/features/home/application/home_artwork_provider.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -19,6 +23,7 @@ final now = DateTime(2026, 10, 12, 12);
 HomeVideo video(
   String id, {
   String source = 'source',
+  String? poster,
   String type = 'movie',
   double? rating = 9,
   double? user,
@@ -47,6 +52,7 @@ HomeVideo video(
       item: IndexedMedia(
         identity: identity,
         title: id,
+        posterPath: poster,
         type: type,
         isSeries: type == 'tvShow',
         bytes: 0,
@@ -90,6 +96,41 @@ Future<HomeRecommendation> ready(ProviderContainer container) async {
 }
 
 void main() {
+  testWidgets('palette retention releases poster bytes and reuses colors', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      var released = 0, reads = 0;
+      final container = ProviderContainer(
+        overrides: [
+          embyArtworkProvider.overrideWith((ref, key) async {
+            reads++;
+            ref.onDispose(() => released++);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            return base64Decode(
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            );
+          }),
+        ],
+      );
+      try {
+        final provider = homeArtworkPaletteProvider(
+          video('one', poster: 'poster'),
+        );
+        final sub = container.listen(provider, (_, _) {});
+        final first = await container.read(provider.future);
+        sub.close();
+        await container.pump();
+        expect(released, 1);
+        expect(container.exists(provider), isTrue);
+        expect(await container.read(provider.future), same(first));
+        expect(reads, 1);
+      } finally {
+        container.dispose();
+      }
+    });
+  });
+
   testWidgets(
     'available source renders while another waits; late removed source cannot return',
     (tester) async {

@@ -6,6 +6,7 @@ enum HomeCollection {
   seriesRecommendations('剧集推荐'),
   continueWatching('继续观看 · 剧集'),
   recentlyPlayed('最近播放'),
+  recentlyAdded('最近添加'),
   watchlist('想看'),
   favorites('收藏'),
   recentSeries('最近添加 · 剧集'),
@@ -101,6 +102,9 @@ abstract final class HomeVideoPolicy {
                   DateTime.fromMillisecondsSinceEpoch(0),
             ),
       HomeCollection.recentlyPlayed => b.recency.compareTo(a.recency),
+      HomeCollection.recentlyAdded => b.entry.createdAt.compareTo(
+        a.entry.createdAt,
+      ),
       HomeCollection.watchlist => b.score.compareTo(a.score),
       HomeCollection.favorites => b.recency.compareTo(a.recency),
       HomeCollection.recentSeries => updatedB.compareTo(updatedA),

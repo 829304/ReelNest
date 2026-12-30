@@ -44,6 +44,7 @@ class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
   Duration _offset = Duration.zero;
   Duration _duration = Duration.zero;
   Duration _position = Duration.zero;
+  List<PlaybackMarker> _skipRanges = const [];
 
   Future<void> attach(
     MediaIdentity identity,
@@ -54,6 +55,7 @@ class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
     VideoMarkerSkipBehavior skipBehavior = VideoMarkerSkipBehavior.prompt,
     Duration position = Duration.zero,
   }) async {
+    _skipRanges = const [];
     _engine = engine;
     _offset = offset;
     _duration = duration;
@@ -68,16 +70,17 @@ class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
   }
 
   void detach() {
+    _skipRanges = const [];
     _engine = null;
     value = const PlaybackTimelineState();
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool readEngine = true}) async {
     final identity = value.identity;
     if (identity == null) return;
     var chapterReadFailed = false;
     try {
-      await _engine?.refreshChapters();
+      if (readEngine) await _engine?.refreshChapters();
     } catch (_) {
       chapterReadFailed = true;
     }
@@ -111,13 +114,22 @@ class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
       markers.addAll(embedded);
       markers.sort((a, b) => a.start.compareTo(b.start));
     }
+    // Chapter and bookmark lists can be large. Only re-filter when the
+    // source list changes, preserving the original order for overlaps.
+    _skipRanges = [
+      for (final m in markers)
+        if ((m.kind == PlaybackMarkerKind.intro ||
+                m.kind == PlaybackMarkerKind.credits) &&
+            m.isAcceptedForPlayback)
+          m,
+    ];
     value = PlaybackTimelineState(
       identity: identity,
       supported: _engine != null,
       markers: List.unmodifiable(markers),
       loop: value.loop,
       skipBehavior: value.skipBehavior,
-      activeSkipMarker: _activeMarker(markers, value.skipBehavior),
+      activeSkipMarker: _activeMarker(value.skipBehavior),
     );
     if (chapterReadFailed) throw StateError('Chapter refresh failed');
   }
@@ -211,32 +223,23 @@ class PlaybackTimelineController extends ValueNotifier<PlaybackTimelineState> {
       markers: value.markers,
       loop: value.loop,
       skipBehavior: behavior,
-      activeSkipMarker: _activeMarker(value.markers, behavior),
+      activeSkipMarker: _activeMarker(behavior),
     );
   }
 
-  PlaybackMarker? _activeMarker(
-    List<PlaybackMarker> markers,
-    VideoMarkerSkipBehavior behavior,
-  ) => behavior == VideoMarkerSkipBehavior.off
-      ? null
-      : markers
-            .where(
-              (m) =>
-                  (m.kind == PlaybackMarkerKind.intro ||
-                      m.kind == PlaybackMarkerKind.credits) &&
-                  m.isAcceptedForPlayback &&
-                  m.contains(_position),
-            )
-            .firstOrNull;
+  PlaybackMarker? _activeMarker(VideoMarkerSkipBehavior behavior) {
+    if (behavior == VideoMarkerSkipBehavior.off) return null;
+    for (final marker in _skipRanges) {
+      if (marker.contains(_position)) return marker;
+    }
+    return null;
+  }
 
   /// A clock tick does no I/O and only notifies on range entry/exit, so marker
   /// panels and the skip overlay do not rebuild at playback-clock frequency.
   void updatePosition(Duration position, {bool enabled = true}) {
     _position = position;
-    final active = enabled
-        ? _activeMarker(value.markers, value.skipBehavior)
-        : null;
+    final active = enabled ? _activeMarker(value.skipBehavior) : null;
     if (active == value.activeSkipMarker) return;
     value = PlaybackTimelineState(
       identity: value.identity,

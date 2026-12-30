@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
@@ -8,6 +9,7 @@ import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/domain/video_queue.dart';
+import 'package:reelnest/features/playback/presentation/player_track_popovers.dart';
 import 'package:reelnest/features/playback/presentation/video_player_page.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
@@ -53,6 +55,10 @@ void main() {
     );
     final queue = VideoQueue.forItem(b, [c, b, parent, other, a, special]);
     expect(queue.items, [b, c]);
+    expect(queue.directoryItems, [special, a, b, c]);
+    final last = VideoQueue.forItem(c, [parent, b, other, c, a]);
+    expect(last.items, [c]);
+    expect(last.directoryItems, [a, b, c]);
     expect(queue.adjacent(b.identity, -1), a);
     expect(queue.adjacent(special.identity, -1), isNull);
     expect(queue.adjacent(c.identity, 1), isNull);
@@ -78,6 +84,7 @@ void main() {
         b,
       ]);
       expect(queue.items, [a]);
+      expect(queue.directoryItems, [a]);
       expect(queue.adjacent(a.identity, 1), b);
       expect(queue.adjacent(a.identity, -1), isNull);
     },
@@ -469,14 +476,55 @@ void main() {
       await tester.pump();
       await finish(session.refreshQueue());
       expect(find.text('3 集'), findsOneWidget);
-      expect(find.textContaining('正在播放'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 160));
+      final rail = tester.getRect(find.byType(PlayerTrackPopover));
+      final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+      expect(rail.bottom, screen.height);
+      expect(rail.width, screen.width);
+      final list = find.byKey(const ValueKey('player-episode-list'));
+      expect(tester.widget<ListView>(list).scrollDirection, Axis.horizontal);
+      expect(find.byTooltip('关闭选集'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: list,
+          matching: find.byIcon(Icons.equalizer_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('player-controls-layer')), findsNothing);
+      Future<void> browse(LogicalKeyboardKey key, int expected) async {
+        await tester.sendKeyEvent(key);
+        await tester.pump();
+        await tester.pump();
+        final card = find.byKey(
+          ValueKey('episode-${source.id}-${id(expected).localId}'),
+        );
+        final ink = tester.widget<InkWell>(
+          find.descendant(of: card, matching: find.byType(InkWell)),
+        );
+        expect(ink.focusNode!.hasFocus, isTrue);
+        expect(session.item!.identity, id(1));
+      }
+
+      await browse(LogicalKeyboardKey.end, 3);
+      await browse(LogicalKeyboardKey.home, 1);
+      await browse(LogicalKeyboardKey.arrowRight, 2);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await finish(session.refreshQueue());
+      expect(session.item!.identity, id(2));
+      expect(list, findsNothing);
+      await tester.tap(find.byTooltip('剧集列表'));
+      await tester.pump();
+      await finish(session.refreshQueue());
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(find.text('3 集'), findsOneWidget);
+      final before = engines.length;
       await tester.tap(
         find.byKey(ValueKey('episode-${source.id}-${id(2).localId}')),
       );
       await finish(session.refreshQueue());
-      expect(session.item!.identity, id(2));
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pump();
+      expect(list, findsNothing);
+      expect(engines.length, before);
       await tester.tap(find.byTooltip('上一集'));
       await finish(session.refreshQueue());
       expect(session.item!.identity, id(1));

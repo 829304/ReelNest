@@ -83,7 +83,7 @@ void main() {
       await tester.pump();
       expect(engines, hasLength(1));
       expect(engines.first.statsReads, 1);
-      expect(find.text('24.00 FPS（估算）'), findsOneWidget);
+      expect(find.text('24.00  FPS', findRichText: true), findsOneWidget);
 
       await tester.runAsync(
         () => secondSession.open((sourceId: source!.id, localId: 'Second.mkv')),
@@ -92,8 +92,16 @@ void main() {
       await tester.pump();
       expect(engines, hasLength(2));
       expect(engines.last.statsReads, 1);
-      expect(find.text('60.00 FPS（估算）'), findsOneWidget);
+      expect(find.text('60.00  FPS', findRichText: true), findsOneWidget);
 
+      await tester.tap(find.text('媒体信息'));
+      await tester.pump();
+      expect(find.text('视频编码'), findsOneWidget);
+      expect(find.byKey(const ValueKey('player-realtime-stats')), findsNothing);
+      await tester.tap(find.text('实时统计'));
+      await tester.pump();
+      expect(find.text('60.00  FPS', findRichText: true), findsOneWidget);
+      expect(engines.last.statsReads, 1);
       await tester.pumpWidget(const SizedBox());
       final readsAfterClose = engines.last.statsReads;
       await tester.pump(const Duration(seconds: 2));
@@ -155,6 +163,8 @@ void main() {
           ),
         ),
       );
+      await tester.pump();
+      await tester.tap(find.text('媒体信息'));
       await tester.pump();
       expect(find.text('网络串流'), findsOneWidget);
       expect(find.text('未知来源'), findsNothing);

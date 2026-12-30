@@ -4,13 +4,19 @@ import 'package:go_router/go_router.dart';
 
 import '../../sources/application/source_providers.dart';
 import '../application/home_providers.dart';
+import '../application/home_source.dart';
 import '../data/home_repository.dart';
 import '../domain/home_snapshot.dart';
 import 'widgets/home_video_card.dart';
 
 class HomeCollectionPage extends ConsumerStatefulWidget {
-  const HomeCollectionPage({required this.collection, super.key});
+  const HomeCollectionPage({
+    required this.collection,
+    this.global = false,
+    super.key,
+  });
   final HomeCollection collection;
+  final bool global;
   @override
   ConsumerState<HomeCollectionPage> createState() => _HomeCollectionPageState();
 }
@@ -21,6 +27,7 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
   final _scroll = ScrollController();
   Set<String> _more = {};
   bool _pageRequested = false;
+  bool _pageVisible = false;
   int _loaded = 0;
 
   @override
@@ -31,6 +38,7 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
 
   void _loadNearEnd() {
     if (!mounted ||
+        !_pageVisible ||
         _pageRequested ||
         !_scroll.hasClients ||
         _scroll.position.extentAfter > 500 ||
@@ -54,7 +62,9 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
 
   @override
   Widget build(BuildContext context) {
-    final sources = ref.watch(sidebarSourcesProvider);
+    final sources = widget.global
+        ? ref.watch(sidebarSourcesProvider)
+        : ref.watch(homeSourcesProvider);
     final videos = <HomeVideo>[], errors = <String>[];
     final more = <String>{};
     var loading = sources.isLoading;
@@ -111,7 +121,12 @@ class _HomeCollectionPageState extends ConsumerState<HomeCollectionPage> {
     _more = more;
     _pageRequested = false;
     _loaded = items.length;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadNearEnd());
+    _pageVisible =
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (_pageVisible && (_more.isNotEmpty || _loaded > _visible)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadNearEnd());
+    }
     return CustomScrollView(
       controller: _scroll,
       key: PageStorageKey('home-collection-${widget.collection.name}'),

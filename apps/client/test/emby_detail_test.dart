@@ -10,6 +10,8 @@ import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/api/emby/emby_detail.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
+import 'package:reelnest/features/playback/application/playback_providers.dart';
+import 'package:reelnest/features/playback/application/external_playback_service.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/artwork_decode_queue.dart';
@@ -90,6 +92,16 @@ Map<String, dynamic> fixtureDetail(String id) => {
   ],
   'UserData': {'IsFavorite': true, 'Played': true},
 };
+
+class _DetailLauncher implements PlaybackLauncher, VersionPlaybackLauncher {
+  final requests = <(MediaIdentity, String?)>[];
+  @override
+  Future<void> open(MediaIdentity identity) async =>
+      requests.add((identity, null));
+  @override
+  Future<void> openVersion(MediaIdentity identity, String version) async =>
+      requests.add((identity, version));
+}
 
 void main() {
   late EmbyServerFixture server;
@@ -413,6 +425,7 @@ void main() {
       });
       final snapshot = await tester.runAsync(() => details.load(id('film')));
       final opened = <Uri>[];
+      final launcher = _DetailLauncher();
       final posterRevisions = <int>[];
       final png = base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -420,15 +433,17 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            playbackLauncherProvider.overrideWithValue(launcher),
             sourceRepositoryProvider.overrideWithValue(sources),
             embyConnectionProvider.overrideWithValue(connections),
             embyDetailRepositoryProvider.overrideWithValue(details),
             embyDetailProvider.overrideWith(
               (ref, key) => Stream.value(snapshot!),
             ),
-            embyDetailImageProvider.overrideWith((ref, key) async => png),
-            embyArtworkProvider.overrideWith((ref, key) async {
-              posterRevisions.add(key.revision);
+            embyDetailImageProvider.overrideWith((ref, key) async {
+              if (!key.backdrop && key.width == 700) {
+                posterRevisions.add(key.revision);
+              }
               return png;
             }),
             externalLinkOpenerProvider.overrideWithValue((uri) async {
@@ -484,7 +499,42 @@ void main() {
       tester.view.physicalSize = const Size(1088, 900);
       await tester.pumpAndSettle();
       expect(find.text('服务器简介'), findsOneWidget);
-      expect(find.textContaining('3840x2160'), findsOneWidget);
+      expect(
+        find.descendant(of: hero, matching: find.text('3840x2160')),
+        findsOneWidget,
+      );
+      final versions = find.byKey(const ValueKey('detail-version'));
+      await tester.tap(versions);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.textContaining('版本 1').last,
+          matching: find.byType(CheckedPopupMenuItem<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: hero, matching: find.text('3840x2160')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.descendant(of: hero, matching: find.textContaining('播放')).first,
+      );
+      await tester.pumpAndSettle();
+      expect(launcher.requests, [(id('film'), 'wrong')]);
+      await tester.tap(versions);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.textContaining('版本 2').last,
+          matching: find.byType(CheckedPopupMenuItem<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: hero, matching: find.text('3840x2160')),
+        findsOneWidget,
+      );
       expect(posterRevisions, isNotEmpty);
       expect(posterRevisions.toSet(), {
         (await tester.runAsync(() => sources.source(source.id)))!

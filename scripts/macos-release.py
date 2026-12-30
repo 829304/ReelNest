@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,11 +17,12 @@ SCRIPTS = Path(__file__).resolve().parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 from size_manifest import manifest
+from macos_player_engine import stage, verify_player_engine
 
 
 ROOT = SCRIPTS.parent
 CLIENT = ROOT / "apps/client"
-FLUTTER_SDK = Path(os.environ.get("FLUTTER_ROOT", ROOT / ".fvm/flutter_sdk"))
+FLUTTER_SDK = Path(os.environ.get("FLUTTER_ROOT", ROOT / ".fvm/macos"))
 FLUTTER = FLUTTER_SDK / "bin/flutter"
 APP = CLIENT / "build/macos/Build/Products/Release/ReelNest.app"
 FRAMEWORK = Path("Contents/Frameworks/App.framework")
@@ -170,6 +172,62 @@ def package(arch, grants, launch):
         print(f"{manifest_path}  files {size_data['fileCount']}  architectures {size_data['architectures']}")
 
 
+def resolve_packages(pins, offline):
+    # Flutter SDK packages pin a few transitive dependencies. Keep the
+    # Windows/Linux lock intact and enforce all hashes on macOS too.
+    lock = CLIENT / "pubspec.lock"
+    original = lock.read_bytes()
+    text = original.decode()
+    for package, values in pins.items():
+        pattern = rf"(?ms)^  {re.escape(package)}:\n(?:^    [^\n]*\n)+"
+        match = re.search(pattern, text)
+        if not match:
+            raise SystemExit(f"Missing locked package {package}")
+        block = match.group()
+        for key, value in values.items():
+            block, count = re.subn(rf"(?m)^( +{key}: )[^\n]+$",
+                                   lambda m: m[1] + json.dumps(value), block)
+            if count != 1:
+                raise SystemExit(f"Check macOS lock pin {package}.{key}")
+        text = text[:match.start()] + block + text[match.end():]
+    try:
+        lock.write_bytes(text.encode())
+        run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if offline else []))
+    finally:
+        lock.write_bytes(original)
+
+
+def check_engine():
+    def uuids(binary):
+        output = run("dwarfdump", "--uuid", binary, capture_output=True, text=True).stdout
+        return set(re.findall(r"UUID: ([A-Fa-f0-9-]+) \(([^)]+)\)", output))
+
+    xc = FLUTTER_SDK / "bin/cache/artifacts/engine/darwin-x64-release/FlutterMacOS.xcframework"
+    expected = uuids(xc / "macos-arm64_x86_64/FlutterMacOS.framework/FlutterMacOS")
+    actual = uuids(APP / "Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS")
+    if not actual or actual != expected:
+        raise SystemExit("Bundled FlutterMacOS does not match the pinned SDK. Rebuild before packaging.")
+
+
+def build(config, offline):
+    # Different Flutter releases reorder plugin registrations on all three
+    # desktops. Drop ordering-only churn after the native build.
+    paths = [CLIENT / "macos/Flutter/GeneratedPluginRegistrant.swift"]
+    for platform_name in ("windows", "linux"):
+        paths.extend((CLIENT / platform_name / "flutter").glob("generated_*"))
+    before = {path: path.read_bytes() for path in paths if path.is_file()}
+    try:
+        resolve_packages(config["pins"], offline)
+        stage(CLIENT)
+        run("ruby", "macos/test/media_kit_viewport_test.rb")
+        run(FLUTTER, "build", "macos", "--release", "--no-pub")
+    finally:
+        for path, data in before.items():
+            if path.is_file() and sorted(path.read_bytes().splitlines()) == sorted(data.splitlines()):
+                if path.read_bytes() != data:
+                    path.write_bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Use cached pub packages")
@@ -182,14 +240,15 @@ def main():
                         help="Repair only a stale local App.framework seal")
     args = parser.parse_args()
     if sys.platform != "darwin" or not FLUTTER.is_file():
-        raise SystemExit("Requires macOS and .fvm/flutter_sdk (see docs/DEVELOPMENT.zh-CN.md).")
+        raise SystemExit("Requires macOS and .fvm/macos or FLUTTER_ROOT (see docs/DEVELOPMENT.zh-CN.md).")
     version = json.loads(run(FLUTTER, "--version", "--machine", stdout=subprocess.PIPE).stdout)
-    if version["frameworkVersion"] != json.loads((ROOT / ".fvmrc").read_text())["flutter"]:
-        raise SystemExit("Flutter SDK does not match .fvmrc")
+    config = json.loads((CLIENT / "macos/flutter.json").read_text())
+    if version["frameworkVersion"] != config["flutter"] or version["engineRevision"] != config["engine"]:
+        raise SystemExit("Flutter SDK or engine does not match apps/client/macos/flutter.json")
     if not args.package_existing:
-        run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if args.offline else []))
-        run("ruby", "macos/test/media_kit_viewport_test.rb")
-        run(FLUTTER, "build", "macos", "--release", "--no-pub")
+        build(config, args.offline)
+    check_engine()
+    verify_player_engine(APP / "Contents/MacOS/ReelNest")
     validate_payload(APP)
     info = plistlib.loads((APP / "Contents/Info.plist").read_bytes())
     if info["CFBundleIdentifier"] != BUNDLE:

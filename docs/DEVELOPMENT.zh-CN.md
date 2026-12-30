@@ -1,13 +1,13 @@
 # ReelNest 开发指南
 
-更新：2026-12-22。
+更新于 2026-12-27。
 
 ReelNest 是独立的 MediaLib Flutter 重构项目。正常应用直接管理本地来源并连接 Emby 等服务器，不要求运行或修改旧 MediaLib 服务端。第一阶段只开发和验收 Windows、macOS、Linux；iOS/Android 工程暂时保留。
 
 ## 当前工程
 
 - 客户端位于 `apps/client`，目前是仓库内唯一的 Flutter 包。
-- Flutter 固定为 **3.47.6**，Dart 版本随该 SDK；应用版本为 `0.1.0+1`。
+- Windows、Linux 和通用检查固定 Flutter **3.47.6**。macOS 使用[单独锁定的 Flutter 3.52.0-0.2.pre](../apps/client/macos/flutter.json)，包含 U9-3-3 渲染缓存修复。
 - 应用标识为 `io.github.user829304.reelnest`。
 - 已接入本地视频来源与播放、Emby 视频闭环，以及首页 H1、H2 推荐与跨来源视频搜索。当前详细状态见[文档索引](README.md)。
 - Mlink 实现仅留在 Git 历史中。正式客户端的来源路由见 `test/app_test.dart` 的隔离断言。
@@ -79,7 +79,7 @@ fvm flutter test
 
 ```sh
 fvm flutter build windows --release
-fvm flutter build macos --release
+python3 ../../scripts/macos-release.py
 fvm flutter build linux --release
 ```
 
@@ -132,6 +132,10 @@ Windows 原生开发应把工程和 Flutter SDK 缓存放在 NTFS，并启用所
 
 ## macOS 工具链与 Release 构建
 
+U11-20 起，macOS 发布脚本在依赖解析后执行 [SwiftPM 子引擎适配](../scripts/macos_player_engine.py)。它把 desktop_multi_window 0.3.1 的 macOS Swift 包复制到工程的 Flutter/ephemeral/Packages/ReelNestPlayer，替换子窗口构造入口，并加入 [PlayerEngine.swift](../apps/client/macos/PlayerEngine.swift)。不修改 Pub、Flutter SDK、原始插件或主引擎。构建和复用已有产物时分别检查两种架构的可执行文件是否包含适配类。
+
+直接运行 Flutter 工具重新解析依赖可能覆盖生成的 Package.swift。手动调试时，按上文准备 macOS 专用 SDK 和依赖后，在仓库根目录运行 `python3 scripts/macos_player_engine.py`，再进入 apps/client，使用该 SDK 及 `--no-pub`。更新插件或 SDK 后先运行 `python3 -B scripts/test_macos_player_engine.py`，再执行 [U11-20 验收](modules/system/MEMORY_OPTIMIZATION.zh-CN.md)。不要把 U11-19 的候选引擎源码补丁叠加到此适配上。
+
 在仓库根目录执行[自动化脚本](../scripts/macos-release.py)。默认检查 SDK 版本、锁定依赖和视口补丁，构建 Release 并验证签名、应用标识和沙盒权限，输出架构及 SHA-256。失败时返回非零退出码。
 
 ```sh
@@ -165,16 +169,41 @@ apps/client/build/dmg-tools/bin/python scripts/package-macos-dmg.py \
 
 macOS 的 `pod install` 调用 [prepare_media.py](../apps/client/macos/prepare_media.py)，需要 Python 3、curl、tar 和 Xcode 命令行工具。脚本核验 media-kit v0.6.0 macOS universal video-full 与 FFmpeg 6.0 源码的 SHA-256，分别编译 arm64 和 x86_64 的 libavfilter，合并并重定向到包内同版本动态库。只替换工程生成的插件链接。下载和构建缓存位于 `apps/client/macos/Flutter/ephemeral/reelnest-media`，清理后首次安装需联网。`--offline` 仅控制 Pub。修改脚本后在 `apps/client/macos` 执行 `pod install`，再重建应用。
 
-在仓库根目录确认 `.fvm/flutter_sdk` 指向 [`.fvmrc`](../.fvmrc) 指定的 Flutter SDK。可按上文使用 FVM 建立链接，也可将链接指向已解压的同版本官方 SDK。以下命令通过链接直接调用 Flutter，依次解析锁定依赖、检查视口补丁并构建 Release。
+macOS 使用独立的 Flutter beta 工具链。把官方 3.52.0-0.2.pre SDK 安装到仓库的 `.fvm/macos`，或设置 `FLUTTER_ROOT` 指向同版本 SDK。根目录 FVM 继续服务 Windows 和 Linux。使用下列命令构建，直接运行根目录 FVM 的 macOS 构建会重新引入旧引擎。
 
 ```sh
-cd apps/client
-../../.fvm/flutter_sdk/bin/flutter pub get --enforce-lockfile
-ruby macos/test/media_kit_viewport_test.rb
-../../.fvm/flutter_sdk/bin/flutter build macos --release --no-pub
+python3 scripts/macos-release.py --smoke
 ```
 
+脚本按 macos/flutter.json 验证 SDK 和引擎版本，为 meta、test_api、vector_math 临时替换 SDK 所需的锁定版本和哈希，强制校验依赖并恢复共享锁。解析期间避免并行运行其他 pub 命令。检查应用中的 FlutterMacOS 双架构 UUID 与指定 SDK 一致，包括打包已有应用时。首次切换遇到旧 FlutterPluginRegistrarMacOS.h 预编译模块错误，可移出 apps/client/build/macos/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules 后重建。
+
 产物位于 `apps/client/build/macos/Build/Products/Release/ReelNest.app`。启动冒烟需打开该产物，确认首屏显示、窗口响应操作并能正常关窗退出。原生业务场景和分发签名另行验收。
+
+### U9-4 真实 Emby 长播复验
+
+只在隔离的 macOS 工程副本运行。为副本设置独立产品名和 Bundle ID，本轮分别使用 `WindowReplay`、`dev.reelnest.windowreplay`。用上述 macOS SDK 和脚本中的 `resolve_packages` 解析依赖。进入副本客户端目录，使用同一 SDK 构建验收入口。
+
+```sh
+"$FLUTTER_ROOT/bin/flutter" build macos --release --no-pub \
+  -t integration_test/macos_emby_soak.dart \
+  --dart-define=REELNEST_SOAK=true \
+  --dart-define=REELNEST_MEMORY_LIFECYCLE=true \
+  --dart-define=REELNEST_SOAK_SECONDS=600
+```
+
+直接启动副本 App 内的可执行文件。收到 `U94 ready` 后通过私有标准输入逐行传入 HTTPS 服务地址、临时用户名和密码。禁止使用命令行参数、构建常量或明文文件传递凭据。仅记录 `U94` 行、诊断计数和退出码。验收包不分发。
+
+第一座剧集库前 60 集中应有时长超过采样时长加 60 秒的条目。长播前后各进出一次全屏，中间隐藏两窗。每 5 秒检查静音、播放状态和进度。恢复后需继续推进，隐藏阶段无停滞且累计进度达到目标时长的 95%。核对 `removed=true`、`passed` 和进程退出码 0。保留中断记录，各轮时间不可拼接。缓冲次数另计，采样无法排除间隔内的短时波动。
+
+### U9-5 续播与时钟复验
+
+沿用 U9-4 隔离环境，产品名固定为 WindowReplay。验证详情页时将构建目标换为 `integration_test/macos_emby_detail_resume.dart`。保持普通窗口，在首个电影库首批条目中选取时长超过 10 分钟的影片。程序仅写入隔离数据库，检查两轮继续播放、保存与关窗。仅记录脱敏数值，结束后清理副本。
+
+同一隔离入口增加 `--dart-define=REELNEST_STARTUP_COMPARE=true` 后按从头、续播、续播、从头重新写入独立测试库，并重新挂载详情页。每次点对应按钮，续播按片长 10% 减 5 秒验证。打开失败会关窗并继续独立场景，最终仍判失败。默认两轮连续续播不变。使用私有副本纹理探针配对同轮 U94 clickUs 与 pullUs。原策略开关、回环服务器与事件分类仅在本次实验副本使用。
+
+用 `python3 scripts/check_emby_startup.py LOG` 核对四轮脱敏日志。必须包含每轮唯一的按钮、开窗、首次取图、播放位置及保存事件，两个续播点必须相同。结合进程退出状态及最终通过标志判断，不能只收集成功的轮次。
+
+前台长播按用户要求暂缓。恢复后使用 U9-4 原目标，增加 `--dart-define=REELNEST_SOAK_FOREGROUND=true`。该模式全程占用前台，每秒检查焦点、全屏、时钟与缓冲，提前退出全屏会中止测试。不要把手动中止计为完整通过或崩溃。
 
 ### 增量构建后的本机签名检查
 

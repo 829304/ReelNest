@@ -11,7 +11,9 @@ enum HomeModule {
   favorites('收藏'),
   musicRecommendations('音乐推荐'),
   continueListening('继续听'),
-  recentSeries('最近添加'),
+  recentSeries('最近添加 · 剧集'),
+  recentlyAdded('最近添加'),
+  libraries('各媒体库'),
   highRated('高分精选'),
   dashboard('运行状态');
 
@@ -38,6 +40,20 @@ class HomeLayout {
       hasStoredOrder: order.isNotEmpty,
     );
   }
+
+  // Only supply a new default. Stored orders keep their relative positions.
+  HomeLayout forDesktop() => hasStoredOrder
+      ? this
+      : HomeLayout(
+          order: const [
+            HomeModule.hero,
+            HomeModule.recentlyPlayed,
+            HomeModule.recentlyAdded,
+            HomeModule.libraries,
+            ...HomeModule.values,
+          ],
+          hidden: hidden,
+        );
 
   final List<HomeModule> order;
   final Set<HomeModule> hidden;

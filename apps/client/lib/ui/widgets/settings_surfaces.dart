@@ -552,7 +552,7 @@ class AppSettingsNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final palette = SourceSheetPalette(theme.brightness == Brightness.dark);
+    final palette = SourceSheetPalette.of(context);
     final tint = error ? theme.colorScheme.error : palette.selectedTint;
     return Semantics(
       liveRegion: true,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -86,9 +87,11 @@ class _PagedLocalRepository extends SourceRepository {
                   ? '中文电影'
                   : '媒体标题 ${index.toString().padLeft(5, '0')}',
               type: 'movie',
+              year: index.isEven ? 2024 : 2025,
               bytes: 1024,
               modified: DateTime(2026),
             ),
+            providerRating: index == 1 ? 9.2 : 7.1,
             record: PlaybackRecord(
               identity: (sourceId: 'local', localId: 'video-$index.mp4'),
             ),
@@ -290,9 +293,10 @@ void main() {
     final fileGrid = tester.widget<SliverGrid>(find.byType(SliverGrid));
     final fileDelegate =
         fileGrid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
-    expect(fileDelegate.crossAxisSpacing, 20);
-    expect(fileDelegate.mainAxisSpacing, 30);
-    expect(fileDelegate.childAspectRatio, 2 / 3);
+    expect(fileDelegate.crossAxisSpacing, 18);
+    expect(fileDelegate.mainAxisSpacing, 16);
+    final width = tester.getSize(find.byType(LocalMediaCard).first).width;
+    expect(fileDelegate.mainAxisExtent, closeTo(width * 1.5 + 56.4, .01));
 
     await tester.pumpWidget(const SizedBox());
     await fileRepository.close();
@@ -307,8 +311,73 @@ void main() {
         urlGrid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
     expect(urlDelegate.crossAxisSpacing, fileDelegate.crossAxisSpacing);
     expect(urlDelegate.mainAxisSpacing, fileDelegate.mainAxisSpacing);
-    expect(urlDelegate.childAspectRatio, fileDelegate.childAspectRatio);
+    expect(urlDelegate.mainAxisExtent, fileDelegate.mainAxisExtent);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('wall size and list keep selection without reloading entries', (
+    tester,
+  ) async {
+    final repository = _PagedLocalRepository(total: 8);
+    await pumpPage(tester, repository);
+    final calls = repository.resultCalls;
+    final card = find.byType(LocalMediaCard).first;
+    final initialWidth = tester.getSize(card).width;
+    await tester.drag(
+      find.byKey(const ValueKey('library-poster-size')),
+      const Offset(50, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(card).width, greaterThan(initialWidth));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(card));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('播放'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('local-library-select')));
+    await tester.pumpAndSettle();
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('library-view-toggle'));
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<LocalMediaCard>(card).listView, isTrue);
+    expect(tester.widget<LocalMediaCard>(card).selected, isTrue);
+    expect(find.text('已选 1'), findsOneWidget);
+    await mouse.moveTo(tester.getCenter(card));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('播放'), findsNothing);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<LocalMediaCard>(card).selected, isTrue);
+    expect(repository.resultCalls, calls);
+  });
+
+  testWidgets('year and score combine and can be cleared with no matches', (
+    tester,
+  ) async {
+    final repository = _PagedLocalRepository(total: 4);
+    await pumpPage(tester, repository);
+    Future<void> choose(String label) async {
+      await tester.tap(find.byKey(const ValueKey('library-refinements')));
+      await tester.pumpAndSettle();
+      final option = find.ancestor(
+        of: find.text(label).last,
+        matching: find.byType(CheckedPopupMenuItem<VideoLibrarySettings>),
+      );
+      await tester.tap(
+        option.evaluate().isEmpty ? find.text(label).last : option,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await choose('2024 年');
+    expect(find.byType(LocalMediaCard), findsNWidgets(2));
+    await choose('★ 9 分及以上');
+    expect(find.byType(LocalMediaCard), findsNothing);
+    await choose('清除附加筛选');
+    expect(find.byType(LocalMediaCard), findsNWidgets(4));
   });
 
   testWidgets('selection mode keeps visible selection and exposes batch bar', (

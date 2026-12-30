@@ -15,6 +15,7 @@ import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/domain/video_queue.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
+import 'package:reelnest/features/sources/data/emby_detail_repository.dart';
 import 'package:reelnest/features/sources/data/emby_sync_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 
@@ -137,6 +138,99 @@ void main() {
     client.close();
     await sources.close();
     await server.close();
+  });
+
+  for (final allowed in [false, true]) {
+    test('early Emby engine respects playback permission ($allowed)', () async {
+      final initial = server.userCount;
+      server.policy = {'EnableMediaPlayback': allowed};
+      int? atCreation;
+      final candidate = FakeVideoEngine();
+      final session = PlaybackSession(
+        sources: sources,
+        records: records,
+        emby: connections,
+        warmEmbyEngine: true,
+        createEngine: () {
+          atCreation = server.userCount;
+          return candidate;
+        },
+      );
+      try {
+        await session.open(id('film'));
+        expect(atCreation, initial);
+        expect(server.userCount, greaterThan(initial));
+        if (allowed) {
+          expect(session.engine, same(candidate));
+          expect(candidate.openedPath, isNotNull);
+        } else {
+          expect(session.error, isNotNull);
+          expect(candidate.openedPath, isNull);
+          expect(candidate.disposals, 1);
+          expect(reports(), isEmpty);
+        }
+      } finally {
+        await session.close();
+        session.dispose();
+      }
+      expect(candidate.disposals, 1);
+    });
+  }
+
+  test('same film switches resource without replacing index or falling back on invalid version', () async {
+    final film = id('film');
+    server.detailHandler = (r) async {
+      r.response.write(
+        jsonEncode({
+          ...movie('film'),
+          'MediaSources': [
+            {'Id': 'media-film', 'Container': 'mkv'},
+            {
+              'Id': 'alternate',
+              'Container': 'mp4',
+              'Size': 700,
+              'MediaStreams': [
+                {
+                  'Type': 'Video',
+                  'Codec': 'h264',
+                  'Width': 1920,
+                  'Height': 1080,
+                },
+              ],
+            },
+            {'Id': 'https://invalid.example/?token=SECRET'},
+          ],
+        }),
+      );
+      await r.response.close();
+    };
+    final details = EmbyDetailRepository(
+      sources: sources,
+      connections: connections,
+    );
+    await details.load(film);
+    expect((await details.read(film))!.detail.versions.keys, [
+      'media-film',
+      'alternate',
+    ]);
+    await player.open(film);
+    await player.openResource(film, 'alternate');
+    expect(player.lastOpenSucceeded, isTrue);
+    expect(player.item?.remote?.resolution, '1920x1080');
+    expect(
+      Uri.parse(engines.last.openedPath!).queryParameters['MediaSourceId'],
+      'alternate',
+    );
+    expect((await sources.media(film)).remote?.mediaSourceId, 'media-film');
+    await player.openResource(film, 'unknown');
+    expect(player.lastOpenSucceeded, isFalse);
+    expect(player.mediaVersion, 'alternate');
+    expect(engines.length, 2);
+    await player.openResource(film, null);
+    expect(
+      Uri.parse(engines.last.openedPath!).queryParameters['MediaSourceId'],
+      'media-film',
+    );
   });
 
   for (final paused in [false, true]) {

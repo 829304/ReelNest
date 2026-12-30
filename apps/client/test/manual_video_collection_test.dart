@@ -231,6 +231,10 @@ void main() {
         child: MaterialApp.router(routerConfig: router),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('我的合集'));
+    await tester.tap(find.text('我的合集'));
+    await tester.pumpAndSettle();
     for (var attempt = 0; attempt < 20; attempt++) {
       await tester.pump(const Duration(milliseconds: 100));
       if (find
@@ -243,6 +247,8 @@ void main() {
     final sidebar = find.byKey(
       ValueKey('manual-collection-sidebar-${collection.id}'),
     );
+    await tester.ensureVisible(sidebar);
+    await tester.pumpAndSettle();
     for (final label in ['在首页展示', '取消首页展示']) {
       await tester.tap(
         sidebar,

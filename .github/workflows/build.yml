@@ -29,7 +29,7 @@ jobs:
             manifest: apps/client/build/reelnest-linux-x64.manifest.json
           - target: macos
             os: macos-15
-            command: flutter build macos --release
+            command: python3 ../../scripts/macos-release.py
             artifact: apps/client/build/reelnest-macos.tar.gz
             manifest: apps/client/build/reelnest-macos.manifest.json
     defaults:
@@ -54,9 +54,8 @@ jobs:
             -o Dir::Etc::sourcelist="/etc/apt/sources.list.d/ubuntu.sources" \
             -o Dir::Etc::sourceparts="-" \
             install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev libsecret-1-dev libmpv-dev mpv
-      - run: flutter pub get --enforce-lockfile
-      - if: matrix.target == 'macos'
-        run: ruby macos/test/media_kit_viewport_test.rb
+      - if: matrix.target != 'macos'
+        run: flutter pub get --enforce-lockfile
       - if: matrix.target == 'linux'
         run: python3 tool/check_linux_viewport_patch.py
       - run: ${{ matrix.command }}

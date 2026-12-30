@@ -240,49 +240,15 @@ class PlayerBasicSettings extends StatelessWidget {
     child: Text(
       title,
       style: TextStyle(
-        fontSize: 11,
+        fontSize: 15,
         fontWeight: FontWeight.w700,
-        color: palette.subdued,
+        color: palette.primary,
       ),
     ),
   );
 
-  Widget row(String title, IconData icon, Widget control) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 28),
-    child: Row(
-      spacing: 10,
-      children: [
-        SizedBox(
-          width: 104,
-          child: Row(
-            spacing: 7,
-            children: [
-              SizedBox(
-                width: 20,
-                child: Icon(icon, size: 12, color: palette.secondary),
-              ),
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: palette.secondary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(child: control),
-      ],
-    ),
-  );
+  Widget row(String title, IconData icon, Widget control) =>
+      PlayerSettingControls(palette).row(title, icon, control);
 
   Widget choices<T>(
     List<T> items,
@@ -291,55 +257,8 @@ class PlayerBasicSettings extends StatelessWidget {
     ValueChanged<T> onSelect, {
     Key Function(T)? keyFor,
     bool wrap = false,
-  }) {
-    Widget button(T item) => Semantics(
-      selected: selected == item,
-      button: true,
-      child: InkWell(
-        key: keyFor?.call(item),
-        onTap: () => onSelect(item),
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          height: 24,
-          constraints: const BoxConstraints(minWidth: 44),
-          padding: const EdgeInsets.symmetric(horizontal: 9),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected == item ? palette.selectedFill : palette.choiceFill,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              width: .8,
-              color: selected == item
-                  ? palette.selectedStroke
-                  : palette.rowStroke,
-            ),
-          ),
-          child: Text(
-            label(item),
-            overflow: wrap ? null : TextOverflow.ellipsis,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: palette.primary,
-            ),
-          ),
-        ),
-      ),
-    );
-    return wrap
-        ? Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 5,
-            runSpacing: 5,
-            children: [for (final item in items) button(item)],
-          )
-        : Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            spacing: 5,
-            children: [for (final item in items) Flexible(child: button(item))],
-          );
-  }
+  }) => PlayerSettingControls(palette)
+      .choices(items, selected, label, onSelect, keyFor: keyFor, wrap: wrap);
 
   Widget toggle(bool value, ValueChanged<bool> onChanged, {Key? key}) => Align(
     alignment: Alignment.centerRight,
@@ -384,7 +303,7 @@ class _PlayerSpeedControlState extends State<PlayerSpeedControl> {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            height: 28,
+            height: 36,
             child: Row(
               spacing: 9,
               children: [
@@ -392,6 +311,8 @@ class _PlayerSpeedControlState extends State<PlayerSpeedControl> {
                   child: SliderOverlayScope(
                     child: Slider(
                       value: value,
+                      semanticFormatterCallback: (v) =>
+                          '播放倍速 ${formatPlayerRate(snap(v))}',
                       min: .5,
                       max: 3,
                       onChangeStart: (v) => setState(() => _drag = v),
@@ -408,13 +329,18 @@ class _PlayerSpeedControlState extends State<PlayerSpeedControl> {
                   ),
                 ),
                 SizedBox(
-                  width: 42,
-                  child: Text(
-                    '${value.toStringAsFixed(2)}x',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: widget.palette.secondary,
+                  width: 58,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${value.toStringAsFixed(2)}×',
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: widget.palette.accent,
+                      ),
                     ),
                   ),
                 ),
@@ -422,16 +348,24 @@ class _PlayerSpeedControlState extends State<PlayerSpeedControl> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 51),
+            padding: const EdgeInsets.only(right: 67),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 for (final tick in const [.5, 1.0, 1.5, 2.0, 2.5, 3.0])
-                  Text(
-                    '${tick}x',
-                    style: TextStyle(
-                      fontSize: 9,
-                      color: widget.palette.subdued,
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '$tick×',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: (value - tick).abs() < .001
+                              ? widget.palette.accent
+                              : widget.palette.secondary,
+                        ),
+                      ),
                     ),
                   ),
               ],

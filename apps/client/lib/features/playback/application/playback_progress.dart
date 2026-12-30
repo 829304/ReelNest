@@ -82,7 +82,7 @@ class PlaybackProgress {
 
   Future<void> get pendingWrites => _writes;
 
-  Future<void> _report(
+  Future<void>? _report(
     EmbyPlaybackPhase phase, {
     required VideoClock value,
     bool force = false,
@@ -93,13 +93,13 @@ class PlaybackProgress {
         selected.remote == null ||
         sessionId == null ||
         emby == null) {
-      return Future.value();
+      return null;
     }
     if (phase != EmbyPlaybackPhase.started && !_reportedStart) {
-      return Future.value();
+      return null;
     }
     if (phase == EmbyPlaybackPhase.started) {
-      if (_reportedStart) return Future.value();
+      if (_reportedStart) return null;
       _reportedStart = true;
     }
     final now = DateTime.now();
@@ -108,12 +108,12 @@ class PlaybackProgress {
         // Keep the latest user pause/seek while an upload is in flight; ordinary
         // clock ticks remain throttled and never create an unbounded backlog.
         if (force) _pendingForcedProgress = value;
-        return Future.value();
+        return null;
       }
       if (!force &&
           _lastReport != null &&
           now.difference(_lastReport!) < remoteReportInterval) {
-        return Future.value();
+        return null;
       }
       _progressPending = true;
     }

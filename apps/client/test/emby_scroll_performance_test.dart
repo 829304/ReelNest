@@ -15,6 +15,7 @@ import 'package:reelnest/features/sources/data/artwork_image_pipeline.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
 import 'package:reelnest/features/sources/presentation/local_media_artwork.dart';
+import 'package:reelnest/features/sources/presentation/emby_video_library_page.dart';
 import 'package:reelnest/ui/widgets/scroll_hover_scope.dart';
 
 final _date = DateTime.utc(2026, 10, 10);
@@ -58,6 +59,88 @@ VideoLibraryEntry _entry(
 }
 
 void main() {
+  // 1x1 fixture pixels model a 172-poster LRU without allocating 256 MiB.
+  if (const bool.fromEnvironment('REELNEST_ARTWORK_PAIR')) {
+    for (final enabled in [false, true]) {
+      testWidgets('paired comparison enabled=$enabled', (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final counts = ArtworkCounters();
+        final queue = ArtworkDecodeQueue(counters: counts);
+        final pipeline = _Pipeline(queue, maximumBytes: 172 * 4)
+          ..useHistory = enabled;
+        final controller = ScrollController();
+        addTearDown(() {
+          controller.dispose();
+          pipeline.dispose();
+          queue.dispose();
+        });
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [embyImagePipelineProvider.overrideWithValue(pipeline)],
+            child: MaterialApp(
+              home: Scaffold(
+                body: GridView.builder(
+                  controller: controller,
+                  scrollCacheExtent: ScrollCacheExtent.pixels(48),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 7,
+                    mainAxisExtent: 300,
+                  ),
+                  itemCount: 245,
+                  itemBuilder: (_, i) => LocalMediaArtwork(
+                    source: _source,
+                    item: _entry('tile$i').item,
+                    eagerPoster: enabled && eagerWallPoster(i, 7),
+                    minimumDecodeWidth: posterGridDecodeWidth,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        Future<void> drain() async {
+          for (var i = 0; i < 50 && pipeline.cache.pendingImageCount > 0; i++) {
+            await tester.pump();
+            await tester.runAsync(() async {
+              await Future<void>.delayed(const Duration(milliseconds: 2));
+            });
+          }
+          await tester.pump();
+          expect(pipeline.cache.pendingImageCount, 0);
+        }
+
+        await drain();
+        for (var step = 0; step < 16; step++) {
+          final moving = controller.animateTo(
+            step.isEven ? 9000 : 0,
+            duration: const Duration(seconds: 1),
+            curve: Curves.linear,
+          );
+          await tester.pump();
+          for (var n = 0; n < 51; n++) {
+            await tester.pump(const Duration(milliseconds: 20));
+            if (pipeline.cache.pendingImageCount > 0) await drain();
+          }
+          await tester.pumpAndSettle();
+          await moving;
+          await drain();
+          final tiles = tester
+              .widgetList<RawImage>(find.byType(RawImage))
+              .where((w) => w.image != null)
+              .length;
+          expect(tiles, greaterThanOrEqualTo(21));
+        }
+        expect(counts.decoded, lessThanOrEqualTo(16 * 245));
+        debugPrint(
+          'U1112 enabled=$enabled unique=${pipeline.reads.toSet().length} decoded=${counts.decoded} reads=${pipeline.reads.length} cache=${pipeline.cache.currentSize}',
+        );
+        await tester.pumpWidget(const SizedBox());
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+  }
   test(
     'snapshot lookups preserve source, parent and refreshed playback state',
     () {
@@ -168,6 +251,9 @@ void main() {
     'poster sizes follow physical display pixels and share nearby buckets',
     () {
       expect(posterDecodeSize(150, 1), (width: 192, height: 288));
+      expect(posterDecodeSize(151, 1.25), posterDecodeSize(152, 1.25));
+      expect(posterDecodeSize(154, 1.25).width, 256);
+      expect(posterDecodeSize(double.infinity, 2).width, 512);
       expect(posterDecodeSize(150, 2), (width: 320, height: 480));
       expect(posterDecodeSize(151, 2), posterDecodeSize(150, 2));
       expect(posterDecodeSize(150, 1, minimumWidth: posterGridDecodeWidth), (
@@ -274,8 +360,113 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.byType(LocalPosterPlaceholder), findsNothing);
+      final artwork = find.byType(LocalMediaArtwork);
+      expect(
+        find.descendant(of: artwork, matching: find.byType(Image)),
+        findsNothing,
+      );
+      final raw = find.descendant(of: artwork, matching: find.byType(RawImage));
+      expect(tester.widget<RawImage>(raw).image, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(pipeline.cache.liveImageCount, 0);
+      expect(tester.takeException(), isNull);
     },
   );
+
+  test('each row starts some posters immediately across grid sizes', () {
+    for (var columns = 1; columns <= 20; columns++) {
+      for (var row = 0; row < 4; row++) {
+        final eager = List.generate(
+          columns,
+          (i) => eagerWallPoster(row * columns + i, columns),
+        ).where((v) => v).length;
+        expect(eager, inInclusiveRange(1, (columns + 3) ~/ 4));
+      }
+    }
+  });
+
+  testWidgets('fast return skips transient misses and binds the stopped row', (
+    tester,
+  ) async {
+    final queue = ArtworkDecodeQueue();
+    final pipeline = _Pipeline(queue)..defer = true;
+    final controller = ScrollController();
+    addTearDown(() {
+      controller.dispose();
+      pipeline.dispose();
+      queue.dispose();
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [embyImagePipelineProvider.overrideWithValue(pipeline)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: ListView.builder(
+              controller: controller,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+              itemExtent: 200,
+              itemCount: 100,
+              itemBuilder: (_, i) => LocalMediaArtwork(
+                source: _source,
+                item: _entry('tile$i').item,
+                eagerPoster: i == 13,
+                minimumDecodeWidth: posterGridDecodeWidth,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(pipeline.reads, contains('tile0'));
+    final moving = controller.animateTo(
+      6000,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.linear,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(pipeline.keys.any((k) => k.itemId == 'tile12'), isTrue);
+    expect(pipeline.reads, contains('tile13'));
+    expect(pipeline.reads, isNot(contains('tile12')));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 110));
+    await moving;
+    await tester.pump();
+    expect(pipeline.reads, contains('tile30'));
+    expect(pipeline.reads, isNot(contains('tile12')));
+    final edge = controller.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.linear,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 470));
+    expect(controller.position.isScrollingNotifier.value, isTrue);
+    expect(pipeline.reads, contains('tile4'));
+    await tester.pump(const Duration(milliseconds: 40));
+    await edge;
+    // At 3000 px/s the platform recommends deferral, but the poster
+    // travels less than a quarter viewport during the first 48 ms.
+    final moderate = controller.animateTo(
+      6000,
+      duration: const Duration(seconds: 2),
+      curve: Curves.linear,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(pipeline.reads, isNot(contains('tile9')));
+    await tester.pump(const Duration(milliseconds: 24));
+    await tester.pump(const Duration(milliseconds: 26));
+    expect(controller.position.isScrollingNotifier.value, isTrue);
+    expect(pipeline.reads, contains('tile9'));
+    await tester.pump(const Duration(milliseconds: 1400));
+    await moderate;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'visible poster matches warmup size and hover retains its artwork subtree',
@@ -468,20 +659,26 @@ void main() {
 }
 
 class _Pipeline extends ArtworkImagePipeline {
-  _Pipeline(ArtworkDecodeQueue queue) : super(decodes: queue);
+  _Pipeline(ArtworkDecodeQueue queue, {super.maximumBytes})
+    : super(decodes: queue);
   final keys = <ArtworkImageKey>[];
+  final reads = <String>[];
+  bool defer = false, useHistory = false;
+  @override
+  bool deferRevisit(ArtworkImageKey key) =>
+      defer || (useHistory && super.deferRevisit(key));
   @override
   ImageProvider<ArtworkImageKey> image(
     ArtworkImageKey key,
     Future<Uint8List> Function() bytes,
   ) {
     keys.add(key);
-    return super.image(
-      key,
-      () async => base64Decode(
+    return super.image(key, () async {
+      reads.add(key.itemId);
+      return base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      ),
-    );
+      );
+    });
   }
 }
 

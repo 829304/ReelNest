@@ -61,6 +61,21 @@ class HomeRepository {
 
   final SourceRepository sources;
 
+  // Share only overlapping reads. Transaction-local data and search scope
+  // revalidation must always go directly to SQLite.
+  final _boardReads = <(String, (int, int, int)), Future<MediaSource>>{};
+  Future<MediaSource> _boardSource(String id) {
+    Future<MediaSource> read() => sources.source(id, includeCounts: false);
+    if (sources.database.inTransaction) return read();
+    final key = (id, sources.sourceViewRevision(id));
+    return _boardReads.putIfAbsent(
+      key,
+      () => read().whenComplete(() {
+        _boardReads.remove(key);
+      }),
+    );
+  }
+
   static bool accepts(MediaSource source) =>
       (source.kind.isDirectorySource ||
           source.kind.isRemoteVideoSource ||
@@ -211,7 +226,7 @@ class HomeRepository {
           .get();
       return (sourceById, rows.map((row) => row.data).toList());
     });
-    return _decodeManualCollectionCards(sourceById, data);
+    return _decodeGroupedCards(sourceById, data);
   }
 
   List<Variable> _variables(MediaSource source) {
@@ -235,7 +250,7 @@ class HomeRepository {
   /// Recommendation scoring needs all public top-level candidates, never all
   /// episodes/details. Transfer and decode this projection off the UI isolate.
   Future<List<HomeVideo>> recommendationCandidates(String sourceId) async {
-    final source = await sources.source(sourceId, includeCounts: false);
+    final source = await _boardSource(sourceId);
     if (!accepts(source)) return [];
     final rows = await sources.database.customSelect('''$_scope
       SELECT * FROM scope WHERE parent_id IS NULL AND type != 'episode'
@@ -358,7 +373,7 @@ class HomeRepository {
   }
 
   Future<HomeStats> stats(String sourceId, double threshold) async {
-    final source = await sources.source(sourceId, includeCounts: false);
+    final source = await _boardSource(sourceId);
     if (!accepts(source)) return const HomeStats();
     final rows = await sources.database
         .customSelect(
@@ -384,6 +399,33 @@ class HomeRepository {
   static const _episodeOrder =
       'COALESCE(season_number,0),COALESCE(episode_number,0),$_titleOrder';
 
+  /// Rank narrow IDs once, then hydrate at most twelve cards per library.
+  /// The same public/source predicates apply before ranking as on the board.
+  Future<Map<String, List<HomeVideo>>> libraryPreviews(String sourceId) async {
+    final source = await _boardSource(sourceId);
+    if (!accepts(source) || !source.kind.isRemoteVideoSource) return {};
+    final rows = await sources.database.customSelect("""
+      $_blocked, ranked AS (
+        SELECT m.source_id, m.local_id, json_extract(r.value,'\$.libraryId') AS collection_id,
+          ROW_NUMBER() OVER (
+            PARTITION BY json_extract(r.value,'\$.libraryId')
+            ORDER BY COALESCE(p.created_at,m.modified) DESC, m.title, m.local_id
+          ) AS slot
+        FROM media m $_remoteJoin
+        LEFT JOIN media_library_preferences p USING(source_id,local_id)
+        WHERE m.parent_id IS NULL AND $_visible
+          AND json_extract(r.value,'\$.libraryId') IS NOT NULL
+          AND lower(coalesce(json_extract(r.value,'\$.collectionType'),'')) NOT IN ('music','photos','photo')
+      )
+      SELECT ranked.collection_id, $_videoColumns
+      FROM ranked JOIN media m USING(source_id,local_id) $_videoJoins
+      WHERE ranked.slot <= 12 ORDER BY ranked.collection_id, ranked.slot
+    """, variables: _variables(source)).get();
+    return _decodeGroupedCards({
+      source.id: source,
+    }, rows.map((r) => r.data).toList());
+  }
+
   /// View-more uses the same query/order, never a truncated cached snapshot.
   /// Offsets advance through classified exclusions as well as visible cards.
   Future<HomeVideoPage> page(
@@ -393,7 +435,7 @@ class HomeRepository {
     int limit = 36,
     double threshold = .9,
   }) async {
-    final source = await sources.source(sourceId, includeCounts: false);
+    final source = await _boardSource(sourceId);
     if (limit <= 0 || !accepts(source)) {
       return HomeVideoPage(const [], nextOffset: offset, hasMore: false);
     }
@@ -413,7 +455,8 @@ class HomeRepository {
         HomeCollection.continueWatching =>
           'parent_id IS NULL AND is_series = 0 AND $_progress > 0 AND $_progress < 0.95',
         HomeCollection.recentlyPlayed =>
-          'parent_id IS NULL AND (position_ms > 0 OR $_progress > 0 OR watched = 1 OR last_played_at IS NOT NULL)',
+          "(parent_id IS NULL OR type='episode') AND (position_ms > 0 OR $_progress > 0 OR watched = 1 OR last_played_at IS NOT NULL)",
+        HomeCollection.recentlyAdded => 'parent_id IS NULL',
         HomeCollection.watchlist => 'parent_id IS NULL AND watchlist = 1',
         HomeCollection.favorites => 'parent_id IS NULL AND favorite = 1',
         HomeCollection.recentSeries => "parent_id IS NULL AND json_array(type,json_extract(remote_metadata,'\$.libraryName'),json_extract(remote_metadata,'\$.collectionType'),json_extract(remote_metadata,'\$.genres')) IN (SELECT value FROM json_each(?))",
@@ -423,6 +466,7 @@ class HomeRepository {
         HomeCollection.highRated => 'score DESC',
         HomeCollection.continueWatching => 'COALESCE(last_played_at,0) DESC',
         HomeCollection.recentlyPlayed => '$_recency DESC',
+        HomeCollection.recentlyAdded => 'created_at DESC',
         HomeCollection.watchlist =>
           'score DESC, COALESCE(activity_updated_at,created_at) DESC',
         HomeCollection.favorites => '$_recency DESC, score DESC',
@@ -501,7 +545,27 @@ class HomeRepository {
     );
   }
 
-  Future<String> _seriesKeys(MediaSource source) async {
+  // Continue watching and recent series share a classification scan only
+  // while it is running. Never reuse results across scopes or revisions.
+  final _classifications =
+      <(String, (int, int, int), String), Future<String>>{};
+
+  Future<String> _seriesKeys(MediaSource source) {
+    if (sources.database.inTransaction) return _readSeriesKeys(source);
+    final key = (
+      source.id,
+      sources.sourceViewRevision(source.id),
+      jsonEncode(source.options.selectedEmbyLibraryIDs),
+    );
+    return _classifications.putIfAbsent(
+      key,
+      () => _readSeriesKeys(source).whenComplete(() {
+        _classifications.remove(key);
+      }),
+    );
+  }
+
+  Future<String> _readSeriesKeys(MediaSource source) async {
     final groups = await sources.database.customSelect('''$_scope
       SELECT DISTINCT type, json_extract(remote_metadata,'\$.libraryName') AS name,
         json_extract(remote_metadata,'\$.collectionType') AS collection,
@@ -627,7 +691,7 @@ List<HomeVideo> _recommendationCandidates(
   return result;
 }
 
-Future<Map<String, List<HomeVideo>>> _decodeManualCollectionCards(
+Future<Map<String, List<HomeVideo>>> _decodeGroupedCards(
   Map<String, MediaSource> sourceById,
   List<Map<String, dynamic>> data,
 ) async {

@@ -10,6 +10,7 @@ import '../../../api/emby/emby_client.dart' show EmbyFailure;
 import '../../../api/emby/emby_subtitle.dart';
 import '../../../api/emby/emby_quality.dart';
 import '../../sources/data/emby_connection_repository.dart';
+import '../../sources/data/emby_detail_repository.dart';
 import '../../sources/data/emby_cache_repository.dart';
 import '../../../player/video_engine.dart';
 import '../../../player/video_tracks.dart';
@@ -73,6 +74,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     required this.sources,
     required this.records,
     required this.createEngine,
+    this.warmEmbyEngine = false,
     this.checkpointInterval = const Duration(seconds: 5),
     this.onCheckpoint,
     PlayerPreferencesRepository? preferences,
@@ -754,6 +756,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   /// playback clock; send all user commands through this session.
   ValueListenable<PlaybackTimelineState> get precision => _precision;
   final VideoEngine Function() createEngine;
+  final bool warmEmbyEngine;
   final Duration checkpointInterval;
   final void Function(MediaIdentity)? onCheckpoint;
   @override
@@ -852,7 +855,32 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   bool get _onlineRemote => item?.remote != null && filePath == null;
 
-  Future<void> open(MediaIdentity identity) => _serialize(() {
+  String? _mediaVersion;
+  String? get mediaVersion => _mediaVersion;
+  MediaIdentity? _versionIdentity;
+
+  // An explicit command can return to the indexed version. Retry and
+  // quality changes retain the active resource, never the next queue item.
+  Future<void> openResource(MediaIdentity identity, String? version) =>
+      _serialize(() {
+        if (_mediaVersion == version &&
+            _versionIdentity == identity &&
+            error != null) {
+          return _retryOrOpen(identity);
+        }
+        return _open(
+          identity,
+          version: version,
+          at: item?.identity == identity && engine != null && _hasClock
+              ? clock.position
+              : null,
+        );
+      });
+
+  Future<void> open(MediaIdentity identity) =>
+      _serialize(() => _retryOrOpen(identity));
+  Future<void> _retryOrOpen(MediaIdentity identity) {
+    final version = _versionIdentity == identity ? _mediaVersion : null;
     if (_onlineRemote &&
         error != null &&
         engine != null &&
@@ -860,6 +888,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         item?.identity == identity) {
       return _open(
         identity,
+        version: version,
         at: clock.position,
         force: true,
         targetQuality: emby?.policyFor(identity.sourceId).canTranscode == false
@@ -870,13 +899,15 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     }
     return _open(
       identity,
+      version: version,
       transientTarget:
           _failedTransientTarget?.identity == identity ||
               (engine == null && error != null && item?.identity == identity)
           ? _failedTransientTarget
           : null,
     );
-  });
+  }
+
   Future<void> openTransient(TransientPlaybackTarget target) =>
       _serialize(() => _open(target.identity, transientTarget: target));
 
@@ -885,13 +916,16 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     EmbyVideoQuality targetQuality = EmbyVideoQuality.source,
     Duration? at,
     bool force = false,
+    String? version,
     bool autoplay = true,
     bool fullTimeline = false,
     TransientPlaybackTarget? transientTarget,
   }) async {
     lastOpenSucceeded = false;
     if (_closed || _closing != null) return;
+    if (force && _versionIdentity == identity) version ??= _mediaVersion;
     if (!force &&
+        _mediaVersion == version &&
         item?.identity == identity &&
         error == null &&
         engine != null) {
@@ -946,7 +980,10 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         _openingPrivate = await authorizeVault?.call(identity) ?? false;
       }
       if (_closed || _closing != null) return;
-      final selected = target?.item ?? await sources.media(identity);
+      final indexed = target?.item ?? await sources.media(identity);
+      final selected = version == null
+          ? indexed
+          : await EmbyDetailRepository.selectVersion(sources, indexed, version);
       final source = target != null
           ? null
           : await sources.source(identity.sourceId, includeCounts: false);
@@ -1087,7 +1124,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       } else if (source.kind == MediaSourceKind.url ||
           (source.kind.isRemoteVideoSource && emby != null)) {
         ({String path, String lease})? cached;
-        if (!force) {
+        if (!force && version == null) {
           trace?.stage('cache_lookup');
           try {
             cached = await cache?.acquire(identity);
@@ -1121,6 +1158,18 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
                       previousLoop.start != null)
               ? Duration.zero
               : resume;
+          // Attach the empty output while waiting for authorization. No media
+          // or credentials reach the candidate until preparePlayback succeeds.
+          // The existing finally block owns it on denial, cancellation or error.
+          if (warmEmbyEngine &&
+              previous == null &&
+              !force &&
+              targetQuality.original &&
+              source.kind == MediaSourceKind.emby &&
+              !_closed &&
+              _closing == null) {
+            candidate = createEngine();
+          }
           resource = (await emby!.preparePlayback(
             selected,
             quality: targetQuality,
@@ -1160,7 +1209,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         }
       }
       if (_closed || _closing != null) return;
-      final current = candidate = createEngine();
+      final current = candidate ??= createEngine();
       if (current is DiagnosableVideoEngine) {
         (current as DiagnosableVideoEngine).diagnosticTrace = trace;
       }
@@ -1320,6 +1369,8 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       _trace = trace;
       candidate = null;
       item = selected;
+      _mediaVersion = version;
+      _versionIdentity = identity;
       _transientTarget = target;
       _failedTransientTarget = null;
       _fileAccess = candidateAccess;
@@ -1394,7 +1445,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       if (precisionEngine != null) {
         _chapterSubscription = precisionEngine.chapterChanges.listen((_) {
           if (engine == current && !loading) {
-            unawaited(refreshTimeline());
+            unawaited(_refreshTimeline(observedBy: current));
           }
         });
       }
@@ -1510,6 +1561,8 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         }
       } else {
         error = message;
+        _mediaVersion = version;
+        _versionIdentity = identity;
         _failedTransientTarget = requestedTarget;
         try {
           await _release(save: false);
@@ -1542,13 +1595,15 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     }
   }
 
-  Future<void> _refreshQueueRecords() async {
+  Future<void> _refreshQueueRecords({bool directory = false}) async {
     if (transient) {
       queueRecords = const {};
       return;
     }
     queueRecords = Map.unmodifiable(
-      await records.readMany(queue.items.map((i) => i.identity)),
+      await records.readMany(
+        (directory ? queue.directoryItems : queue.items).map((i) => i.identity),
+      ),
     );
   }
 
@@ -1566,7 +1621,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     if (_closed || loading || item == null) return;
     try {
       queue = await _queueFor(item!);
-      await _refreshQueueRecords();
+      await _refreshQueueRecords(directory: true);
       transitionMessage = null;
     } catch (_) {
       transitionMessage = '剧集列表读取失败，请重试。';
@@ -1639,6 +1694,11 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   void _startCheckpoints() {
     _checkpoint?.cancel();
+    // Temporary streams and files deliberately never persist history.
+    if (transient) {
+      _checkpoint = null;
+      return;
+    }
     _checkpoint = Timer.periodic(checkpointInterval, (_) => unawaited(save()));
   }
 
@@ -1782,10 +1842,14 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     _progress.reportCommand(clock);
   }
 
-  Future<void> refreshTimeline() => _controls(() async {
-    await _precision.refresh();
-    _updateMarkerSkip();
-  }, failureMessage: '章节或书签读取失败，请重试。');
+  Future<void> refreshTimeline() => _refreshTimeline();
+
+  Future<void> _refreshTimeline({VideoEngine? observedBy}) =>
+      _controls(() async {
+        if (observedBy != null && observedBy != engine) return;
+        await _precision.refresh(readEngine: observedBy == null);
+        _updateMarkerSkip();
+      }, failureMessage: '章节或书签读取失败，请重试。');
 
   Future<int?> analyzeIntroOutroMarkers({
     ScanCancellation? cancellation,

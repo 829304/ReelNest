@@ -68,6 +68,62 @@ void main() {
   });
 
   testWidgets(
+    'wide source selection changes actions and survives resizing',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final files = _Files();
+      final repository = SourceRepository(
+        database: memoryLibraryDatabase(),
+        adapters: {MediaSourceKind.localFolder: files},
+      );
+      addTearDown(repository.close);
+      for (final name in ['Online', 'Offline']) {
+        await repository.add(
+          kind: MediaSourceKind.localFolder,
+          name: name,
+          location: '/$name',
+        );
+      }
+      final container = ProviderContainer(
+        overrides: [sourceRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const Scaffold(
+              body: ColoredBox(color: Colors.white, child: SourcesPage()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sources = await repository.sources();
+      final other = sources.last;
+      await tester.tap(find.byKey(ValueKey('manage-source-${other.id}')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('source-${other.id}')), findsOneWidget);
+      expect(find.byKey(ValueKey('source-${sources.first.id}')), findsNothing);
+      tester.view.physicalSize = const Size(836, 720);
+      await tester.pumpAndSettle();
+      expect(find.text('已连接媒体源'), findsOneWidget);
+      tester.view.physicalSize = const Size(1280, 720);
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('source-${other.id}')), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
+  );
+  testWidgets(
     'connected/offline groups, scan-all and focus refresh use actual reachability',
     (tester) async {
       tester.view.devicePixelRatio = 1;

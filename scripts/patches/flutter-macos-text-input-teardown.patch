@@ -1,0 +1,13 @@
+--- a/engine/src/flutter/shell/platform/darwin/macos/framework/Source/FlutterTextInputPlugin.mm
++++ b/engine/src/flutter/shell/platform/darwin/macos/framework/Source/FlutterTextInputPlugin.mm
+@@ -409,3 +409,9 @@
+ - (void)dealloc {
+-  [_channel setMethodCallHandler:nil];
++  // The engine owns the handler table and is the relay's weak parent.
++  // During engine destruction the table dies with it. Only unregister
++  // independently when the owner can still service the cleanup request.
++  __attribute__((objc_precise_lifetime)) id<FlutterTextInputPluginDelegate> owner = _delegate;
++  if (owner) {
++    [_channel setMethodCallHandler:nil];
++  }
+ }

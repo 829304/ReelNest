@@ -28,7 +28,7 @@ import 'package:reelnest/features/metadata/application/metadata_supplement_provi
 import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
 import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
-import 'package:reelnest/features/settings/presentation/settings_page.dart';
+
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/source_settings_sheet.dart';
@@ -46,7 +46,7 @@ import 'support/test_window.dart';
 void main() {
   Finder settingsPageScroll() => find
       .descendant(
-        of: find.byType(SettingsPage),
+        of: find.byKey(const PageStorageKey("settings-媒体库")),
         matching: find.byWidgetPredicate(
           (widget) =>
               widget is Scrollable &&
@@ -55,6 +55,10 @@ void main() {
       )
       .first;
   Future<void> revealHealthSettings(WidgetTester tester) async {
+    final tab = find.byKey(const ValueKey('settings-tab-媒体库'));
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('数据、存储与诊断'),
       220,
@@ -194,7 +198,7 @@ void main() {
         String score(String title) => tester
             .widget<Text>(find.byKey(ValueKey('health-overview-$title')))
             .data!;
-        expect(score('健康评分'), '79%');
+        expect(score('巡检得分'), '79 分');
         expect(score('资料完整'), '88%');
         expect(score('来源可用'), '1/1');
         expect(score('后台任务'), '1');
@@ -241,7 +245,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('nav-仪表盘')));
         await tester.pumpAndSettle();
-        expect(score('健康评分'), '79%');
+        expect(score('巡检得分'), '79 分');
         expect(homeScore(), 73);
         expect(probes, probeCount);
         expect(tester.takeException(), isNull);
@@ -487,6 +491,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('nav-仪表盘')));
+      await tester.pumpAndSettle();
+      final tool = find.byKey(const ValueKey('health-tool-来源'));
+      await reveal(tester, tool);
+      await tester.tap(tool);
+      await tester.pumpAndSettle();
+      await reveal(tester, find.text('挂载源在线监测'));
+      expect(find.text('影视元数据监测'), findsNothing);
+      final all = find.byKey(const ValueKey('health-tool-全部'));
+      await tester.ensureVisible(all);
+      await tester.pumpAndSettle();
+      await tester.tap(all);
       await tester.pumpAndSettle();
       expect(find.text('挂载源在线监测'), findsOneWidget);
       await reveal(tester, find.text('缺封面等 3 项'));

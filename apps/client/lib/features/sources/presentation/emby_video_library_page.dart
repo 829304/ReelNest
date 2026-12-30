@@ -7,6 +7,7 @@ import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/app_menu_control.dart';
 import '../../../ui/widgets/library_controls.dart';
 import '../../../ui/widgets/library_state_panel.dart';
+import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/app_confirmation_dialog.dart';
 import '../../../ui/widgets/source_icons.dart';
 import '../../../ui/widgets/scroll_hover_scope.dart';
@@ -20,9 +21,16 @@ import '../application/emby_providers.dart';
 import '../domain/emby_library.dart';
 import '../data/emby_browse_repository.dart';
 import '../data/artwork_image_pipeline.dart';
+import '../data/emby_cache_repository.dart' show ArtworkPriority;
 import 'emby_detail_extras.dart';
 import 'local_media_artwork.dart';
 import 'video_library_page_state.dart';
+
+bool eagerWallPoster(int index, int columns) {
+  final column = index % columns;
+  final row = index ~/ columns;
+  return columns == 1 || column % 4 == row % 2;
+}
 
 class EmbyVideoLibraryPage extends ConsumerStatefulWidget {
   const EmbyVideoLibraryPage({required this.destination, super.key});
@@ -38,8 +46,18 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
   double _contentOpacity = 1;
   int _contentBreath = 0;
   Object? _warmWindow;
+  bool _pageVisible = false;
+  final _wallOwner = Object();
+  ArtworkImagePipeline? _wallPipeline;
+
+  void _leaveWall() {
+    _wallPipeline?.leaveWall(_wallOwner);
+    _wallPipeline = null;
+  }
+
   Object? _controlsSnapshot;
   EmbyVideoDestination? _controlsDestination;
+  List<VideoLibraryEntry> _scopedEntries = const [];
   List<String> _genres = const [];
   List<VideoLibrarySort> _sorts = const [];
 
@@ -62,7 +80,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
     try {
       final source = await ref
           .read(sourceRepositoryProvider)
-          .source(widget.destination.sourceId);
+          .source(widget.destination.sourceId, includeCounts: false);
       if (!mounted || generation != pageGeneration || source.lastScan != null) {
         return;
       }
@@ -96,7 +114,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
   }
 
   void _nearEnd() {
-    if (scrollController.hasClients &&
+    if (_pageVisible &&
+        scrollController.hasClients &&
         scrollController.position.extentAfter < 600) {
       unawaited(_loadNext());
     }
@@ -129,6 +148,15 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
     }
   }
 
+  bool get _desktopWall =>
+      !listView &&
+      switch (Theme.of(context).platform) {
+        TargetPlatform.macOS ||
+        TargetPlatform.windows ||
+        TargetPlatform.linux => true,
+        _ => false,
+      };
+
   void _prewarm(
     List<VideoLibraryEntry> entries,
     int index,
@@ -136,7 +164,18 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
     MediaSource source,
     ({int width, int height}) target,
   ) {
-    if (index % (columns * 2) != 0) return;
+    if (!_pageVisible || index % (columns * 2) != 0) return;
+    final wall = _desktopWall;
+    // SliverGrid already mounts a small leading strip. During a fling the
+    // next two rows may be behind us before their downloads even start.
+    bool moving() =>
+        wall &&
+        scrollController.hasClients &&
+        scrollController.position.isScrollingNotifier.value;
+    if (moving()) {
+      _warmWindow = null;
+      return;
+    }
     final revision = source.lastScan?.millisecondsSinceEpoch ?? 0;
     final stamp = (
       widget.destination,
@@ -149,29 +188,43 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
     if (_warmWindow == stamp) return;
     _warmWindow = stamp;
     final generation = pageGeneration;
+    bool current() =>
+        mounted &&
+        _pageVisible &&
+        generation == pageGeneration &&
+        _warmWindow == stamp &&
+        !moving();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || generation != pageGeneration || _warmWindow != stamp) {
-        return;
-      }
+      if (!current()) return;
       final cache = ref.read(embyCacheProvider);
       final pipeline = ref.read(embyImagePipelineProvider);
       unawaited(
-        pipeline.prewarm([
-          for (final entry in entries.skip(index).take(columns * 2))
-            if (entry.item.posterPath case final String path)
-              (
-                key: (
-                  sourceId: source.id,
-                  itemId: path,
-                  backdrop: false,
-                  index: 0,
-                  width: target.width,
-                  height: target.height,
-                  revision: revision,
+        pipeline.prewarm(
+          [
+            for (final entry in entries.skip(index).take(columns * 2))
+              if (entry.item.posterPath case final String path)
+                (
+                  key: (
+                    sourceId: source.id,
+                    itemId: path,
+                    backdrop: false,
+                    index: 0,
+                    width: target.width,
+                    height: target.height,
+                    revision: revision,
+                  ),
+                  bytes: () => cache.artwork(
+                    source.id,
+                    path,
+                    revision: revision,
+                    priority: ArtworkPriority.background,
+                  ),
                 ),
-                bytes: () => cache.artwork(source.id, path, revision: revision),
-              ),
-        ]),
+          ],
+          canContinue: current,
+          promote: (key) =>
+              cache.promotePoster(key.sourceId, key.itemId, key.revision),
+        ),
       );
     });
   }
@@ -244,6 +297,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
   void didUpdateWidget(EmbyVideoLibraryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.destination != widget.destination) {
+      _leaveWall();
       _browseToken?.cancel();
       _browse = null;
       _browsePreparing = false;
@@ -263,6 +317,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
 
   @override
   void dispose() {
+    _leaveWall();
     _browseToken?.cancel();
     super.dispose();
   }
@@ -288,6 +343,27 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
 
   @override
   Widget build(BuildContext context) {
+    final wasVisible = _pageVisible;
+    _pageVisible =
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (_pageVisible && _desktopWall) {
+      final pipeline = ref.watch(embyImagePipelineProvider);
+      if (!identical(_wallPipeline, pipeline)) {
+        _leaveWall();
+        _wallPipeline = pipeline;
+        pipeline.enterWall(_wallOwner);
+      }
+    } else {
+      _leaveWall();
+    }
+    if (!_pageVisible) {
+      _warmWindow = null;
+    } else if (!wasVisible && _browse != null && _browseError == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _browseError == null) _nearEnd();
+      });
+    }
     final destination = widget.destination;
     final source = ref
         .watch(sourcesProvider)
@@ -327,7 +403,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
         _controlsDestination != destination) {
       _controlsSnapshot = data;
       _controlsDestination = destination;
-      final scoped = data?.scope(destination) ?? [];
+      final scoped = data?.scope(destination) ?? <VideoLibraryEntry>[];
+      _scopedEntries = scoped;
       _genres =
           scoped
               .expand((e) => e.item.remote?.genres ?? <String>[])
@@ -398,6 +475,9 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
             child: ScrollHoverScope(
               child: CustomScrollView(
                 controller: scrollController,
+                scrollCacheExtent: _desktopWall
+                    ? const ScrollCacheExtent.pixels(48)
+                    : null,
                 key: PageStorageKey(destination),
                 slivers: [
                   inset(
@@ -472,6 +552,8 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
                             ),
                             key: const ValueKey('emby-library-sort-menu'),
                           ),
+                          libraryRefinements(settings, _scopedEntries),
+                          libraryViewControls(),
                         ],
                       ),
                       bottom: 8,
@@ -487,6 +569,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
                   if (_error != null)
                     inset(
                       LibraryStatusPanel(
+                        kind: AppFeedbackKind.error,
                         minHeight: 190,
                         palette: palette,
                         icon: Icons.cloud_off_rounded,
@@ -499,6 +582,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
                   else if (snapshot.hasError)
                     inset(
                       LibraryStatusPanel(
+                        kind: AppFeedbackKind.error,
                         minHeight: 190,
                         palette: palette,
                         icon: Icons.cloud_off_rounded,
@@ -556,6 +640,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
                       error: (error, _) => [
                         inset(
                           LibraryStatusPanel(
+                            kind: AppFeedbackKind.error,
                             minHeight: 190,
                             palette: palette,
                             icon: Icons.error_outline_rounded,
@@ -599,25 +684,27 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
                             ),
                             sliver: SliverLayoutBuilder(
                               builder: (context, constraints) {
-                                final columns =
-                                    ((constraints.crossAxisExtent + 20) / 170)
-                                        .floor()
-                                        .clamp(1, 100);
+                                final grid = libraryGrid(
+                                  context,
+                                  constraints.crossAxisExtent,
+                                );
+                                final columns = grid.crossAxisCount;
+                                final wall = _desktopWall;
+                                final floor =
+                                    _wallPipeline?.wallDecodeFloor ??
+                                    posterGridDecodeWidth;
                                 final target = posterDecodeSize(
-                                  (constraints.crossAxisExtent -
-                                          20 * (columns - 1)) /
-                                      columns,
+                                  listView
+                                      ? 68
+                                      : (constraints.crossAxisExtent -
+                                                grid.crossAxisSpacing *
+                                                    (columns - 1)) /
+                                            columns,
                                   MediaQuery.devicePixelRatioOf(context),
-                                  minimumWidth: posterGridDecodeWidth,
+                                  minimumWidth: floor,
                                 );
                                 return SliverGrid.builder(
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                        crossAxisCount: columns,
-                                        crossAxisSpacing: 20,
-                                        mainAxisSpacing: 30,
-                                        childAspectRatio: 2 / 3,
-                                      ),
+                                  gridDelegate: grid,
                                   itemCount: entries.length,
                                   itemBuilder: (context, index) {
                                     _prewarm(
@@ -633,6 +720,14 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
                                       ),
                                       item: entries[index].item,
                                       child: LocalMediaCard(
+                                        posterFloor: floor,
+                                        // Stagger eager columns across rows so an
+                                        // evicted range never defers every tile.
+                                        eagerPoster:
+                                            wall &&
+                                            eagerWallPoster(index, columns),
+                                        libraryEntry: entries[index],
+                                        listView: listView,
                                         source: data.source,
                                         item: entries[index].item,
                                         progress: entries[index].progress,
@@ -782,6 +877,7 @@ class _EmbyVideoLibraryPageState extends ConsumerState<EmbyVideoLibraryPage>
       label: Text(selectionMode ? '完成' : '选择'),
     );
     return VideoLibraryPageHeader(
+      browse: true,
       title: title,
       subtitle: partiallyLoaded
           ? '浏览、筛选和管理已载入内容 · $visibleCount 项'

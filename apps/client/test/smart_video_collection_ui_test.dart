@@ -278,6 +278,11 @@ void main() {
         ),
       );
       await _settle(tester);
+      await tester.ensureVisible(find.text('智能合集'));
+      await tester.tap(find.text('智能合集'));
+      await _settle(tester);
+      await tester.ensureVisible(find.text('混合智能合集'));
+      await _settle(tester);
       expect(
         find.byKey(ValueKey('smart-collection-sidebar-${collection.id}')),
         findsOneWidget,
@@ -489,9 +494,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     final before = scroll.offset;
     final card = find.byType(LocalMediaCard).hitTestable().first;
-    await tester.tap(
-      find.descendant(of: card, matching: find.byType(TextButton)).first,
-    );
+    await tester.tap(card);
     await _settle(tester);
     expect(find.byKey(const ValueKey('media-detail-header')), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -554,6 +557,13 @@ void main() {
       ValueKey('home-manual-collection-${manual.id}'),
     );
     final smartKey = find.byKey(ValueKey('home-smart-collection-${smart.id}'));
+    await tester.ensureVisible(
+      find.byKey(
+        ValueKey('home-smart-collection-${smart.id}'),
+        skipOffstage: false,
+      ),
+    );
+    await _settle(tester);
     expect(manualKey, findsOneWidget);
     expect(smartKey, findsOneWidget);
     final rows = tester

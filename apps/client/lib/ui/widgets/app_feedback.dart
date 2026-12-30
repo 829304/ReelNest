@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_palette.dart';
+import '../theme/design_tokens.dart';
 import 'source_sheet_button.dart';
 
 enum AppFeedbackKind { information, success, warning, error }
@@ -23,7 +25,9 @@ void showAppToast(
   // Isolated widget hosts that do not install the application feedback scope
   // retain a safe fallback. ReelNestApp always installs the floating host.
   final screenWidth = MediaQuery.sizeOf(context).width;
-  final toastWidth = screenWidth >= 480 ? 440.0 : screenWidth - 32;
+  final toastWidth = screenWidth >= 480
+      ? 440.0
+      : math.max(1.0, screenWidth - 32);
   final messenger = ScaffoldMessenger.of(context);
   messenger
     ..hideCurrentSnackBar()
@@ -32,6 +36,7 @@ void showAppToast(
         content: AppInlineNotice(message: message, kind: kind, floating: true),
         behavior: SnackBarBehavior.floating,
         width: toastWidth,
+        duration: duration,
         elevation: 0,
         padding: EdgeInsets.zero,
         backgroundColor: Colors.transparent,
@@ -262,13 +267,15 @@ class _AppFloatingNoticeSwitcher extends StatelessWidget {
       child: Align(
         alignment: Alignment.topCenter,
         child: AnimatedSwitcher(
-          duration: Duration(milliseconds: reduceMotion ? 0 : 220),
-          reverseDuration: Duration(milliseconds: reduceMotion ? 0 : 160),
+          duration: reduceMotion
+              ? Duration.zero
+              : DesignTokens.contentCrossfadeMotion,
+          reverseDuration: reduceMotion
+              ? Duration.zero
+              : DesignTokens.hoverMotion,
           transitionBuilder: (child, animation) {
-            final curved = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInCubic,
+            final curved = animation.drive(
+              CurveTween(curve: Curves.easeOutCubic),
             );
             return FadeTransition(
               opacity: curved,
@@ -321,7 +328,7 @@ class _AppFloatingNoticeCardState extends State<_AppFloatingNoticeCard> {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final tint = _appFeedbackTint(widget.notice.kind, dark: dark);
+    final tint = widget.notice.kind.tint(context);
     final icon = _appFeedbackIcon(widget.notice.kind);
     final textStyle = TextStyle(
       color: Theme.of(context).colorScheme.onSurface,
@@ -342,19 +349,23 @@ class _AppFloatingNoticeCardState extends State<_AppFloatingNoticeCard> {
           maxLines: 1,
         )..layout(maxWidth: maximumWidth);
         final width = (painter.width + 98).clamp(146.0, maximumWidth);
+        final truncated =
+            painter.didExceedMaxLines || painter.width > width - 96;
+        painter.dispose();
         return Semantics(
           liveRegion: true,
-          label: widget.notice.message,
           child: MouseRegion(
             onEnter: (_) => setState(() => _hovered = true),
             onExit: (_) => setState(() => _hovered = false),
             child: AnimatedScale(
               scale: _hovered && !reduceMotion ? 1.006 : 1,
-              duration: Duration(milliseconds: reduceMotion ? 0 : 140),
+              duration: reduceMotion ? Duration.zero : DesignTokens.hoverMotion,
               curve: Curves.easeOut,
               child: AnimatedContainer(
                 key: const ValueKey('app-floating-notice-card'),
-                duration: Duration(milliseconds: reduceMotion ? 0 : 140),
+                duration: reduceMotion
+                    ? Duration.zero
+                    : DesignTokens.hoverMotion,
                 width: width,
                 constraints: BoxConstraints(
                   minHeight: 48,
@@ -365,13 +376,9 @@ class _AppFloatingNoticeCardState extends State<_AppFloatingNoticeCard> {
                   vertical: 10,
                 ),
                 decoration: BoxDecoration(
-                  color: dark ? const Color(0xFF213040) : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: dark
-                        ? const Color(0xFF334459)
-                        : const Color(0xFFE6EAF1),
-                  ),
+                  color: context.appPalette.surface,
+                  borderRadius: BorderRadius.circular(DesignTokens.cardRadius),
+                  border: Border.all(color: context.appPalette.border),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: dark ? .20 : .11),
@@ -394,12 +401,16 @@ class _AppFloatingNoticeCardState extends State<_AppFloatingNoticeCard> {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        widget.notice.message,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: textStyle,
+                      child: Tooltip(
+                        message: truncated ? widget.notice.message : '',
+                        excludeFromSemantics: true,
+                        child: Text(
+                          widget.notice.message,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: textStyle,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -429,13 +440,14 @@ class _AppFloatingNoticeCardState extends State<_AppFloatingNoticeCard> {
   }
 }
 
-Color _appFeedbackTint(AppFeedbackKind kind, {required bool dark}) =>
-    switch (kind) {
-      AppFeedbackKind.information => Color(dark ? 0xFF87D0F4 : 0xFF2E90FA),
-      AppFeedbackKind.success => Color(dark ? 0xFF67E19A : 0xFF1F9D57),
-      AppFeedbackKind.warning => Color(dark ? 0xFFFFC66D : 0xFFD98A00),
-      AppFeedbackKind.error => Color(dark ? 0xFFFF8E8E : 0xFFD92D20),
-    };
+extension AppFeedbackColor on AppFeedbackKind {
+  Color tint(BuildContext context) => switch (this) {
+    AppFeedbackKind.information => context.appPalette.accent,
+    AppFeedbackKind.success => context.appPalette.success,
+    AppFeedbackKind.warning => context.appPalette.warning,
+    AppFeedbackKind.error => Theme.of(context).colorScheme.error,
+  };
+}
 
 IconData _appFeedbackIcon(AppFeedbackKind kind) => switch (kind) {
   AppFeedbackKind.information => Icons.info_outline_rounded,
@@ -451,6 +463,9 @@ class AppInlineNotice extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.floating = false,
+    this.icon,
+    this.compact = false,
+    this.loading = false,
     super.key,
   });
 
@@ -459,19 +474,24 @@ class AppInlineNotice extends StatelessWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
   final bool floating;
+  final IconData? icon;
+  final bool compact, loading;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final tint = _appFeedbackTint(kind, dark: dark);
-    final icon = _appFeedbackIcon(kind);
+    final tint = kind.tint(context);
+    final symbol =
+        icon ?? (loading ? Icons.sync_rounded : _appFeedbackIcon(kind));
     return Semantics(
       liveRegion: true,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
           color: tint.withValues(alpha: dark ? .14 : .08),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(DesignTokens.cardRadius),
           border: Border.all(color: tint.withValues(alpha: .24)),
           boxShadow: floating
               ? [
@@ -487,13 +507,22 @@ class AppInlineNotice extends StatelessWidget {
           builder: (context, constraints) {
             final hasAction = onAction != null && actionLabel != null;
             final scaled = MediaQuery.textScalerOf(context).scale(12) > 17;
-            final compact = hasAction && (constraints.maxWidth < 360 || scaled);
+            final stackAction =
+                hasAction && (constraints.maxWidth < 360 || scaled);
             final content = Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 1),
-                  child: Icon(icon, size: 17, color: tint),
+                  child: loading && !MediaQuery.disableAnimationsOf(context)
+                      ? TweenAnimationBuilder<double>(
+                          tween: Tween(begin: .45, end: 1),
+                          duration: DesignTokens.contentCrossfadeMotion,
+                          builder: (context, value, child) =>
+                              Opacity(opacity: value, child: child),
+                          child: Icon(symbol, size: 17, color: tint),
+                        )
+                      : Icon(symbol, size: 17, color: tint),
                 ),
                 const SizedBox(width: 9),
                 Expanded(
@@ -514,10 +543,9 @@ class AppInlineNotice extends StatelessWidget {
               height: 30,
               horizontalPadding: 11,
               outlined: true,
-              danger: kind == AppFeedbackKind.error,
               onPressed: onAction,
             );
-            if (compact) {
+            if (stackAction) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

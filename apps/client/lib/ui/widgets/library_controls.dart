@@ -42,50 +42,33 @@ class LibraryControlBar extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: trailing,
     );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border, width: .8),
-        boxShadow: remote
-            ? [
-                BoxShadow(
-                  color: palette.shadow.withValues(
-                    alpha: palette.dark ? .13 : .035,
-                  ),
-                  blurRadius: 18,
-                  offset: const Offset(0, 7),
-                ),
-              ]
-            : null,
-      ),
-      child: LayoutBuilder(
-        builder: (_, constraints) => constraints.maxWidth >= 720
-            ? Row(
-                children: [
-                  group,
-                  const SizedBox(width: 18),
-                  Expanded(
-                    child: Align(alignment: Alignment.centerRight, child: tail),
-                  ),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SingleChildScrollView(
-                    key: ValueKey('$prefix-library-filter-scroll'),
-                    scrollDirection: Axis.horizontal,
-                    child: group,
-                  ),
-                  if (trailing.isNotEmpty) ...[
-                    const SizedBox(height: 9),
-                    Align(alignment: Alignment.centerRight, child: tail),
-                  ],
-                ],
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        final compact =
+            constraints.maxWidth < 920 ||
+            MediaQuery.textScalerOf(context).scale(13) > 16;
+        if (compact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SingleChildScrollView(
+                key: ValueKey('$prefix-library-filter-scroll'),
+                scrollDirection: Axis.horizontal,
+                child: group,
               ),
-      ),
+              const SizedBox(height: 8),
+              tail,
+            ],
+          );
+        }
+        return Row(
+          children: [
+            group,
+            const SizedBox(width: 12),
+            Expanded(child: tail),
+          ],
+        );
+      },
     );
   }
 }

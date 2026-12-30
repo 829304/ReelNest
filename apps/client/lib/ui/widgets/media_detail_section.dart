@@ -29,43 +29,40 @@ class MediaDetailSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final card = DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final card = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Icon(
-                  icon,
-                  size: iconSize,
-                  color: useThemeIconColor ? null : palette.menuText,
-                ),
-                const SizedBox(width: 8),
-                Text(
+            Icon(
+              icon,
+              size: iconSize,
+              color: useThemeIconColor ? null : palette.menuText,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: titleSize,
+                    fontSize: titleSize + 3,
                     fontWeight: titleWeight,
                   ),
                 ),
-                if (headerTrailing case final trailing?) ...[
-                  const Spacer(),
-                  trailing,
-                ],
-              ],
+              ),
             ),
-            SizedBox(height: headerGap),
-            child,
+            if (headerTrailing case final trailing?) ...[
+              const SizedBox(width: 8),
+              Flexible(
+                child: Align(alignment: Alignment.centerRight, child: trailing),
+              ),
+            ],
           ],
         ),
-      ),
+        SizedBox(height: headerGap),
+        child,
+      ],
     );
     return bottomGap == 0
         ? card

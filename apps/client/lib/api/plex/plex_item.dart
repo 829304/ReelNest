@@ -106,8 +106,10 @@ EmbyItem plexItem(XmlElement node, Uri server) {
   }
   final mediaSources = <Map<String, dynamic>>[];
   for (final media in node.findElements('Media')) {
-    for (final part in media.findElements('Part')) {
+    final parts = media.findElements('Part').toList();
+    for (final part in parts) {
       mediaSources.add({
+        if (parts.length > 1) 'IsMultipart': true,
         'Id': plexText(part, 'id'),
         'Container':
             plexText(part, 'container') ?? plexText(media, 'container'),

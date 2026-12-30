@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../domain/media_source.dart';
 import '../../sources/application/emby_providers.dart';
 import '../../metadata/application/tmdb_providers.dart';
 import '../../metadata/data/tmdb_artwork_store.dart';
@@ -21,10 +22,14 @@ final homeArtworkPaletteProvider = FutureProvider.autoDispose
       if (relative == null || relative.isEmpty) {
         return HomeArtworkPalette.fallback;
       }
+      final cancellation = ScanCancellation();
+      ref.onDispose(cancellation.cancel);
       try {
         final source = video.source;
+        // Keep only the palette for 30s. Watching the byte provider here
+        // would also pin every encoded poster for the entire retention time.
         final bytes = source.kind.isRemoteVideoSource
-            ? await ref.watch(
+            ? await ref.read(
                 embyArtworkProvider((
                   sourceId: source.id,
                   itemId: relative,
@@ -68,7 +73,7 @@ final homeArtworkPaletteProvider = FutureProvider.autoDispose
           } finally {
             codec.dispose();
           }
-        });
+        }, cancellation: cancellation);
         if (ref.mounted) {
           final link = ref.keepAlive();
           final expiry = Timer(const Duration(seconds: 30), link.close);

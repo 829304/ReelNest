@@ -5,9 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../domain/media_source.dart';
+import '../../../ui/theme/design_tokens.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
+import '../../../ui/widgets/library_state_panel.dart';
+import '../../../ui/widgets/app_feedback.dart';
 import '../../sources/application/source_providers.dart';
+import '../../sources/application/emby_providers.dart';
+import '../../sources/domain/emby_library.dart';
 import '../application/home_providers.dart';
+import '../application/home_source.dart';
 import '../application/home_layout_provider.dart';
 import '../application/home_music_providers.dart';
 import '../data/home_repository.dart';
@@ -34,7 +40,8 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> {
+class _HomePageState extends ConsumerState<HomePage>
+    with WidgetsBindingObserver {
   final _search = TextEditingController();
   final _scroll = ScrollController();
   final _viewportKey = GlobalKey();
@@ -58,14 +65,41 @@ class _HomePageState extends ConsumerState<HomePage> {
     _debounce = Timer(const Duration(milliseconds: 180), _submit);
   }
 
-  void _endDrag() {
+  bool _visible = true;
+  bool _windowHidden = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    didChangeAppLifecycleState(
+      binding.lifecycleState ?? AppLifecycleState.resumed,
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _windowHidden =
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached;
+    if (_windowHidden) _stopScroll();
+  }
+
+  void _stopScroll() {
     _dragScroll?.cancel();
     _dragScroll = null;
     _dragVelocity = 0;
+  }
+
+  void _endDrag() {
+    _stopScroll();
     if (mounted && _dragged != null) setState(() => _dragged = null);
   }
 
   void _updateDrag(DragUpdateDetails details) {
+    if (!_visible || _windowHidden || _dragged == null) return;
     final box = _viewportKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !_scroll.hasClients) return;
     final y = box.globalToLocal(details.globalPosition).dy;
@@ -76,20 +110,25 @@ class _HomePageState extends ConsumerState<HomePage> {
         : y > bottom
         ? ((y - bottom) / 3).clamp(2.0, 22.0)
         : 0.0;
+    if (_dragVelocity == 0) return _stopScroll();
     _dragScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
-      if (!mounted || _dragged == null || !_scroll.hasClients) return;
+      if (!mounted || _dragged == null || !_scroll.hasClients) {
+        return _stopScroll();
+      }
       final next = (_scroll.offset + _dragVelocity).clamp(
         0.0,
         _scroll.position.maxScrollExtent,
       );
-      if (next != _scroll.offset) _scroll.jumpTo(next);
+      if (next == _scroll.offset) return _stopScroll();
+      _scroll.jumpTo(next);
     });
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
-    _dragScroll?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _stopScroll();
     _scroll.dispose();
     _search.dispose();
     super.dispose();
@@ -97,11 +136,15 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    _visible =
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (!_visible) _stopScroll();
     final palette = SourceSheetPalette.of(context);
     return HomePageBackground(
       color: palette.page,
       child: ref
-          .watch(sidebarSourcesProvider)
+          .watch(homeSourcesProvider)
           .when(
             skipLoadingOnReload: true,
             loading: () => const _HomeBootstrapState(
@@ -147,7 +190,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
     final modules = {
       for (final c in HomeCollection.values)
-        c: ref.watch(homeCollectionProvider(c)),
+        if (usesDesktopShell || c != HomeCollection.recentlyAdded)
+          c: ref.watch(homeCollectionProvider(c)),
     };
     var stats = const HomeStats();
     var ready = 0, loading = music.isLoading;
@@ -185,6 +229,60 @@ class _HomePageState extends ConsumerState<HomePage> {
       errors['manual-collection-previews'] = '手动集合：首页预览读取失败。';
     }
     final visible = ref.watch(homeVisibleCardsProvider);
+    final rows = <HomeVideoRow>[];
+    final current = eligible.firstOrNull;
+    if (usesDesktopShell &&
+        current != null &&
+        layoutState.layout.added.contains(HomeModule.libraries)) {
+      final id = current.id;
+      if (current.kind.isRemoteVideoSource) {
+        final catalog = ref.watch(embyBrowseCatalogProvider(id));
+        final previews = ref.watch(homeLibraryPreviewsProvider(id));
+        loading |= catalog.isLoading || previews.isLoading;
+        if (catalog.hasError || previews.hasError) {
+          errors['library-rows'] = '${current.name}：媒体库预览读取失败。';
+        }
+        for (final library in catalog.value ?? const []) {
+          if (const {
+            'music',
+            'photos',
+            'photo',
+          }.contains(library.collectionType?.toLowerCase())) {
+            continue;
+          }
+          final items = visible(previews.value?[library.id] ?? [])
+              .where((v) => v.item.displayType != 'music')
+              .toList();
+          if (items.isEmpty) continue;
+          final path = embyVideoLocation((
+            sourceId: id,
+            section: EmbyVideoSection.videos,
+            libraryId: library.id,
+          ));
+          rows.add(
+            HomeVideoRow.library(
+              key: ValueKey(path),
+              location: path,
+              title: library.name,
+              items: items,
+            ),
+          );
+        }
+      } else {
+        final items = modules[HomeCollection.recentlyAdded]?.items ?? [];
+        final path = Uri(pathSegments: ['', 'sources', id]).toString();
+        if (items.isNotEmpty) {
+          rows.add(
+            HomeVideoRow.library(
+              key: ValueKey(path),
+              location: path,
+              title: current.name,
+              items: items,
+            ),
+          );
+        }
+      }
+    }
     final publishedCollections = [
       for (final collection in manualCollections.value ?? const [])
         if (collection.showOnHome)
@@ -230,208 +328,265 @@ class _HomePageState extends ConsumerState<HomePage> {
     return Stack(
       key: _viewportKey,
       children: [
-        CustomScrollView(
-          key: const PageStorageKey('home-overview'),
-          controller: _scroll,
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(36, 28, 36, 0),
-              sliver: SliverToBoxAdapter(
-                child: HomeHeader(
-                  greeting: greeting,
-                  controller: _search,
-                  onChanged: _changed,
-                  onSubmit: _submit,
-                ),
-              ),
-            ),
-            if (sources.isEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.all(36),
-                sliver: SliverToBoxAdapter(
-                  child: _empty(
-                    context,
-                    palette,
-                    '媒体源待添加',
-                    '接入本地文件夹、移动硬盘、网络挂载、Emby、Jellyfin 或 Plex 媒体库后，ReelNest 会整理索引。',
-                  ),
-                ),
-              )
-            else if (_query.isNotEmpty)
-              HomeSearchResults(key: ValueKey(_query), query: _query)
-            else ...[
-              if (loading || partial)
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(36, 12, 36, 0),
-                  sliver: SliverToBoxAdapter(
-                    child: HomeInlineNotice(
-                      icon: Icons.sync_rounded,
-                      message: loading
-                          ? '正在整理媒体库… 已有内容可先浏览。'
-                          : '显示已载入的内容；完整同步后将补齐统计与记录。',
-                    ),
-                  ),
-                ),
-              if (errors.isNotEmpty)
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(36, 12, 36, 0),
-                  sliver: SliverToBoxAdapter(
-                    child: HomeInlineNotice(
-                      icon: Icons.error_outline_rounded,
-                      message: errors.values.join('\n'),
-                      actionLabel: '重试',
-                      onAction: () {
-                        for (final source in eligible) {
-                          final id = source.id;
-                          if (!errors.containsKey(id)) continue;
-                          retryHomeFailure(ref, homeSourceStatsProvider(id));
-                          retryHomeFailure(ref, homeSeedProvider(id));
-                        }
-                        final failedRecommendations = <String>{};
-                        for (final entry in modules.entries) {
-                          final failures = entry.value.errors.keys;
-                          if (entry.key.usesRecommendations) {
-                            failedRecommendations.addAll(failures);
-                            continue;
-                          }
-                          for (final id in failures) {
-                            retryHomeFailure(
-                              ref,
-                              homeVideoPageProvider((
-                                sourceId: id,
-                                collection: entry.key,
-                                offset: 0,
-                              )),
-                            );
-                          }
-                        }
-                        retryHomeRecommendations(ref, failedRecommendations);
-                        if (music.hasError ||
-                            (musicScope.isNotEmpty &&
-                                ref
-                                    .read(homeMusicIndexProvider(musicScope))
-                                    .errors
-                                    .isNotEmpty)) {
-                          ref.invalidate(musicLibraryProvider);
-                          ref.invalidate(homeRemoteMusicProvider);
-                          ref.invalidate(homeMusicBoardProvider(musicScope));
-                        }
-                        if (manualCollections.hasError) {
-                          ref.invalidate(manualVideoCollectionsProvider);
-                        }
-                        if (manualPreviews.hasError) {
-                          ref.invalidate(manualVideoCollectionPreviewsProvider);
-                        }
-                        if (smartCollections.hasError) {
-                          ref.invalidate(smartVideoCollectionsProvider);
-                        }
-                        if (smartPreviews.hasError) {
-                          ref.invalidate(smartVideoCollectionPreviewsProvider);
-                        }
-                      },
-                    ),
-                  ),
-                ),
-              for (final module in layoutState.layout.added)
-                if (layoutState.editing ||
-                    _hasModuleContent(
-                      module,
-                      recommendation,
-                      modules,
-                      musicBoard,
-                    ))
-                  SliverToBoxAdapter(
-                    key: ValueKey('home-module-${module.name}'),
-                    child: HomeEditableModule(
-                      module: module,
-                      editing: layoutState.editing,
-                      enabled: !layoutState.finishing,
-                      canHide: layoutState.layout.added.length > 1,
-                      dragged: _dragged,
-                      onStart: () => setState(() => _dragged = module),
-                      onMove: layoutController.move,
-                      onEnd: _endDrag,
-                      onUpdate: _updateDrag,
-                      onHide: () => layoutController.hide(module),
-                      padding: EdgeInsets.fromLTRB(
-                        module == HomeModule.hero ? 12 : 36,
-                        22,
-                        module == HomeModule.hero ? 12 : 36,
-                        0,
+        LayoutBuilder(
+          builder: (context, box) {
+            final inset = usesDesktopShell
+                ? DesignTokens.contentInset(box.maxWidth, normal: 36)
+                : 36.0;
+            return CustomScrollView(
+              key: const PageStorageKey('home-overview'),
+              controller: _scroll,
+              slivers: [
+                if (!usesDesktopShell)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(36, 28, 36, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: HomeHeader(
+                        greeting: greeting,
+                        controller: _search,
+                        onChanged: _changed,
+                        onSubmit: _submit,
                       ),
-                      child: _moduleContent(
-                        module,
-                        recommendation,
-                        modules,
-                        musicBoard,
-                        stats,
+                    ),
+                  ),
+                if (sources.isEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: inset,
+                      vertical: 36,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: _empty(
+                        context,
                         palette,
-                        ready == 0 && eligible.isNotEmpty,
+                        '媒体源待添加',
+                        '接入本地文件夹、移动硬盘、网络挂载、Emby、Jellyfin 或 Plex 媒体库后，ReelNest 会整理索引。',
                       ),
                     ),
-                  ),
-              if (!layoutState.editing)
-                for (final (collection, cards) in publishedCollections)
-                  SliverPadding(
-                    key: ValueKey('home-manual-collection-${collection.id}'),
-                    padding: const EdgeInsets.fromLTRB(36, 22, 36, 0),
-                    sliver: SliverToBoxAdapter(
-                      child: HomeVideoRow.manual(
-                        collectionId: collection.id,
-                        title: collection.name,
-                        items: cards,
+                  )
+                else if (_query.isNotEmpty)
+                  HomeSearchResults(key: ValueKey(_query), query: _query)
+                else ...[
+                  if (loading || partial)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: HomeInlineNotice(
+                          icon: Icons.sync_rounded,
+                          message: loading
+                              ? '正在整理媒体库… 已有内容可先浏览。'
+                              : '显示已载入的内容；完整同步后将补齐统计与记录。',
+                        ),
                       ),
                     ),
-                  ),
-              if (!layoutState.editing)
-                for (final (collection, cards) in publishedSmartCollections)
-                  SliverPadding(
-                    key: ValueKey('home-smart-collection-${collection.id}'),
-                    padding: const EdgeInsets.fromLTRB(36, 22, 36, 0),
-                    sliver: SliverToBoxAdapter(
-                      child: HomeVideoRow.smart(
-                        collectionId: collection.id,
-                        title: collection.name,
-                        items: cards,
+                  if (errors.isNotEmpty)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: HomeInlineNotice(
+                          kind: AppFeedbackKind.error,
+                          icon: Icons.error_outline_rounded,
+                          message: errors.values.join('\n'),
+                          actionLabel: '重试',
+                          onAction: () {
+                            for (final source in eligible) {
+                              final id = source.id;
+                              if (!errors.containsKey(id)) continue;
+                              retryHomeFailure(
+                                ref,
+                                homeSourceStatsProvider(id),
+                              );
+                              retryHomeFailure(ref, homeSeedProvider(id));
+                            }
+                            if (current != null &&
+                                errors.containsKey('library-rows')) {
+                              retryHomeFailure(
+                                ref,
+                                embyBrowseCatalogProvider(current.id),
+                              );
+                              retryHomeFailure(
+                                ref,
+                                homeLibraryPreviewsProvider(current.id),
+                              );
+                            }
+                            final failedRecommendations = <String>{};
+                            for (final entry in modules.entries) {
+                              final failures = entry.value.errors.keys;
+                              if (entry.key.usesRecommendations) {
+                                failedRecommendations.addAll(failures);
+                                continue;
+                              }
+                              for (final id in failures) {
+                                retryHomeFailure(
+                                  ref,
+                                  homeVideoPageProvider((
+                                    sourceId: id,
+                                    collection: entry.key,
+                                    offset: 0,
+                                  )),
+                                );
+                              }
+                            }
+                            retryHomeRecommendations(
+                              ref,
+                              failedRecommendations,
+                            );
+                            if (music.hasError ||
+                                (musicScope.isNotEmpty &&
+                                    ref
+                                        .read(
+                                          homeMusicIndexProvider(musicScope),
+                                        )
+                                        .errors
+                                        .isNotEmpty)) {
+                              ref.invalidate(musicLibraryProvider);
+                              ref.invalidate(homeRemoteMusicProvider);
+                              ref.invalidate(
+                                homeMusicBoardProvider(musicScope),
+                              );
+                            }
+                            if (manualCollections.hasError) {
+                              ref.invalidate(manualVideoCollectionsProvider);
+                            }
+                            if (manualPreviews.hasError) {
+                              ref.invalidate(
+                                manualVideoCollectionPreviewsProvider,
+                              );
+                            }
+                            if (smartCollections.hasError) {
+                              ref.invalidate(smartVideoCollectionsProvider);
+                            }
+                            if (smartPreviews.hasError) {
+                              ref.invalidate(
+                                smartVideoCollectionPreviewsProvider,
+                              );
+                            }
+                          },
+                        ),
                       ),
                     ),
-                  ),
-              if (!hasCards &&
-                  !loading &&
-                  errors.isEmpty &&
-                  stats.movies + stats.series == 0)
-                SliverPadding(
-                  padding: const EdgeInsets.all(36),
-                  sliver: SliverToBoxAdapter(
-                    child: _empty(
-                      context,
-                      palette,
-                      '还没有可展示的视频',
-                      '媒体源中的公开影视内容会在这里汇总。',
+                  for (final module in layoutState.layout.added)
+                    if (!usesDesktopShell &&
+                        (module == HomeModule.libraries ||
+                            module == HomeModule.recentlyAdded))
+                      const SliverToBoxAdapter(child: SizedBox.shrink())
+                    else if (module == HomeModule.libraries &&
+                        !layoutState.editing)
+                      SliverList.builder(
+                        key: ValueKey('home-libraries-${current?.id}'),
+                        itemCount: rows.length,
+                        itemBuilder: (_, index) => Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 22, inset, 0),
+                          child: rows[index],
+                        ),
+                      )
+                    else if (layoutState.editing ||
+                        _hasModuleContent(
+                          module,
+                          recommendation,
+                          modules,
+                          musicBoard,
+                        ))
+                      SliverToBoxAdapter(
+                        key: ValueKey('home-module-${module.name}'),
+                        child: HomeEditableModule(
+                          module: module,
+                          editing: layoutState.editing,
+                          enabled: !layoutState.finishing,
+                          canHide: layoutState.layout.added.length > 1,
+                          dragged: _dragged,
+                          onStart: () => setState(() => _dragged = module),
+                          onMove: layoutController.move,
+                          onEnd: _endDrag,
+                          onUpdate: _updateDrag,
+                          onHide: () => layoutController.hide(module),
+                          padding: module == HomeModule.hero
+                              ? EdgeInsets.zero
+                              : EdgeInsets.fromLTRB(inset, 22, inset, 0),
+                          child: module == HomeModule.libraries
+                              ? rows.isEmpty
+                                    ? const SizedBox.shrink()
+                                    : rows.first
+                              : _moduleContent(
+                                  module,
+                                  recommendation,
+                                  modules,
+                                  musicBoard,
+                                  stats,
+                                  palette,
+                                  ready == 0 && eligible.isNotEmpty,
+                                ),
+                        ),
+                      ),
+                  if (!layoutState.editing)
+                    for (final (collection, cards) in publishedCollections)
+                      SliverPadding(
+                        key: ValueKey(
+                          'home-manual-collection-${collection.id}',
+                        ),
+                        padding: EdgeInsets.fromLTRB(inset, 22, inset, 0),
+                        sliver: SliverToBoxAdapter(
+                          child: HomeVideoRow.manual(
+                            collectionId: collection.id,
+                            title: collection.name,
+                            items: cards,
+                          ),
+                        ),
+                      ),
+                  if (!layoutState.editing)
+                    for (final (collection, cards) in publishedSmartCollections)
+                      SliverPadding(
+                        key: ValueKey('home-smart-collection-${collection.id}'),
+                        padding: EdgeInsets.fromLTRB(inset, 22, inset, 0),
+                        sliver: SliverToBoxAdapter(
+                          child: HomeVideoRow.smart(
+                            collectionId: collection.id,
+                            title: collection.name,
+                            items: cards,
+                          ),
+                        ),
+                      ),
+                  if (!hasCards &&
+                      !loading &&
+                      errors.isEmpty &&
+                      stats.movies + stats.series == 0)
+                    SliverPadding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: inset,
+                        vertical: 36,
+                      ),
+                      sliver: SliverToBoxAdapter(
+                        child: _empty(
+                          context,
+                          palette,
+                          '还没有可展示的视频',
+                          '媒体源中的公开影视内容会在这里汇总。',
+                        ),
+                      ),
                     ),
-                  ),
+                  if (!layoutState.editing)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: HomeLayoutFooter(
+                          state: layoutState,
+                          onEdit: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            layoutController.begin();
+                          },
+                          onRetry: layoutController.retryLoad,
+                        ),
+                      ),
+                    ),
+                  if (layoutState.editing)
+                    const SliverToBoxAdapter(child: SizedBox(height: 82)),
+                ],
+                SliverToBoxAdapter(
+                  child: SizedBox(height: playingMusic ? 110 : 28),
                 ),
-              if (!layoutState.editing)
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(36, 8, 36, 0),
-                  sliver: SliverToBoxAdapter(
-                    child: HomeLayoutFooter(
-                      state: layoutState,
-                      onEdit: () {
-                        FocusManager.instance.primaryFocus?.unfocus();
-                        layoutController.begin();
-                      },
-                      onRetry: layoutController.retryLoad,
-                    ),
-                  ),
-                ),
-              if (layoutState.editing)
-                const SliverToBoxAdapter(child: SizedBox(height: 82)),
-            ],
-            SliverToBoxAdapter(
-              child: SizedBox(height: playingMusic ? 110 : 28),
-            ),
-          ],
+              ],
+            );
+          },
         ),
         if (layoutState.editing && _query.isEmpty && sources.isNotEmpty)
           Positioned(
@@ -473,7 +628,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   ) => switch (module) {
     HomeModule.hero =>
       board?.hero.isNotEmpty == true
-          ? HomeHero(board: board!)
+          ? HomeHero(key: ValueKey(board!.hero.first.source.id), board: board)
           : const SizedBox.shrink(),
     HomeModule.stats => _stats(stats, palette, loading),
     HomeModule.dashboard => const HomeRuntimeStatus(),
@@ -497,47 +652,16 @@ class _HomePageState extends ConsumerState<HomePage> {
     SourceSheetPalette palette,
     String title,
     String subtitle,
-  ) => Container(
-    constraints: const BoxConstraints(minHeight: 480),
-    padding: const EdgeInsets.all(32),
-    decoration: BoxDecoration(
-      color: palette.card,
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: palette.border),
-    ),
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        ShaderMask(
-          blendMode: BlendMode.srcIn,
-          shaderCallback: palette.prominentGradient.createShader,
-          child: const Icon(
-            Icons.add_to_drive_outlined,
-            size: 62,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(height: 32),
-        Text(
-          title,
-          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 18),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 380),
-          child: Text(
-            subtitle,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: palette.secondary),
-          ),
-        ),
-        const SizedBox(height: 22),
-        FilledButton.icon(
-          onPressed: () => context.go('/sources'),
-          icon: const Icon(Icons.arrow_circle_right),
-          label: const Text('前往媒体源添加'),
-        ),
-      ],
+  ) => LibraryStatusPanel(
+    minHeight: 480,
+    palette: palette,
+    icon: Icons.add_to_drive_outlined,
+    title: title,
+    message: subtitle,
+    action: FilledButton.icon(
+      onPressed: () => context.go('/sources'),
+      icon: const Icon(Icons.arrow_circle_right),
+      label: const Text('前往媒体源添加'),
     ),
   );
   Widget _stats(HomeStats stats, SourceSheetPalette p, bool loading) {
@@ -559,7 +683,13 @@ class _HomePageState extends ConsumerState<HomePage> {
     ];
     return LayoutBuilder(
       builder: (context, size) {
-        final columns = size.maxWidth < 650 ? 2 : 4;
+        final labelWidth = MediaQuery.textScalerOf(context).scale(12.5) * 4;
+        final minimum = 100 + labelWidth;
+        final columns = size.maxWidth >= minimum * 4 + 48
+            ? 4
+            : size.maxWidth >= minimum * 2 + 16
+            ? 2
+            : 1;
         return Wrap(
           spacing: 16,
           runSpacing: 16,
@@ -599,72 +729,21 @@ class _HomeBootstrapState extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = SourceSheetPalette.of(context);
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(36),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 260, maxWidth: 680),
-          width: double.infinity,
-          padding: const EdgeInsets.all(32),
-          decoration: BoxDecoration(
-            color: palette.card,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: palette.border),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (loading)
-                SizedBox(
-                  width: 30,
-                  height: 30,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
-                    color: palette.accent,
-                    backgroundColor: palette.control,
-                  ),
-                )
-              else
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: palette.iconChip,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: Icon(
-                    Icons.cloud_off_outlined,
-                    color: palette.accent,
-                    size: 23,
-                  ),
-                ),
-              const SizedBox(height: 20),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                subtitle,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: palette.secondary,
-                ),
-              ),
-              if (onRetry != null) ...[
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh_rounded, size: 17),
-                  label: const Text('重试'),
-                ),
-              ],
-            ],
+      child: SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: LibraryStatusPanel(
+            palette: palette,
+            minHeight: 260,
+            loading: loading,
+            icon: loading ? Icons.sync_rounded : Icons.cloud_off_outlined,
+            kind: loading ? AppFeedbackKind.information : AppFeedbackKind.error,
+            title: title,
+            message: subtitle,
+            actionLabel: '重试',
+            onAction: onRetry,
           ),
         ),
       ),
@@ -708,7 +787,12 @@ class _HomeStatCardState extends State<_HomeStatCard> {
         child: AnimatedContainer(
           key: ValueKey('home-stat-card-${widget.label}'),
           width: widget.width,
-          height: 87,
+          height:
+              (42 +
+                      MediaQuery.textScalerOf(context).scale(27) * 1.1 +
+                      MediaQuery.textScalerOf(context).scale(12.5) * 1.2)
+                  .ceilToDouble()
+                  .clamp(87.0, double.infinity),
           duration: reduced ? Duration.zero : const Duration(milliseconds: 160),
           curve: Curves.easeOut,
           transform: Matrix4.translationValues(

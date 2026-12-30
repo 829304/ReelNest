@@ -9,7 +9,7 @@ import '../domain/music_lyrics.dart';
 import 'music_artwork.dart';
 import 'music_seek_bar.dart';
 
-final _lyricsProvider = FutureProvider.autoDispose
+final musicLyricsProvider = FutureProvider.autoDispose
     .family<List<MusicLyricLine>, MusicTrack>((ref, track) async {
       if (track.remote) return const [];
       final text = await ref.watch(musicRepositoryProvider).lyrics(track);
@@ -60,6 +60,7 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
         backgroundColor: palette.page,
         appBar: AppBar(
           backgroundColor: palette.page,
+          centerTitle: true,
           title: const Text('正在播放'),
           leading: IconButton(
             tooltip: '收起音乐播放器',
@@ -138,24 +139,34 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
                       ],
                     );
                     final secondary = Material(
-                      color: palette.card,
+                      color: _queue ? palette.card : Colors.transparent,
                       shape: RoundedRectangleBorder(
-                        side: BorderSide(color: palette.border),
+                        side: _queue
+                            ? BorderSide(color: palette.border)
+                            : BorderSide.none,
                         borderRadius: BorderRadius.circular(18),
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: _queue
-                          ? _PlayerQueue(
-                              current: track,
-                              queue: playback.queue,
-                              onPlay: (item) => controller.play(item),
-                            )
+                          ? const MusicQueueList()
                           : _LyricsPane(
                               key: ValueKey(track.identity),
                               track: track,
                             ),
                     );
-                    return Padding(
+                    return Container(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: wide
+                              ? const Alignment(-.55, -.3)
+                              : Alignment.topCenter,
+                          radius: .95,
+                          colors: [
+                            palette.accent.withValues(alpha: .22),
+                            palette.page,
+                          ],
+                        ),
+                      ),
                       padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
                       child: Column(
                         children: [
@@ -242,7 +253,14 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
                                 onSeek: controller.seek,
                                 layout: (slider, position) => Column(
                                   children: [
-                                    slider,
+                                    SliderTheme(
+                                      data: SliderTheme.of(context).copyWith(
+                                        activeTrackColor: palette.accent,
+                                        thumbColor: palette.accent,
+                                        inactiveTrackColor: palette.border,
+                                      ),
+                                      child: slider,
+                                    ),
                                     Padding(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 20,
@@ -279,6 +297,11 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
                                     : null,
                               ),
                               IconButton.filled(
+                                style: IconButton.styleFrom(
+                                  shape: const CircleBorder(),
+                                  backgroundColor: palette.accent,
+                                  foregroundColor: palette.onAccent,
+                                ),
                                 tooltip: playback.playing ? '暂停' : '播放',
                                 icon: Icon(
                                   playback.playing
@@ -320,21 +343,13 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
   }
 }
 
-class _PlayerQueue extends StatefulWidget {
-  const _PlayerQueue({
-    required this.current,
-    required this.queue,
-    required this.onPlay,
-  });
-  final MusicTrack current;
-  final List<MusicTrack> queue;
-  final ValueChanged<MusicTrack> onPlay;
-
+class MusicQueueList extends ConsumerStatefulWidget {
+  const MusicQueueList({super.key});
   @override
-  State<_PlayerQueue> createState() => _PlayerQueueState();
+  ConsumerState<MusicQueueList> createState() => _MusicQueueListState();
 }
 
-class _PlayerQueueState extends State<_PlayerQueue> {
+class _MusicQueueListState extends ConsumerState<MusicQueueList> {
   final _scroll = ScrollController();
   (int, double)? _focus;
 
@@ -346,9 +361,15 @@ class _PlayerQueueState extends State<_PlayerQueue> {
 
   @override
   Widget build(BuildContext context) {
-    final active = widget.queue.indexWhere(
-      (item) => item.identity == widget.current.identity,
+    final (queue, current) = ref.watch(
+      musicPlaybackProvider.select(
+        (state) => (state.queue, state.current?.identity),
+      ),
     );
+    final controller = ref.read(musicPlaybackProvider.notifier);
+    final palette = SourceSheetPalette.of(context);
+    if (queue.isEmpty) return const Center(child: Text('队列为空'));
+    final active = queue.indexWhere((item) => item.identity == current);
     final height =
         64.0 +
         (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 1).toDouble() *
@@ -370,12 +391,18 @@ class _PlayerQueueState extends State<_PlayerQueue> {
       key: const ValueKey('music-expanded-queue'),
       controller: _scroll,
       itemExtent: height,
-      itemCount: widget.queue.length,
+      itemCount: queue.length,
       itemBuilder: (context, index) {
-        final track = widget.queue[index];
+        final track = queue[index];
         return ListTile(
           key: ValueKey(track.identity),
           selected: active == index,
+          tileColor: Colors.transparent,
+          selectedColor: palette.accent,
+          selectedTileColor: palette.accent.withValues(alpha: .13),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
           leading: SizedBox.square(
             dimension: 36,
             child: MusicTrackArtwork(track: track, borderRadius: 7),
@@ -390,10 +417,29 @@ class _PlayerQueueState extends State<_PlayerQueue> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: active == index
-              ? const Icon(Icons.graphic_eq_rounded)
-              : null,
-          onTap: () => widget.onPlay(track),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (track.duration != null &&
+                  MediaQuery.textScalerOf(context).scale(1) < 1.5)
+                Text(
+                  musicTime(track.duration!),
+                  style: TextStyle(color: palette.secondary, fontSize: 12),
+                ),
+              if (active == index)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Icon(Icons.graphic_eq_rounded, color: palette.accent),
+                )
+              else
+                IconButton(
+                  tooltip: '从队列移除',
+                  onPressed: () => controller.removeFromQueue(track),
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                ),
+            ],
+          ),
+          onTap: () => controller.play(track),
         );
       },
     );
@@ -420,7 +466,7 @@ class _LyricsPaneState extends ConsumerState<_LyricsPane> {
 
   @override
   Widget build(BuildContext context) => ref
-      .watch(_lyricsProvider(widget.track))
+      .watch(musicLyricsProvider(widget.track))
       .when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, _) => const Center(child: Text('无法读取歌词')),
@@ -435,6 +481,7 @@ class _LyricsPaneState extends ConsumerState<_LyricsPane> {
               ),
             );
           }
+          final palette = SourceSheetPalette.of(context);
           final timed = lines.first.start != null;
           final active = timed
               ? ref.watch(
@@ -473,19 +520,33 @@ class _LyricsPaneState extends ConsumerState<_LyricsPane> {
             });
           }
           return ListView.builder(
+            key: const ValueKey('music-lyrics'),
             controller: _scroll,
             itemExtent: timed ? height : null,
             itemCount: lines.length,
             itemBuilder: (_, i) {
               final start = lines[i].start;
               return ListTile(
+                key: ValueKey('lyric-$i'),
                 selected: i == active,
+                tileColor: Colors.transparent,
+                selectedTileColor: Colors.transparent,
+                selectedColor: palette.accent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
                 title: Text(
                   lines[i].text,
                   maxLines: timed ? 2 : null,
                   overflow: timed ? TextOverflow.ellipsis : null,
                   style: TextStyle(
-                    fontSize: 22,
+                    color: i == active
+                        ? palette.accent
+                        : timed
+                        ? palette.secondary
+                        : palette.text,
+                    fontSize: i == active ? 23 : 20,
+                    height: 1.24,
                     fontWeight: i == active ? FontWeight.w800 : FontWeight.w600,
                   ),
                 ),

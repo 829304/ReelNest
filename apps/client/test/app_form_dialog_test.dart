@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
+import 'package:reelnest/ui/theme/design_tokens.dart';
 import 'package:reelnest/ui/widgets/app_form_dialog.dart';
 import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 
@@ -80,6 +81,20 @@ void main() {
       tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
       isTrue,
     );
+    final input = tester.widget<TextField>(find.byType(TextField));
+    expect(
+      input.decoration!.focusedBorder!.borderSide.width,
+      DesignTokens.focusWidth,
+    );
+    await tester.enterText(find.byType(TextField), '保留未保存的文字');
+    tester.view.physicalSize = const Size(900, 540);
+    await tester.pumpAndSettle();
+    expect(controller.text, '保留未保存的文字');
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
     final switcher = tester.widget<AnimatedSwitcher>(
       find.descendant(
         of: find.byType(AppDialogFeedbackSlot),

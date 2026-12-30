@@ -16,6 +16,8 @@ IconData homeModuleIcon(HomeModule module) => switch (module) {
   HomeModule.favorites => Icons.favorite_border,
   HomeModule.musicRecommendations => Icons.music_note_outlined,
   HomeModule.continueListening => Icons.headphones_outlined,
+  HomeModule.libraries => Icons.video_library_outlined,
+  HomeModule.recentlyAdded => Icons.new_releases_outlined,
   HomeModule.recentSeries => Icons.update,
   HomeModule.highRated => Icons.star_border,
 };

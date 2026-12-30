@@ -1,0 +1,19 @@
+{
+  "flutter": "3.52.0-0.2.pre",
+  "channel": "beta",
+  "engine": "a85e30c61f7e317a151edc4451686511a595c353",
+  "pins": {
+    "meta": {
+      "sha256": "307249ce4ff29d58a18e97f6345f539382eb9c9c29ecda628900f31de0443dd9",
+      "version": "1.19.0"
+    },
+    "test_api": {
+      "sha256": "66fba8bafcac29831bcc317f93836447cdf6dc24da57d773d0be5665f5d8d544",
+      "version": "0.7.16"
+    },
+    "vector_math": {
+      "sha256": "fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc",
+      "version": "2.4.4"
+    }
+  }
+}

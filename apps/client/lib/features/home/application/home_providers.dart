@@ -12,6 +12,7 @@ import '../data/home_search_worker.dart';
 import '../domain/home_snapshot.dart';
 import '../domain/home_search.dart';
 import '../domain/home_recommendation.dart';
+import 'home_source.dart';
 
 final homeRepositoryProvider = Provider<HomeRepository>(
   (ref) => HomeRepository(ref.watch(sourceRepositoryProvider)),
@@ -63,6 +64,16 @@ final homeVideoPageProvider = FutureProvider.autoDispose
             threshold: threshold,
           );
     }, retry: (_, _) => null);
+final homeLibraryPreviewsProvider = FutureProvider.autoDispose
+    .family<Map<String, List<HomeVideo>>, String>((ref, id) {
+      final sources = ref.watch(sourceRepositoryProvider);
+      ref.watch(
+        sourceChangesProvider.select((_) => sources.sourceViewRevision(id)),
+      );
+      ref.watch(homePlaybackRevisionsProvider.select((values) => values[id]));
+      return ref.watch(homeRepositoryProvider).libraryPreviews(id);
+    }, retry: (_, _) => null);
+
 final homeSourceStatsProvider = FutureProvider.autoDispose
     .family<HomeStats, String>((ref, id) async {
       final sources = ref.watch(sourceRepositoryProvider);
@@ -148,7 +159,7 @@ final homeRecommendationProvider =
       final now = ref.watch(homeDateProvider);
       final threshold = ref.watch(homeThresholdProvider).value ?? .9;
       final sources =
-          ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[];
+          ref.watch(homeSourcesProvider).value ?? const <MediaSource>[];
       final videos = <HomeVideo>[];
 
       for (final source in sources.where(HomeRepository.accepts)) {
@@ -199,7 +210,7 @@ final homeRecommendationProvider =
 final homeVisibleCardsProvider = Provider.autoDispose((ref) {
   final sources = {
     for (final source
-        in ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[])
+        in ref.watch(homeSourcesProvider).value ?? const <MediaSource>[])
       if (HomeRepository.accepts(source)) source.id: source,
   };
   return (List<HomeVideo> items) => items
@@ -295,7 +306,7 @@ final homeCollectionProvider = Provider.autoDispose
       if (collection.usesRecommendations) {
         final board = ref.watch(homeRecommendationProvider);
         final visible = ref.watch(visibleHomeRecommendationProvider);
-        final sources = ref.watch(sidebarSourcesProvider);
+        final sources = ref.watch(homeSourcesProvider);
         final errors = <String, String>{};
         var loading = board.isLoading || sources.isLoading;
         for (final source in (sources.value ?? <MediaSource>[]).where(
@@ -328,7 +339,7 @@ final homeCollectionProvider = Provider.autoDispose
 
 final _pagedCollectionProvider = Provider.autoDispose
     .family<HomeCollectionState, HomeCollection>((ref, collection) {
-      final sources = ref.watch(sidebarSourcesProvider);
+      final sources = ref.watch(homeSourcesProvider);
       final values = sources.value ?? const <MediaSource>[];
       final items = <HomeVideo>[];
       final errors = <String, String>{};

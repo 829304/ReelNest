@@ -420,7 +420,7 @@ class _PeopleSection extends StatelessWidget {
       icon: icon,
       palette: palette,
       child: SizedBox(
-        height: 150,
+        height: 102 + MediaQuery.textScalerOf(context).scale(12) * 4,
         child: ListView.separated(
           key: ValueKey('tmdb-${title == '主创' ? 'crew' : 'cast'}'),
           scrollDirection: Axis.horizontal,

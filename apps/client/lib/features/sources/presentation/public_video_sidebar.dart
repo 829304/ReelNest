@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../shell/sidebar_components.dart';
 import '../../../ui/theme/app_palette.dart';
+import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../../ui/widgets/app_confirmation_dialog.dart';
 import '../../collections/application/manual_video_collection_providers.dart';
 import '../../collections/presentation/manual_video_collection_cover.dart';
@@ -16,7 +17,8 @@ import '../application/public_video_library_providers.dart';
 /// Public local/URL video group from ContentView.visibleVideoSections.
 /// Remote server libraries remain in their own source groups below it.
 class PublicVideoSidebar extends ConsumerStatefulWidget {
-  const PublicVideoSidebar({super.key});
+  const PublicVideoSidebar({this.collectionsOnly = false, super.key});
+  final bool collectionsOnly;
 
   @override
   ConsumerState<PublicVideoSidebar> createState() => _PublicVideoSidebarState();
@@ -24,6 +26,7 @@ class PublicVideoSidebar extends ConsumerStatefulWidget {
 
 class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
   bool _expanded = true;
+  bool _manual = false, _smart = false;
 
   Future<void> _createSmart() async {
     final edit = await showSmartVideoCollectionEditor(context);
@@ -107,17 +110,26 @@ class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
   }) async {
     final action = await showMenu<String>(
       context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+      position: contextMenuPosition(context, position),
+      requestFocus: true,
       items: [
-        PopupMenuItem(value: 'edit', child: Text(editLabel)),
-        PopupMenuItem(value: 'home', child: Text(homeLabel)),
+        appContextItem(
+          value: 'edit',
+          label: editLabel,
+          icon: Icons.edit_outlined,
+        ),
+        appContextItem(
+          value: 'home',
+          label: homeLabel,
+          icon: Icons.home_outlined,
+        ),
         const PopupMenuDivider(),
-        PopupMenuItem(value: 'delete', child: Text(deleteLabel)),
+        appContextItem(
+          value: 'delete',
+          label: deleteLabel,
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+        ),
       ],
     );
     if (action == null || !mounted) return;
@@ -146,26 +158,78 @@ class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
 
   @override
   Widget build(BuildContext context) {
-    final categories = ref.watch(publicVideoCategoriesProvider);
+    final uri = GoRouterState.of(context).uri;
+    if (!widget.collectionsOnly) {
+      final categories = ref.watch(publicVideoCategoriesProvider);
+      final values = categories.value ?? const <PublicVideoCategory>[];
+      final active = uri.pathSegments.firstOrNull == 'library';
+      return Column(
+        children: [
+          AppSidebarGroupHeader(
+            key: const ValueKey('public-video-sidebar-header'),
+            label: '视频',
+            expanded: _expanded,
+            count: values.length,
+            leading: AppSidebarIconChip(
+              active: active,
+              icon: const Icon(Icons.play_arrow_rounded),
+            ),
+            onTap: () => setState(() => _expanded = !_expanded),
+          ),
+          if (_expanded) ...[
+            if (categories.hasError)
+              AppSidebarRow(
+                key: const ValueKey('public-video-sidebar-retry'),
+                label: '视频分类读取失败，重试',
+                indented: true,
+                leading: const Icon(Icons.refresh_rounded),
+                onTap: () => ref.invalidate(publicVideoCategoriesProvider),
+              )
+            else if (categories.hasValue && values.isEmpty)
+              AppSidebarRow(
+                key: const ValueKey('public-video-sidebar-empty'),
+                label: '暂无视频',
+                indented: true,
+                leading: const Icon(Icons.movie_outlined),
+                onTap: null,
+              )
+            else
+              for (final category in values)
+                AppSidebarRow(
+                  key: ValueKey('public-video-sidebar-${category.name}'),
+                  label: category.label,
+                  indented: true,
+                  selected:
+                      active &&
+                      uri.pathSegments.elementAtOrNull(1) == category.name,
+                  leading: IconTheme(
+                    data: IconThemeData(
+                      size: 18,
+                      color: context.appPalette.secondary,
+                    ),
+                    child: _categoryIcon(
+                      category,
+                      selected:
+                          active &&
+                          uri.pathSegments.elementAtOrNull(1) == category.name,
+                    ),
+                  ),
+                  onTap: () => context.go('/library/${category.name}'),
+                ),
+          ],
+        ],
+      );
+    }
     final collections = ref.watch(manualVideoCollectionsProvider);
     final smartCollectionsValue = ref.watch(smartVideoCollectionsProvider);
     final previews = ref.watch(
       manualVideoCollectionPreviewsProvider((publishedOnly: false, limit: 1)),
     );
-    final uri = GoRouterState.of(context).uri;
-    final active =
-        uri.pathSegments.firstOrNull == 'library' ||
-        (uri.pathSegments.elementAtOrNull(0) == 'collections' &&
-            const {
-              'manual',
-              'smart',
-            }.contains(uri.pathSegments.elementAtOrNull(1)));
     final activeCollectionId =
         uri.pathSegments.elementAtOrNull(0) == 'collections' &&
             uri.pathSegments.elementAtOrNull(1) == 'manual'
         ? uri.pathSegments.elementAtOrNull(2)
         : null;
-    final values = categories.value ?? const <PublicVideoCategory>[];
     final manualCollections =
         collections.value ?? const <ManualVideoCollection>[];
     final smartCollections =
@@ -178,59 +242,47 @@ class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
     return Column(
       children: [
         AppSidebarGroupHeader(
-          key: const ValueKey('public-video-sidebar-header'),
-          label: '视频',
-          expanded: _expanded,
-          count:
-              values.length +
-              manualCollections.length +
-              smartCollections.length,
-          leading: AppSidebarIconChip(
-            active: active,
-            icon: const Icon(Icons.play_arrow_rounded),
-          ),
-          onTap: () => setState(() => _expanded = !_expanded),
+          label: '我的合集',
+          leading: const Icon(Icons.layers_outlined),
+          expanded: _manual,
+          onTap: () => setState(() => _manual = !_manual),
         ),
-        if (_expanded) ...[
-          if (categories.hasError)
+        if (_manual) ...[
+          for (final collection in manualCollections)
             AppSidebarRow(
-              key: const ValueKey('public-video-sidebar-retry'),
-              label: '视频分类读取失败，重试',
+              key: ValueKey('manual-collection-sidebar-${collection.id}'),
+              label: collection.name,
               indented: true,
-              leading: const Icon(Icons.refresh_rounded),
-              onTap: () => ref.invalidate(publicVideoCategoriesProvider),
-            )
-          else if (categories.hasValue && values.isEmpty)
-            AppSidebarRow(
-              key: const ValueKey('public-video-sidebar-empty'),
-              label: '暂无视频',
-              indented: true,
-              leading: const Icon(Icons.movie_outlined),
-              onTap: null,
-            )
-          else
-            for (final category in values)
-              AppSidebarRow(
-                key: ValueKey('public-video-sidebar-${category.name}'),
-                label: category.label,
-                indented: true,
-                selected:
-                    active &&
-                    uri.pathSegments.elementAtOrNull(1) == category.name,
-                leading: IconTheme(
-                  data: IconThemeData(
-                    size: 18,
-                    color: context.appPalette.secondary,
-                  ),
-                  child: _categoryIcon(
-                    category,
-                    selected:
-                        active &&
-                        uri.pathSegments.elementAtOrNull(1) == category.name,
-                  ),
-                ),
-                onTap: () => context.go('/library/${category.name}'),
+              selected: activeCollectionId == collection.id,
+              leading: ManualVideoCollectionCover(
+                items: previews.value?[collection.id] ?? const [],
+                size: 22,
+                radius: 6,
+                maxTiles: 1,
+                selected: activeCollectionId == collection.id,
               ),
+              onTap: () => context.go('/collections/manual/${collection.id}'),
+              onContextMenu: (position) => _menu(
+                collection,
+                position,
+                activeCollectionId == collection.id,
+              ),
+            ),
+          AppSidebarRow(
+            key: const ValueKey('manual-collection-create'),
+            label: '新建集合',
+            indented: true,
+            leading: const Icon(Icons.add_rounded, size: 18),
+            onTap: _create,
+          ),
+        ],
+        AppSidebarGroupHeader(
+          label: '智能合集',
+          leading: const Icon(Icons.auto_awesome_outlined),
+          expanded: _smart,
+          onTap: () => setState(() => _smart = !_smart),
+        ),
+        if (_smart) ...[
           if (smartCollectionsValue.hasError)
             AppSidebarRow(
               key: const ValueKey('smart-collection-sidebar-retry'),
@@ -254,40 +306,12 @@ class _PublicVideoSidebarState extends ConsumerState<PublicVideoSidebar> {
                   activeSmartCollectionId == collection.id,
                 ),
               ),
-          if (manualCollections.isNotEmpty)
-            for (final collection in manualCollections)
-              AppSidebarRow(
-                key: ValueKey('manual-collection-sidebar-${collection.id}'),
-                label: collection.name,
-                indented: true,
-                selected: activeCollectionId == collection.id,
-                leading: ManualVideoCollectionCover(
-                  items: previews.value?[collection.id] ?? const [],
-                  size: 22,
-                  radius: 6,
-                  maxTiles: 1,
-                  selected: activeCollectionId == collection.id,
-                ),
-                onTap: () => context.go('/collections/manual/${collection.id}'),
-                onContextMenu: (position) => _menu(
-                  collection,
-                  position,
-                  activeCollectionId == collection.id,
-                ),
-              ),
           AppSidebarRow(
             key: const ValueKey('smart-collection-create'),
             label: '新建智能集合',
             indented: true,
             leading: const Icon(Icons.add_rounded, size: 18),
             onTap: _createSmart,
-          ),
-          AppSidebarRow(
-            key: const ValueKey('manual-collection-create'),
-            label: '新建集合',
-            indented: true,
-            leading: const Icon(Icons.add_rounded, size: 18),
-            onTap: _create,
           ),
         ],
       ],

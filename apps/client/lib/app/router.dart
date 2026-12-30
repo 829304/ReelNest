@@ -22,6 +22,8 @@ import '../features/sources/presentation/public_video_detail_page.dart';
 import '../features/collections/presentation/manual_video_collection_detail_page.dart';
 import '../features/collections/presentation/smart_video_collection_detail_page.dart';
 import '../shell/app_shell.dart';
+import '../shell/desktop_toolbar.dart';
+import '../features/home/application/home_source.dart';
 import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
 
@@ -43,6 +45,11 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
               path: '/',
               builder: (context, state) => const HomePage(),
               routes: [
+                if (usesDesktopShell)
+                  GoRoute(
+                    path: 'search',
+                    builder: (_, _) => const DesktopSearchResults(),
+                  ),
                 GoRoute(
                   path: 'home/collection/:collection',
                   builder: (context, state) {
@@ -56,6 +63,8 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
                         : HomeCollectionPage(
                             key: state.pageKey,
                             collection: collection,
+                            global:
+                                state.uri.queryParameters['scope'] == 'global',
                           );
                   },
                 ),
@@ -102,6 +111,7 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
                     key: state.pageKey,
                     sourceId: state.pathParameters['sourceId']!,
                     libraryId: state.uri.queryParameters['library'],
+                    musicSection: _musicSection(state),
                     section:
                         EmbyVideoSection.values
                             .where(
@@ -118,10 +128,7 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
                       builder: (context, state) => EmbyMusicLibraryPage(
                         key: state.pageKey,
                         sourceId: state.pathParameters['sourceId']!,
-                        initialSection:
-                            state.uri.queryParameters['section'] == 'recent'
-                            ? MusicLibrarySection.recent
-                            : MusicLibrarySection.songs,
+                        initialSection: _musicSection(state),
                       ),
                     ),
                     GoRoute(
@@ -332,3 +339,11 @@ GoRouter createRouter({String initialLocation = '/'}) => GoRouter(
     ),
   ],
 );
+
+MusicLibrarySection _musicSection(GoRouterState state) =>
+    MusicLibrarySection.values
+        .where(
+          (section) => section.name == state.uri.queryParameters['section'],
+        )
+        .firstOrNull ??
+    MusicLibrarySection.songs;

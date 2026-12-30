@@ -89,7 +89,7 @@ class _PlayerShortcutSettingsState extends State<PlayerShortcutSettings>
                   maxLines: 2,
                   style: TextStyle(
                     height: 1.35,
-                    fontSize: 11,
+                    fontSize: 12,
                     color: palette.secondary,
                   ),
                 ),
@@ -118,7 +118,7 @@ class _PlayerShortcutSettingsState extends State<PlayerShortcutSettings>
                     child: Text(
                       entry,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: palette.subdued,
                       ),
@@ -173,7 +173,7 @@ class _ResetAllButton extends StatelessWidget {
         height: 28,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: palette.choiceFill,
+          color: palette.rowFill,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: palette.rowStroke, width: .8),
         ),
@@ -185,7 +185,7 @@ class _ResetAllButton extends StatelessWidget {
             Text(
               '恢复全部默认',
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: 11.5,
                 fontWeight: FontWeight.w600,
                 color: palette.primary,
               ),
@@ -324,13 +324,13 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
             spacing: 10,
             children: [
               SizedBox(
-                width: 142,
+                width: 128,
                 child: Text(
                   widget.action.displayName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: palette.secondary,
                   ),
@@ -338,11 +338,11 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
               ),
               Expanded(
                 child: Container(
-                  constraints: const BoxConstraints(minHeight: 26),
+                  constraints: const BoxConstraints(minHeight: 30),
                   padding: const EdgeInsets.symmetric(horizontal: 9),
                   alignment: Alignment.centerLeft,
                   decoration: BoxDecoration(
-                    color: palette.choiceFill,
+                    color: palette.rowFill,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: palette.rowStroke, width: .8),
                   ),
@@ -351,7 +351,7 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w600,
                       color: shortcutText.isEmpty
                           ? palette.subdued
@@ -417,7 +417,7 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
                   Text(
                     '按下新的组合键',
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w600,
                       color: palette.primary,
                     ),
@@ -431,7 +431,7 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
                     style: TextButton.styleFrom(
                       foregroundColor: palette.secondary,
                       textStyle: const TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -472,7 +472,7 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
                 '“${shortcut.displayName()}” 已用于「${conflict.displayName}」',
                 maxLines: 2,
                 style: TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   color: palette.primary,
                 ),
@@ -488,7 +488,7 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
                 '替换后将从「${conflict.displayName}」移除该键',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 10.5, color: palette.subdued),
+                style: TextStyle(fontSize: 11.5, color: palette.subdued),
               ),
             ),
             TextButton(
@@ -515,7 +515,7 @@ class _ShortcutSettingRowState extends State<_ShortcutSettingRow> {
 
   ButtonStyle _bannerButtonStyle(Color color) => TextButton.styleFrom(
     foregroundColor: color,
-    textStyle: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+    textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
     padding: const EdgeInsets.symmetric(horizontal: 5),
     minimumSize: const Size(0, 24),
   );

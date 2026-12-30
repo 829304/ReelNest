@@ -58,7 +58,9 @@ class EmbyTechnicalInfo {
   String? get resolution =>
       width != null && height != null ? '${width}x$height' : null;
   factory EmbyTechnicalInfo.fromSource(Map source, {int? ticks}) {
-    final streams = (source['MediaStreams'] as List? ?? []).whereType<Map>();
+    final rawStreams = source['MediaStreams'];
+    final streams = (rawStreams is List ? rawStreams : const [])
+        .whereType<Map>();
     final video =
         streams
             .where((s) => s['Type']?.toString().toLowerCase() == 'video')
@@ -113,6 +115,7 @@ class EmbyDetail {
     required this.backdropCount,
     required this.hasPoster,
     required this.technical,
+    this.versions = const {},
     this.overview,
     this.status,
     this.contentRating,
@@ -136,6 +139,7 @@ class EmbyDetail {
   final int backdropCount;
   final bool hasPoster;
   final EmbyTechnicalInfo technical;
+  final Map<String, EmbyTechnicalInfo> versions;
   List<EmbyPerson> get cast =>
       people.where((p) => p.category == 'cast').toList(growable: false);
   List<EmbyPerson> get crew =>
@@ -206,11 +210,29 @@ class EmbyDetail {
         sources.where((s) => s['Id'] == mediaSourceId).firstOrNull ??
         sources.firstOrNull ??
         const {};
+    // Only opaque resource IDs and display metadata may cross the cache boundary.
+    final versions = <String, EmbyTechnicalInfo>{};
+    for (final candidate in sources) {
+      final id = _text(candidate['Id']);
+      if (candidate['IsMultipart'] == true ||
+          id == null ||
+          !RegExp(r'^[a-zA-Z0-9_.:-]{1,256}$').hasMatch(id) ||
+          versions.containsKey(id)) {
+        continue;
+      }
+      versions[id] = EmbyTechnicalInfo.fromSource(
+        candidate,
+        ticks:
+            _positive(candidate['RunTimeTicks']) ??
+            _positive(dto['RunTimeTicks']),
+      );
+    }
     final providers = dto['ProviderIds'] as Map? ?? const {};
     final tmdb = _text(providers['Tmdb']) ?? _text(providers['TmdbId']);
     final imdb = _text(providers['Imdb']) ?? _text(providers['IMDB']);
     return EmbyDetail(
       itemId: expectedId,
+      versions: Map.unmodifiable(versions),
       people: List.unmodifiable(people),
       backdropCount: (dto['BackdropImageTags'] as List? ?? []).length,
       hasPoster: (dto['ImageTags'] as Map?)?['Primary'] != null,
@@ -252,6 +274,8 @@ class EmbyDetail {
     'backdropCount': backdropCount,
     'hasPoster': hasPoster,
     'technical': technical.toJson(),
+    if (versions.length > 1)
+      'versions': versions.map((id, v) => MapEntry(id, v.toJson())),
     'overview': overview,
     'status': status,
     'contentRating': contentRating,
@@ -275,6 +299,14 @@ class EmbyDetail {
     ),
     backdropCount: json['backdropCount'] as int,
     hasPoster: json['hasPoster'] as bool,
+    versions:
+        (json['versions'] as Map<String, dynamic>? ?? const <String, dynamic>{})
+            .map(
+              (key, v) => MapEntry(
+                key,
+                EmbyTechnicalInfo.fromJson(v as Map<String, dynamic>),
+              ),
+            ),
     technical: EmbyTechnicalInfo.fromJson(
       json['technical'] as Map<String, dynamic>,
     ),

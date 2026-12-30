@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/app/router.dart';
+import 'package:reelnest/app/window_close_request.dart';
 import 'package:reelnest/app/bootstrap.dart' show handlePlaybackChange;
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
@@ -168,14 +169,34 @@ Future<String> _dartHeapSample() async {
   }
 }
 
+Future<int?> nativeEngineCount() async {
+  int? engines;
+  if (Platform.isMacOS && const bool.fromEnvironment('REELNEST_ENGINE_PROBE')) {
+    engines = await const MethodChannel('reelnest/engine_probe')
+        .invokeMethod<int>('count');
+    if (engines == null) throw StateError('Missing native engine sample');
+  }
+  return engines;
+}
+
 Future<void> logMemoryLifecycleSample(String stage) async {
   if (!const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE')) return;
   final windows = await WindowController.getAll();
   final dartHeap = await _dartHeapSample();
+  final engines = await nativeEngineCount();
   debugPrint(
     'MEMORY_LIFECYCLE $stage rss=${ProcessInfo.currentRss} '
-    'windows=${windows.length} engines=${windows.length} $dartHeap',
+    'windows=${windows.length} engines=${engines ?? 'NA'} $dartHeap',
   );
+  if (engines != null &&
+      stage == 'final-idle' &&
+      const int.fromEnvironment(
+            'REELNEST_MEMORY_POST_IDLE_SECONDS',
+            defaultValue: 16,
+          ) >=
+          8) {
+    expect(engines, 1);
+  }
 }
 
 class _IsolatedPlayer implements PlaybackLauncher {
@@ -1976,6 +1997,37 @@ void main(List<String> entryArguments) {
         player = null;
         debugPrint('NATIVE_CLOSE child removed');
       }
+      if (Platform.isMacOS &&
+          !const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE')) {
+        // Close on the first available channel, without awaiting a video frame.
+        final opening = player = await WindowController.create(
+          WindowConfiguration(arguments: jsonEncode(payload)),
+        );
+        final deadline = Stopwatch()..start();
+        while (true) {
+          try {
+            await opening
+                .invokeMethod<Map>('status')
+                .timeout(const Duration(seconds: 1));
+            break;
+          } on WindowChannelException {
+            if (deadline.elapsed >= const Duration(seconds: 10)) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        }
+        expect(
+          await requestChildWindowClose(
+            request: () => opening.invokeMethod('close'),
+            exists: () async => (await WindowController.getAll()).any(
+              (window) => window.windowId == opening.windowId,
+            ),
+            budget: const Duration(seconds: 5),
+          ),
+          isTrue,
+        );
+        player = null;
+        debugPrint('NATIVE_CLOSE early close verified');
+      }
       await windowManager.focus();
       await checkNavigation();
       debugPrint("NATIVE_CLOSE final main input verified");
@@ -1984,7 +2036,14 @@ void main(List<String> entryArguments) {
           'REELNEST_MEMORY_POST_IDLE_SECONDS',
           defaultValue: 16,
         );
-        await Future<void>.delayed(Duration(seconds: idleSeconds));
+        if (const bool.fromEnvironment('REELNEST_ENGINE_PROBE') &&
+            idleSeconds >= 8) {
+          await Future<void>.delayed(const Duration(seconds: 8));
+          await logMemoryLifecycleSample('after-grace');
+          await Future<void>.delayed(Duration(seconds: idleSeconds - 8));
+        } else {
+          await Future<void>.delayed(Duration(seconds: idleSeconds));
+        }
         await logMemoryLifecycleSample('final-idle');
       }
       await indexRefreshes.timeout(const Duration(seconds: 60));

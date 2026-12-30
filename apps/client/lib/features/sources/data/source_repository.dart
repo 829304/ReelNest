@@ -152,7 +152,7 @@ class SourceRepository {
 
   /// Module-owned writers share the same maintenance/shutdown mutation gate.
   void requireMutationAllowed(String id) {
-    if (_closed) throw const SourceFailure('媒体库已关闭。');
+    if (_closed) throw const MediaLibraryClosed();
     _requireIdle(id);
   }
 
@@ -327,7 +327,7 @@ class SourceRepository {
     final grants = directoryGrants!;
     final identity = await grants.create(id, root, _newId());
     try {
-      if (_closed) throw const SourceFailure('媒体库已关闭。');
+      if (_closed) throw const MediaLibraryClosed();
       await save(identity);
     } catch (_) {
       await grants.forget(id, root, identity);
@@ -657,7 +657,7 @@ class SourceRepository {
     Set<MediaIdentity> requested,
     Future<Set<MediaIdentity>> Function(LibraryInventory) revalidate,
   ) async {
-    if (_closed) throw const SourceFailure('媒体库已关闭。');
+    if (_closed) throw const MediaLibraryClosed();
     _requireNoMaintenance();
     if (_scans.isNotEmpty) throw const SourceFailure('请先取消扫描并等待结束。');
     if (requested.isEmpty) return (removed: 0, retained: 0);
@@ -728,7 +728,7 @@ class SourceRepository {
     Set<MediaIdentity> requested, {
     Future<void> Function(List<IndexedMedia>)? revalidate,
   }) async {
-    if (_closed) throw const SourceFailure('媒体库已关闭。');
+    if (_closed) throw const MediaLibraryClosed();
     _requireNoMaintenance();
     if (_scans.isNotEmpty) throw const SourceFailure('请先取消扫描并等待结束。');
     if (requested.isEmpty) return 0;
@@ -1066,7 +1066,7 @@ class SourceRepository {
     Set<String>? changedPaths,
   }) {
     _requireIdle(id);
-    if (_closed) throw const SourceFailure('媒体库已关闭。');
+    if (_closed) throw const MediaLibraryClosed();
     final token = ScanCancellation();
     _scans[id] = token;
     final work = _scan(id, token, onProgress, changedPaths);
@@ -1192,7 +1192,7 @@ class SourceRepository {
     Future<void> Function()? commitSnapshot,
   }) {
     _requireIdle(id);
-    if (_closed) throw const SourceFailure('媒体库已关闭。');
+    if (_closed) throw const MediaLibraryClosed();
     final cancellation = ScanCancellation();
     _scans[id] = cancellation;
     final work = _syncRemote(

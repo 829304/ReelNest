@@ -57,6 +57,30 @@ void main() {
       expect(layout.added.every((m) => m.implemented), true);
     },
   );
+  test(
+    'desktop default groups source rows without replacing a custom order',
+    () {
+      expect(HomeLayout().forDesktop().added.take(4), [
+        HomeModule.hero,
+        HomeModule.recentlyPlayed,
+        HomeModule.recentlyAdded,
+        HomeModule.libraries,
+      ]);
+      final custom = HomeLayout.decode(
+        'favorites,hero,stats',
+        'recentlyPlayed',
+      );
+      expect(custom.forDesktop().order.take(3), [
+        HomeModule.favorites,
+        HomeModule.hero,
+        HomeModule.stats,
+      ]);
+      expect(
+        custom.forDesktop().added,
+        isNot(contains(HomeModule.recentlyPlayed)),
+      );
+    },
+  );
   test('default module order mirrors HomeView except excluded photos', () {
     expect(HomeLayout().order.map((m) => m.name), [
       'hero',
@@ -69,6 +93,8 @@ void main() {
       'musicRecommendations',
       'continueListening',
       'recentSeries',
+      'recentlyAdded',
+      'libraries',
       'highRated',
       'dashboard',
     ]);

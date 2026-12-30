@@ -162,6 +162,20 @@ void main() {
         find.byKey(const ValueKey('player-timeline-preview-image')),
         findsOneWidget,
       );
+      // A → B → A: B must never overwrite the already decoded A.
+      await gesture.moveTo(center);
+      await tester.pump(const Duration(milliseconds: 130));
+      expect(requests, hasLength(3));
+      await gesture.moveTo(center + const Offset(40, 0));
+      await tester.pump();
+      expect(requests.last.isCancelled, isTrue);
+      results.last.complete(null);
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(3));
+      expect(
+        find.byKey(const ValueKey('player-timeline-preview-image')),
+        findsOneWidget,
+      );
       await gesture.removePointer();
     },
   );

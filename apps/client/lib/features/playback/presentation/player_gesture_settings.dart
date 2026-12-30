@@ -133,9 +133,9 @@ class PlayerGestureSettings extends StatelessWidget {
       Text(
         title,
         style: TextStyle(
-          fontSize: 11,
+          fontSize: 15,
           fontWeight: FontWeight.w700,
-          color: palette.subdued,
+          color: palette.primary,
         ),
       ),
       ...rows,

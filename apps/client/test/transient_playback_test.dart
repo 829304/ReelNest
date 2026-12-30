@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -193,6 +194,24 @@ void main() {
       expect(session.queue.sequence, hasLength(2));
     },
   );
+
+  test('temporary streams do not start a periodic checkpoint', () async {
+    final timers = <Duration>[];
+    await runZoned(
+      () => session.openTransient(
+        TransientPlaybackTarget.stream('https://example.test/sample.mp4'),
+      ),
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, duration, callback) {
+          timers.add(duration);
+          return parent.createPeriodicTimer(zone, duration, callback);
+        },
+      ),
+    );
+    expect(session.error, isNull);
+    expect(session.transient, isTrue);
+    expect(timers, isNot(contains(session.checkpointInterval)));
+  });
 
   test(
     'stream playback does not persist URL or acquire Emby features',

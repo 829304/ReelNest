@@ -10,11 +10,27 @@ import '../../../platform/transient_file_access.dart';
 import '../../../player/playback_diagnostics.dart';
 import '../../../sources/ftp/ftp_playback_proxy.dart';
 import '../../sources/data/ftp_source_repository.dart';
+import '../../sources/data/emby_detail_repository.dart';
 import '../../sources/data/source_repository.dart';
 import '../../sources/data/url_video_repository.dart';
 import '../data/external_player_settings_repository.dart';
 import '../domain/transient_playback_target.dart';
 import 'transient_playback_resolver.dart';
+
+abstract interface class VersionPlaybackLauncher {
+  Future<void> openVersion(MediaIdentity identity, String version);
+}
+
+Future<void> launchVersion(
+  Object launcher,
+  MediaIdentity identity,
+  String version,
+) async {
+  if (launcher is! VersionPlaybackLauncher) {
+    throw const SourceFailure('当前播放器不支持版本选择。');
+  }
+  await launcher.openVersion(identity, version);
+}
 
 abstract interface class ExternalPlaybackLauncher {
   Future<void> openLibrary(MediaIdentity identity);
@@ -25,7 +41,8 @@ typedef ExternalCacheResource = ({String path, String lease});
 
 /// Owned by the main engine. A launched process may hand playback to another
 /// existing instance, so neither a PID nor an IPC acknowledgement proves EOF.
-class ExternalPlaybackService implements ExternalPlaybackLauncher {
+class ExternalPlaybackService
+    implements ExternalPlaybackLauncher, VersionPlaybackLauncher {
   ExternalPlaybackService({
     required this.sources,
     required this.settings,
@@ -73,62 +90,73 @@ class ExternalPlaybackService implements ExternalPlaybackLauncher {
   }
 
   @override
-  Future<void> openLibrary(MediaIdentity identity) => _run(() async {
-    if (await sources.isVaultMedia(identity)) {
-      throw const SourceFailure('保险库视频请使用内置播放器。');
-    }
-    final item = await sources.media(identity);
-    if (item.isSeries || item.type == 'music' || item.type == 'photo') {
-      throw const SourceFailure('请选择一个视频文件。');
-    }
-    final source = await sources.source(
-      identity.sourceId,
-      includeCounts: false,
-    );
-    if (source.kind == MediaSourceKind.ftp) {
-      final existing = _retained.values
-          .where((resource) => resource.ftpIdentity == identity)
-          .firstOrNull;
-      final proxy = existing?.ftp ?? await openFtp(source, item);
-      await _launch(proxy.uri.toString(), identity: identity, ftp: proxy);
-      return;
-    }
-    ExternalCacheResource? cached;
-    String location;
-    if (source.kind.isFileSource) {
-      location = p.normalize(
-        p.joinAll([source.location, ...p.posix.split(identity.localId)]),
+  Future<void> openLibrary(MediaIdentity identity) =>
+      _openLibrary(identity, null);
+  @override
+  Future<void> openVersion(MediaIdentity identity, String version) =>
+      _openLibrary(identity, version);
+
+  Future<void> _openLibrary(MediaIdentity identity, String? version) => _run(
+    () async {
+      if (await sources.isVaultMedia(identity)) {
+        throw const SourceFailure('保险库视频请使用内置播放器。');
+      }
+      final indexed = await sources.media(identity);
+      final item = version == null
+          ? indexed
+          : await EmbyDetailRepository.selectVersion(sources, indexed, version);
+      if (item.isSeries || item.type == 'music' || item.type == 'photo') {
+        throw const SourceFailure('请选择一个视频文件。');
+      }
+      final source = await sources.source(
+        identity.sourceId,
+        includeCounts: false,
       );
-      if (!p.isWithin(source.location, location) ||
-          !await sources.isReachable(source)) {
-        throw const SourceFailure('视频文件不存在或 NAS 未连接。');
+      if (source.kind == MediaSourceKind.ftp) {
+        final existing = _retained.values
+            .where((resource) => resource.ftpIdentity == identity)
+            .firstOrNull;
+        final proxy = existing?.ftp ?? await openFtp(source, item);
+        await _launch(proxy.uri.toString(), identity: identity, ftp: proxy);
+        return;
       }
-    } else if (source.kind == MediaSourceKind.url ||
-        source.kind.isRemoteVideoSource) {
-      try {
-        cached = await acquireCache?.call(identity);
-      } catch (_) {
-        diagnostics?.begin().event(
-          'external_cache_fallback',
-          code: 'cache_unavailable',
+      ExternalCacheResource? cached;
+      String location;
+      if (source.kind.isFileSource) {
+        location = p.normalize(
+          p.joinAll([source.location, ...p.posix.split(identity.localId)]),
         );
+        if (!p.isWithin(source.location, location) ||
+            !await sources.isReachable(source)) {
+          throw const SourceFailure('视频文件不存在或 NAS 未连接。');
+        }
+      } else if (source.kind == MediaSourceKind.url ||
+          source.kind.isRemoteVideoSource) {
+        try {
+          if (version == null) cached = await acquireCache?.call(identity);
+        } catch (_) {
+          diagnostics?.begin().event(
+            'external_cache_fallback',
+            code: 'cache_unavailable',
+          );
+        }
+        try {
+          location =
+              cached?.path ??
+              (source.kind == MediaSourceKind.url
+                  ? await UrlVideoRepository(sources).location(identity)
+                  : await remoteResource?.call(item)) ??
+              (throw const SourceFailure('无法获取服务器视频地址。'));
+        } catch (_) {
+          if (cached != null) await releaseCache?.call(cached.lease);
+          rethrow;
+        }
+      } else {
+        throw const SourceFailure('此媒体源尚不支持外部播放。');
       }
-      try {
-        location =
-            cached?.path ??
-            (source.kind == MediaSourceKind.url
-                ? await UrlVideoRepository(sources).location(identity)
-                : await remoteResource?.call(item)) ??
-            (throw const SourceFailure('无法获取服务器视频地址。'));
-      } catch (_) {
-        if (cached != null) await releaseCache?.call(cached.lease);
-        rethrow;
-      }
-    } else {
-      throw const SourceFailure('此媒体源尚不支持外部播放。');
-    }
-    await _launch(location, cached: cached, identity: identity);
-  });
+      await _launch(location, cached: cached, identity: identity);
+    },
+  );
 
   @override
   Future<void> openTransient(TransientPlaybackTarget target) => _run(() async {

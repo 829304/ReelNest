@@ -283,6 +283,7 @@ void main() {
     final card = tester.getRect(
       find.byKey(const ValueKey('app-floating-notice-card')),
     );
+    expect(find.byTooltip('这是一条需要在窄窗口中截断但不能溢出的较长通知文案'), findsOneWidget);
     expect(card.left, greaterThanOrEqualTo(20));
     expect(card.right, lessThanOrEqualTo(300));
     expect(tester.takeException(), isNull);

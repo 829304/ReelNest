@@ -30,9 +30,7 @@ class PageContent extends StatelessWidget {
           controller: controller,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.symmetric(
-            horizontal: constraints.maxWidth < 500
-                ? 20
-                : DesignTokens.pageHorizontal,
+            horizontal: DesignTokens.contentInset(constraints.maxWidth),
             vertical: DesignTokens.pageVertical,
           ),
           children: [

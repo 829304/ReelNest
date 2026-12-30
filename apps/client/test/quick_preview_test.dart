@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/api/emby/emby_client.dart';
+import 'package:reelnest/api/emby/emby_detail.dart';
 import 'package:reelnest/api/emby/emby_playback.dart';
 import 'package:reelnest/api/emby/emby_quality.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -154,9 +156,11 @@ void main() {
             .toList(),
     ];
 
-    Future<FakeVideoEngine> preview(MediaIdentity id) async {
+    Future<FakeVideoEngine> preview(MediaIdentity id, {String? version}) async {
       final before = await playbackState();
-      final provider = quickPreviewProvider(id);
+      final provider = version == null
+          ? quickPreviewProvider(id)
+          : versionPreviewProvider((id, version));
       final listener = container.listen(provider, (_, _) {});
       final session = listener.read();
       await session.ready;
@@ -210,8 +214,24 @@ void main() {
       ], cancellation: ScanCancellation());
       final engine = await preview(id);
       expect(engine.openedPath, 'https://test.invalid/${kind.name}.mp4');
+      if (kind == MediaSourceKind.emby) {
+        final detail = EmbyDetail.fromServer({
+          'Id': 'remote',
+          'MediaSources': [
+            {'Id': 'a'},
+            {'Id': 'b'},
+          ],
+        }, 'remote');
+        await sources.database.customStatement(
+          'INSERT INTO remote_media_details(source_id,local_id,value,fetched_at) VALUES (?,?,?,0)',
+          [source.id, id.localId, jsonEncode(detail.toJson())],
+        );
+        final selected = await preview(id, version: 'b');
+        expect(selected.openedPath, 'https://test.invalid/b.mp4');
+      }
     }
     expect(connections.prepared, [
+      MediaSourceKind.emby,
       MediaSourceKind.emby,
       MediaSourceKind.jellyfin,
       MediaSourceKind.plex,
@@ -241,7 +261,9 @@ class _PreviewConnections extends EmbyConnectionRepository {
     final kind = (await sources.source(item.identity.sourceId)).kind;
     prepared.add(kind);
     return EmbyPlaybackResource(
-      Uri.parse('https://test.invalid/${kind.name}.mp4'),
+      Uri.parse(
+        'https://test.invalid/${item.remote?.mediaSourceId ?? kind.name}.mp4',
+      ),
       'fixture',
     );
   }

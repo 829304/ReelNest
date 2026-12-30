@@ -173,9 +173,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('电影'), findsOneWidget);
       expect(find.text('空库'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('电影')).dy,
+        lessThan(tester.getTopLeft(find.text('空库')).dy),
+      );
       expect(find.text('音乐'), findsOneWidget);
       expect(find.text('照片'), findsNothing);
-      expect(find.text('全部视频'), findsOneWidget);
+      expect(find.text('全部视频'), findsNothing);
       // A later sync replaces the directory without loading a media snapshot.
       await library.replaceViews(source.id, [
         const EmbyLibrary(id: 'movies', name: '新电影库'),
@@ -233,6 +237,52 @@ void main() {
       router.routerDelegate.currentConfiguration.uri.path,
       '/sources/${source.id}/music',
     );
+    expect(
+      router.routerDelegate.currentConfiguration.uri.queryParameters['section'],
+      'albums',
+    );
+  });
+
+  testWidgets('same library ID and name on two servers keep distinct routes', (
+    tester,
+  ) async {
+    final second = await sources.add(
+      kind: MediaSourceKind.emby,
+      name: '书房 Emby',
+      location: 'emby://fixture/second',
+    );
+    await library.replaceViews(second.id, [
+      const EmbyLibrary(id: 'movies', name: '电影'),
+    ]);
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const Scaffold(body: EmbySidebar()),
+        ),
+        GoRoute(path: '/sources/:id', builder: (_, _) => const SizedBox()),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final server in [source, second]) {
+      expect(find.text('电影'), findsNWidgets(2));
+      await tester.tap(
+        find.byKey(ValueKey('emby-sidebar-${server.id}-videos-movies')),
+      );
+      await tester.pumpAndSettle();
+      final uri = router.routerDelegate.currentConfiguration.uri;
+      expect(uri.pathSegments.last, server.id);
+      expect(uri.queryParameters['library'], 'movies');
+      router.go('/');
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('loading catalog never shows a false zero badge', (tester) async {
@@ -272,14 +322,14 @@ void main() {
     await tester.pumpAndSettle();
     // Directory is usable even while section visibility is still pending.
     expect(find.text('电影'), findsOneWidget);
-    expect(find.text('全部视频'), findsOneWidget);
+    expect(find.text('全部视频'), findsNothing);
     await tester.tap(find.text(source.name));
     await tester.pumpAndSettle();
     expect(find.text('0'), findsNothing);
-    expect(find.text('2'), findsNothing);
+    expect(find.text('1'), findsNothing);
     sections.complete({});
     await tester.pumpAndSettle();
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

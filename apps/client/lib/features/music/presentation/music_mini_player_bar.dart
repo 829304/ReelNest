@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../ui/theme/source_sheet_palette.dart';
@@ -14,24 +15,54 @@ class MusicMiniPlayerBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(musicPlaybackProvider);
+    // Queue and track objects are immutable. Keep clock ticks out of the
+    // artwork, controls and queue lookups, including hasNext/hasPrevious.
+    ref.watch(
+      musicPlaybackProvider.select(
+        (s) => (
+          s.current,
+          s.queue,
+          s.playing,
+          s.loading,
+          s.error,
+          s.volume,
+          s.repeatMode,
+          s.shuffle,
+          s.canShuffleNext,
+          s.canShufflePrevious,
+        ),
+      ),
+    );
+    final state = ref.read(musicPlaybackProvider);
     final track = state.current;
     if (track == null) return const SizedBox.shrink();
     final palette = SourceSheetPalette.of(context);
     final controller = ref.read(musicPlaybackProvider.notifier);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showInfo = constraints.maxWidth >= 590;
-        final showUtilities = constraints.maxWidth >= 760;
+        final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.35;
+        final showInfo = constraints.maxWidth >= (largeText ? 680 : 560);
+        final showTimes = constraints.maxWidth >= (largeText ? 660 : 460);
+        final showUtilities = constraints.maxWidth >= (largeText ? 950 : 760);
         return Semantics(
           container: true,
           label: '音乐播放器，${track.title}',
           child: Container(
             key: const ValueKey('music-mini-player'),
-            height: 72,
-            padding: const EdgeInsets.symmetric(horizontal: 13),
+            height: largeText ? 84 : 72,
+            padding: EdgeInsets.symmetric(
+              horizontal: constraints.maxWidth < 350 ? 4 : 13,
+            ),
             decoration: BoxDecoration(
-              color: palette.card.withValues(alpha: .96),
+              gradient: LinearGradient(
+                colors: [
+                  Color.alphaBlend(
+                    palette.accent.withValues(alpha: .07),
+                    palette.card,
+                  ),
+                  palette.card,
+                ],
+              ),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(color: palette.border, width: .8),
               boxShadow: [
@@ -95,6 +126,13 @@ class MusicMiniPlayerBar extends ConsumerWidget {
                   ),
                 ],
                 const SizedBox(width: 8),
+                if (showUtilities)
+                  _MiniIconButton(
+                    tooltip: state.shuffle ? '关闭随机播放' : '随机播放',
+                    icon: Icons.shuffle_rounded,
+                    active: state.shuffle,
+                    onPressed: () => unawaited(controller.toggleShuffle()),
+                  ),
                 _MiniIconButton(
                   tooltip: '上一首',
                   icon: Icons.skip_previous_rounded,
@@ -115,53 +153,7 @@ class MusicMiniPlayerBar extends ConsumerWidget {
                   enabled: state.hasNext,
                   onPressed: () => unawaited(controller.next()),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: MusicSeekBar(
-                    sliderKey: const ValueKey('music-progress'),
-                    identity: track.identity,
-                    position: state.position,
-                    duration: state.duration,
-                    enabled: !state.loading && state.error == null,
-                    onSeek: controller.seek,
-                    layout: (slider, position) => Row(
-                      children: [
-                        Text(musicTime(position), style: _timeStyle(palette)),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: SliderTheme(
-                            data: SliderTheme.of(context).copyWith(
-                              trackHeight: 3,
-                              thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 5,
-                              ),
-                              overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 12,
-                              ),
-                              activeTrackColor: palette.selectedTint,
-                              inactiveTrackColor: palette.control,
-                              thumbColor: palette.selectedTint,
-                            ),
-                            child: slider,
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          musicTime(state.duration),
-                          style: _timeStyle(palette),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (showUtilities) ...[
-                  const SizedBox(width: 9),
-                  _MiniIconButton(
-                    tooltip: state.shuffle ? '关闭随机播放' : '随机播放',
-                    icon: Icons.shuffle_rounded,
-                    active: state.shuffle,
-                    onPressed: () => unawaited(controller.toggleShuffle()),
-                  ),
+                if (showUtilities)
                   _MiniIconButton(
                     tooltip: switch (state.repeatMode) {
                       MusicRepeatMode.off => '开启列表循环',
@@ -174,6 +166,63 @@ class MusicMiniPlayerBar extends ConsumerWidget {
                     active: state.repeatMode != MusicRepeatMode.off,
                     onPressed: () => unawaited(controller.cycleRepeat()),
                   ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: RepaintBoundary(
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final clock = ref.watch(
+                          musicPlaybackProvider.select(
+                            (s) => (position: s.position, duration: s.duration),
+                          ),
+                        );
+                        return MusicSeekBar(
+                          sliderKey: const ValueKey('music-progress'),
+                          identity: track.identity,
+                          position: clock.position,
+                          duration: clock.duration,
+                          enabled: !state.loading && state.error == null,
+                          onSeek: controller.seek,
+                          layout: (slider, position) => Row(
+                            children: [
+                              if (showTimes)
+                                Text(
+                                  musicTime(position),
+                                  style: _timeStyle(palette),
+                                ),
+                              if (showTimes) const SizedBox(width: 7),
+                              Expanded(
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: 3,
+                                    thumbShape: const RoundSliderThumbShape(
+                                      enabledThumbRadius: 5,
+                                    ),
+                                    overlayShape: const RoundSliderOverlayShape(
+                                      overlayRadius: 12,
+                                    ),
+                                    activeTrackColor: palette.selectedTint,
+                                    inactiveTrackColor: palette.control,
+                                    thumbColor: palette.selectedTint,
+                                  ),
+                                  child: slider,
+                                ),
+                              ),
+                              if (showTimes) const SizedBox(width: 7),
+                              if (showTimes)
+                                Text(
+                                  musicTime(clock.duration),
+                                  style: _timeStyle(palette),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                if (showUtilities) ...[
+                  const SizedBox(width: 9),
                   const SizedBox(width: 3),
                   Icon(
                     state.volume == 0
@@ -205,6 +254,7 @@ class MusicMiniPlayerBar extends ConsumerWidget {
                   ),
                 ],
                 const SizedBox(width: 3),
+                const _QueueButton(),
                 _MiniIconButton(
                   tooltip: '关闭播放器',
                   icon: Icons.close_rounded,
@@ -247,6 +297,7 @@ class _MiniIconButton extends StatelessWidget {
         onPressed: enabled ? onPressed : null,
         icon: Icon(icon, size: 18),
         style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           minimumSize: const Size.square(32),
           maximumSize: const Size.square(32),
           padding: EdgeInsets.zero,
@@ -291,14 +342,100 @@ class _PlayButton extends StatelessWidget {
               size: 21,
             ),
       style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: const CircleBorder(),
         minimumSize: const Size.square(38),
         maximumSize: const Size.square(38),
-        foregroundColor: Colors.white,
+        foregroundColor: palette.onAccent,
         disabledForegroundColor: Colors.white.withValues(alpha: .74),
         backgroundColor: palette.selectedTint,
         disabledBackgroundColor: palette.selectedTint.withValues(alpha: .72),
         shadowColor: palette.selectedTint.withValues(alpha: .28),
         elevation: 2,
+      ),
+    ),
+  );
+}
+
+class _QueueButton extends StatefulWidget {
+  const _QueueButton();
+  @override
+  State<_QueueButton> createState() => _QueueButtonState();
+}
+
+class _QueueButtonState extends State<_QueueButton> {
+  final _portal = OverlayPortalController();
+  void _toggle() {
+    setState(_portal.toggle);
+  }
+
+  @override
+  Widget build(BuildContext context) => OverlayPortal(
+    controller: _portal,
+    overlayChildBuilder: (context) {
+      final size = MediaQuery.sizeOf(context);
+      final palette = SourceSheetPalette.of(context);
+      return Positioned(
+        right: 24,
+        bottom: 112,
+        width: (size.width - 48).clamp(0, 390),
+        height: (size.height - 148).clamp(0, 524),
+        child: TapRegion(
+          groupId: this,
+          onTapOutside: (_) => _toggle(),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _toggle,
+            },
+            child: Focus(
+              autofocus: true,
+              child: Material(
+                key: const ValueKey('music-queue-panel'),
+                color: palette.card,
+                elevation: 6,
+                shadowColor: Colors.black38,
+                shape: RoundedRectangleBorder(
+                  side: BorderSide(color: palette.border),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '播放队列',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '收起播放队列',
+                            onPressed: _toggle,
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                          ),
+                        ],
+                      ),
+                      const Expanded(child: MusicQueueList()),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+    child: TapRegion(
+      groupId: this,
+      child: _MiniIconButton(
+        tooltip: '播放队列',
+        icon: Icons.queue_music_rounded,
+        active: _portal.isShowing,
+        onPressed: _toggle,
       ),
     ),
   );

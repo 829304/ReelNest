@@ -54,7 +54,11 @@ class EmbyLibrarySelectionBar extends StatelessWidget {
           decoration: BoxDecoration(
             color: palette.card.withValues(alpha: .94),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: palette.border, width: 1.04),
+            border: Border.all(
+              color: Theme.of(context).colorScheme.primary
+                  .withValues(alpha: .52),
+              width: 1.04,
+            ),
           ),
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -68,7 +72,11 @@ class EmbyLibrarySelectionBar extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 3),
                   child: Text(
                     '已选 $count',
-                    style: const TextStyle(fontSize: 13),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 button('已看', enabled ? () => onWatched(true) : null),

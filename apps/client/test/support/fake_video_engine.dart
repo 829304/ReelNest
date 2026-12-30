@@ -42,6 +42,7 @@ class FakeVideoEngine
     sync: true,
   );
   bool loopCurrentItem = false;
+  int chapterReads = 0;
   bool failChapters = false;
   Duration? abStart;
   Duration? abEnd;
@@ -52,6 +53,7 @@ class FakeVideoEngine
   Stream<List<VideoChapter>> get chapterChanges => chapterEvents.stream;
   @override
   Future<void> refreshChapters() async {
+    chapterReads++;
     if (failChapters) throw StateError('Chapter read failure');
   }
 

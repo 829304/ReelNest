@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -125,6 +126,153 @@ void main() {
     ),
   ];
 
+  testWidgets('来源精选、艺人和曲目标签始终限定当前音乐库', (tester) async {
+    final controller = _FakeMusicPlayback(const MusicPlaybackState());
+    final snapshot = MusicLibrarySnapshot([
+      ...tracks,
+      const MusicTrack(
+        identity: (sourceId: 'other', localId: 'same'),
+        title: '其他来源',
+        artist: '艺术家甲',
+        album: '专辑甲',
+      ),
+    ]);
+    await tester.pumpWidget(
+      _app(
+        snapshot: snapshot,
+        playbackController: controller,
+        child: const MusicLibraryPage(
+          section: MusicLibrarySection.albums,
+          sourceId: 'local',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('播放全部'));
+    await tester.pump();
+    expect(controller.lastQueue, orderedEquals(tracks));
+    await tester.tap(find.text('查看专辑'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('music-play-all')), findsOneWidget);
+    expect(find.text('其他来源'), findsNothing);
+    expect(tester.getTopLeft(find.text('歌曲一')).dx, greaterThan(200));
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('music-tab-artists')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('艺术家甲'));
+    await tester.pumpAndSettle();
+    expect(find.text('艺人电台'), findsOneWidget);
+    expect(find.text('其他来源'), findsNothing);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('music-tab-songs')));
+    await tester.pumpAndSettle();
+    expect(find.text('歌曲一'), findsOneWidget);
+    expect(find.text('其他来源'), findsNothing);
+  });
+
+  testWidgets('窄窗和大字号下可切换专辑、队列与歌曲', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    for (final width in [320.0, 600.0, 1088.0]) {
+      tester.view.physicalSize = Size(width, 720);
+      await tester.pumpWidget(
+        _app(
+          snapshot: MusicLibrarySnapshot(tracks),
+          textScaler: const TextScaler.linear(2),
+          playback: MusicPlaybackState(
+            current: tracks.first,
+            queue: tracks,
+            playing: true,
+          ),
+          child: const Stack(
+            children: [
+              Positioned.fill(
+                child: MusicLibraryPage(
+                  section: MusicLibrarySection.albums,
+                  sourceId: 'local',
+                ),
+              ),
+              Positioned(
+                bottom: 18,
+                left: 24,
+                right: 24,
+                child: MusicMiniPlayerBar(),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('播放队列').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('播放队列'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MusicQueueList), findsOneWidget);
+      await tester.tap(find.byTooltip('收起播放队列'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('迷你队列可以移除非当前项，Esc 收起后保持播放', (tester) async {
+    final controller = _FakeMusicPlayback(
+      MusicPlaybackState(current: tracks.first, queue: tracks, playing: true),
+    );
+    await tester.pumpWidget(
+      _app(
+        snapshot: MusicLibrarySnapshot(tracks),
+        playbackController: controller,
+        child: const Align(
+          alignment: Alignment.bottomCenter,
+          child: MusicMiniPlayerBar(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('从队列移除'), findsOneWidget);
+    await tester.tap(find.byTooltip('从队列移除'));
+    await tester.pumpAndSettle();
+    expect(controller.removed, tracks.last);
+    expect(find.byType(ListTile), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicQueueList), findsNothing);
+    expect(find.byTooltip('暂停'), findsOneWidget);
+  });
+
+  testWidgets('定时歌词高亮当前行，点击另一行定位到对应时间', (tester) async {
+    final controller = _FakeMusicPlayback(
+      MusicPlaybackState(
+        current: tracks.first,
+        queue: tracks,
+        position: const Duration(seconds: 16),
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        snapshot: MusicLibrarySnapshot(tracks),
+        playbackController: controller,
+        child: const MusicPlayerPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ListTile>(find.byKey(const ValueKey('lyric-1'))).selected,
+      isTrue,
+    );
+    await tester.tap(find.text('第三行'));
+    await tester.pumpAndSettle();
+    expect(controller.seekTarget, const Duration(seconds: 30));
+    expect(
+      tester.widget<ListTile>(find.byKey(const ValueKey('lyric-2'))).selected,
+      isTrue,
+    );
+  });
+
   testWidgets('本地歌曲菜单从选中歌曲启动电台，并显示曲库不足提示', (tester) async {
     final playback = _FakeMusicPlayback(const MusicPlaybackState())
       ..radioFailure = const SourceFailure('可播放的本地歌曲不足，无法生成电台。');
@@ -216,10 +364,11 @@ void main() {
       duration: const Duration(minutes: 3, seconds: 12),
       playing: true,
     );
+    final clock = _FakeMusicPlayback(playback);
     await tester.pumpWidget(
       _app(
         snapshot: MusicLibrarySnapshot(tracks),
-        playback: playback,
+        playbackController: clock,
         child: const SizedBox(width: 1000, child: MusicMiniPlayerBar()),
       ),
     );
@@ -230,6 +379,12 @@ void main() {
     expect(find.text('1:00'), findsOneWidget);
     expect(find.text('3:12'), findsOneWidget);
     expect(find.byKey(const ValueKey('music-play-pause')), findsOneWidget);
+    final button = find.byKey(const ValueKey('music-play-pause'));
+    final before = tester.widget(button);
+    clock.tick(const Duration(seconds: 61));
+    await tester.pump();
+    expect(find.text('1:01'), findsOneWidget);
+    expect(tester.widget(button), same(before));
   });
 
   testWidgets('底栏可展开独立音乐页、切换队列和收起', (tester) async {
@@ -331,6 +486,15 @@ Widget _app({
 }) => ProviderScope(
   overrides: [
     musicLibraryProvider.overrideWith((ref) async => snapshot),
+    musicLyricsProvider.overrideWith(
+      (ref, track) async => track.remote
+          ? []
+          : [
+              (start: Duration.zero, text: '第一行'),
+              (start: const Duration(seconds: 15), text: '第二行'),
+              (start: const Duration(seconds: 30), text: '第三行'),
+            ],
+    ),
     musicPlaybackProvider.overrideWith(
       () => playbackController ?? _FakeMusicPlayback(playback),
     ),
@@ -386,7 +550,36 @@ class _FakeMusicPlayback extends MusicPlayback {
   Future<void> next() async {}
 
   @override
-  Future<void> seek(Duration value) async {}
+  Future<void> seek(Duration value) async {
+    seekTarget = value;
+    state = MusicPlaybackState(
+      current: state.current,
+      queue: state.queue,
+      position: value,
+    );
+  }
+
+  void tick(Duration position) {
+    state = MusicPlaybackState(
+      current: state.current,
+      queue: state.queue,
+      playing: state.playing,
+      duration: state.duration,
+      position: position,
+    );
+  }
+
+  Duration? seekTarget;
+  MusicTrack? removed;
+  @override
+  Future<void> removeFromQueue(MusicTrack track) async {
+    removed = track;
+    state = MusicPlaybackState(
+      current: state.current,
+      queue: state.queue.where((t) => t != track).toList(),
+      playing: state.playing,
+    );
+  }
 
   @override
   Future<void> setVolume(double volume) async {}

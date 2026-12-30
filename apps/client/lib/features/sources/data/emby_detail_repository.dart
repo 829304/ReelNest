@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import '../../../api/emby/emby_detail.dart';
 import '../../../application/async_tasks.dart';
 import '../../../domain/media_source.dart';
+import '../../../domain/remote_media_metadata.dart';
 import 'emby_browse_repository.dart';
 import 'emby_connection_repository.dart';
 import 'source_repository.dart';
@@ -39,7 +40,41 @@ class EmbyDetailRepository {
     source.options.toJson(),
     source.lastScan?.millisecondsSinceEpoch,
   ]);
-  Future<EmbyDetailSnapshot?> read(MediaIdentity id) async {
+  Future<EmbyDetailSnapshot?> read(MediaIdentity id) => readCached(sources, id);
+
+  static Future<IndexedMedia> selectVersion(
+    SourceRepository sources,
+    IndexedMedia item,
+    String id,
+  ) async {
+    final remote = item.remote;
+    final detail = (await readCached(sources, item.identity))?.detail;
+    final info = detail?.versions[id];
+    if (remote == null ||
+        detail?.itemId != remote.externalId ||
+        info == null ||
+        item.isSeries) {
+      throw const SourceFailure('该媒体版本已失效，请刷新详情后重试。');
+    }
+    return item.withPlaybackResource(
+      RemoteMediaMetadata.fromJson({
+        ...remote.toJson(),
+        'mediaSourceId': id,
+        'container': info.container,
+        'durationMs': info.durationMs ?? remote.durationMs,
+        'videoCodec': info.videoCodec,
+        'audioCodec': info.audioCodec,
+        'resolution': info.resolution,
+        'bitrate': info.bitrate,
+      }),
+      info.size ?? 0,
+    );
+  }
+
+  static Future<EmbyDetailSnapshot?> readCached(
+    SourceRepository sources,
+    MediaIdentity id,
+  ) async {
     final row = await sources.database
         .customSelect(
           'SELECT value, fetched_at FROM remote_media_details WHERE source_id = ? AND local_id = ?',

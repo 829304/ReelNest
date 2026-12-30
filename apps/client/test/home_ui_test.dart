@@ -1,4 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:go_router/go_router.dart';
+import 'package:reelnest/features/sources/data/emby_library_repository.dart';
+import 'package:reelnest/api/emby/emby_client.dart';
+
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
 
@@ -9,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/app/router.dart';
+import 'package:reelnest/ui/theme/design_tokens.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/application/home_layout_provider.dart';
@@ -321,6 +328,49 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+    'desktop search keeps focus and composition across fractional DPI and stacked layout',
+    (tester) async {
+      await seed('电影');
+      await pump(tester);
+      final finder = find.byKey(const ValueKey('home-search-field'));
+      await tester.tap(finder);
+      await tester.pump();
+      final field = tester.widget<TextField>(finder);
+      const edit = TextEditingValue(
+        text: 'xing',
+        selection: TextSelection.collapsed(offset: 4),
+        composing: TextRange(start: 0, end: 4),
+      );
+      field.controller!.value = edit;
+      tester.view.devicePixelRatio = 1.25;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final width in [750.0, 3200.0, 750.0]) {
+        tester.view.physicalSize = Size(width, 1125);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final resized = tester.widget<TextField>(finder);
+        expect(resized.focusNode!.hasFocus, isTrue);
+        expect(resized.controller!.value, edit);
+        final rect = tester.getRect(finder);
+        expect(rect.width, greaterThan(100));
+        final menu = tester.getRect(
+          find.byKey(const ValueKey('home-source-menu')),
+        );
+        if (width == 750) expect(rect.top, greaterThanOrEqualTo(menu.bottom));
+        expect(find.byTooltip('清空全局搜索').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
   testWidgets('home fits 200 percent text after desktop resize', (
     tester,
   ) async {
@@ -353,7 +403,10 @@ void main() {
         tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
       await pump(tester);
-      final favorites = find.byKey(const ValueKey(HomeCollection.favorites));
+      final favorites = find.byKey(
+        const ValueKey(HomeCollection.favorites),
+        skipOffstage: false,
+      );
       await tester.ensureVisible(favorites);
       await settle(tester);
       final strip = find.descendant(
@@ -702,6 +755,53 @@ void main() {
     );
   }
 
+  testWidgets('hidden collection defers pagination and resumes at its offset', (
+    tester,
+  ) async {
+    for (var i = 0; i < 40; i++) {
+      await seed('影片$i', favorite: true);
+    }
+    final counting = _CountingHome(sources);
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(sources),
+          homeRepositoryProvider.overrideWithValue(counting),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder<bool>(
+              valueListenable: visible,
+              builder: (_, enabled, child) =>
+                  TickerMode(enabled: enabled, child: child!),
+              child: const HomeCollectionPage(
+                collection: HomeCollection.favorites,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    visible.value = false;
+    await tester.pump();
+    final bottom = scroll.position.maxScrollExtent;
+    expect(bottom, greaterThan(0));
+    scroll.jumpTo(bottom);
+    await settle(tester);
+    expect(counting.laterPages, isEmpty);
+    visible.value = true;
+    await settle(tester);
+    expect(counting.laterPages.single.offset, 36);
+    expect(scroll.offset, bottom);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('dragging near viewport edge scrolls and release stops it', (
     tester,
   ) async {
@@ -744,6 +844,17 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 160));
     expect(scroll.pixels, greaterThan(before));
+    final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+    final atHide = scroll.pixels;
+    lifecycle(AppLifecycleState.inactive);
+    lifecycle(AppLifecycleState.hidden);
+    try {
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(scroll.pixels, atHide);
+    } finally {
+      lifecycle(AppLifecycleState.inactive);
+      lifecycle(AppLifecycleState.resumed);
+    }
     await gesture.up();
     await settle(tester);
     final stopped = scroll.pixels;
@@ -792,7 +903,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 180));
       await settle(tester);
       expect(find.byType(HomeSearchResults), findsNothing);
-      expect(find.byKey(const ValueKey('home-stat-影片')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('home-stat-影片'), skipOffstage: false),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant({
@@ -943,6 +1057,10 @@ void main() {
       position: const Duration(seconds: 42),
       duration: const Duration(seconds: 100),
     );
+    await sources.database.customStatement(
+      "INSERT INTO media(source_id,local_id,title,type,bytes,modified,identity_kind,parent_id,season_number,episode_number) VALUES (?, 'ep3','第二季首集','episode',0,1000,'video','远星',2,1)",
+      [local.id],
+    );
     final launcher = _Launcher();
     await pump(tester, launcher: launcher);
     await tester.enterText(
@@ -964,7 +1082,216 @@ void main() {
     );
     await settle(tester);
     expect(launcher.opened, [(sourceId: local.id, localId: 'ep2')]);
+    final nextSeason = find.byKey(const ValueKey('media-season-header-2'));
+    await tester.ensureVisible(nextSeason);
+    await tester.tap(nextSeason);
+    await settle(tester);
+    final third = (sourceId: local.id, localId: 'ep3');
+    final tile = find.byKey(ValueKey(('detail-episode', third)));
+    await tester.ensureVisible(tile);
+    await tester.tapAt(tester.getBottomLeft(tile) + const Offset(32, -36));
+    await settle(tester);
+    final play = find.descendant(
+      of: find.byKey(const ValueKey('media-detail-actions')),
+      matching: find.text('播放'),
+    );
+    await tester.ensureVisible(play);
+    await tester.tap(play);
+    await settle(tester);
+    expect(launcher.opened.last, third);
+    await tester.tap(find.byKey(const ValueKey('media-season-header-1')));
+    await settle(tester);
+    await tester.tap(play);
+    await settle(tester);
+    expect(launcher.opened.last.localId, 'ep2');
   });
+
+  testWidgets(
+    'desktop library rows follow catalog order and open the sidebar destination',
+    (tester) async {
+      await sources.database.customStatement(
+        "UPDATE sources SET kind='emby' WHERE id=?",
+        [local.id],
+      );
+      final library = EmbyLibraryRepository(sources);
+      await library.replaceViews(local.id, [
+        const EmbyLibrary(id: 'z', name: '电影'),
+        const EmbyLibrary(id: 'empty', name: '空库'),
+        const EmbyLibrary(id: 'a', name: '电影'),
+      ]);
+      for (final id in ['z', 'a']) {
+        await seed(id, played: true);
+        await sources.database.customStatement(
+          'INSERT INTO remote_media_metadata VALUES (?,?,?)',
+          [
+            local.id,
+            id,
+            jsonEncode({
+              'externalId': id,
+              'libraryId': id,
+              'collectionType': 'movies',
+            }),
+          ],
+        );
+      }
+      await pump(tester, size: const Size(1440, 940));
+      final router = GoRouter.of(tester.element(find.byType(HomePage)));
+      final path = '/sources/${local.id}?library=';
+      Finder more(String id) =>
+          find.byKey(ValueKey('home-more-$path$id'), skipOffstage: false);
+      final recent = find.byKey(const ValueKey('home-more-recentlyPlayed'));
+      final added = find.byKey(const ValueKey('home-more-recentlyAdded'));
+      expect(
+        tester.getTopLeft(recent).dy,
+        lessThan(tester.getTopLeft(added).dy),
+      );
+      await tester.tap(added);
+      await settle(tester);
+      expect(
+        tester
+            .widget<HomeCollectionPage>(find.byType(HomeCollectionPage))
+            .collection,
+        HomeCollection.recentlyAdded,
+      );
+      router.pop();
+      await settle(tester);
+      await tester.scrollUntilVisible(
+        more('a'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(HomePage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await settle(tester);
+      expect(more('empty'), findsNothing);
+      expect(
+        tester.getTopLeft(more('z')).dy,
+        lessThan(tester.getTopLeft(more('a')).dy),
+      );
+      await tester.tap(more('a'));
+      await settle(tester);
+      final fromHome = router.routerDelegate.currentConfiguration.uri;
+      expect(fromHome.toString(), '${path}a');
+      router.go('/');
+      await settle(tester);
+      await tester.tap(
+        find.byKey(ValueKey('emby-sidebar-${local.id}-videos-a')),
+      );
+      await settle(tester);
+      expect(router.routerDelegate.currentConfiguration.uri, fromHome);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
+    'desktop source picker scopes home without changing tree or global search',
+    (tester) async {
+      await seed('星球甲');
+      final other = await sources.add(
+        kind: MediaSourceKind.emby,
+        name: '第二个来源',
+        location: 'emby://fixture/second',
+      );
+      await sources.database.customStatement(
+        "UPDATE sources SET kind='localFolder',last_scan=1 WHERE id=?",
+        [other.id],
+      );
+      await sources.database.customStatement(
+        "INSERT INTO media(source_id,local_id,title,type,bytes,modified,identity_kind,is_series) VALUES (?,?,?,'movie',0,1000,'video',0)",
+        [other.id, '星球乙', '星球乙'],
+      );
+      await pump(tester);
+      Finder byKey(String key) => find.byKey(ValueKey(key));
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await settle(tester);
+      }
+
+      void expectSource(String id) {
+        expect(
+          tester
+              .widget<HomeHero>(find.byType(HomeHero))
+              .board
+              .hero
+              .map((v) => v.source.id),
+          [id],
+        );
+      }
+
+      await tap(byKey('sidebar-source-${local.id}'));
+      expect(byKey('sidebar-directory-${local.id}'), findsNothing);
+      for (final id in [other.id, local.id, other.id]) {
+        await tap(byKey('home-source-menu'));
+        expect(find.byType(CheckedPopupMenuItem<String>), findsNWidgets(2));
+        expect(find.text('全部媒体库'), findsNothing);
+        await tap(byKey('home-source-$id'));
+        expectSource(id);
+        expect(byKey('sidebar-directory-${local.id}'), findsNothing);
+      }
+      await tap(byKey('sidebar-source-${local.id}'));
+      await tap(byKey('sidebar-directory-${local.id}'));
+      expect(byKey('home-source-menu'), findsNothing);
+      final modifier =
+          Theme.of(tester.element(byKey('home-search-field'))).platform ==
+              TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+      final field = tester.widget<TextField>(byKey('home-search-field'));
+      expect(field.focusNode!.hasFocus, isTrue);
+      await tester.enterText(byKey('home-search-field'), '取消待处理的搜索');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(field.controller!.text, isEmpty);
+      expect(find.byType(HomeSearchResults), findsNothing);
+      await tester.enterText(byKey('home-search-field'), '星');
+      await settle(tester);
+      expect(field.focusNode!.hasFocus, isTrue);
+      await tester.enterText(byKey('home-search-field'), '星球');
+      await settle(tester);
+      for (final item in [
+        (sourceId: local.id, localId: '星球甲'),
+        (sourceId: other.id, localId: '星球乙'),
+      ]) {
+        expect(byKey('home-search-open-$item'), findsOneWidget);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(find.byType(HomeSearchResults), findsNothing);
+      expect(byKey('home-source-menu'), findsNothing);
+      await tap(find.byTooltip('后退'));
+      expectSource(other.id);
+      await tap(find.byTooltip('前进'));
+      expect(byKey('home-source-menu'), findsNothing);
+      await tap(byKey('nav-首页'));
+      expectSource(other.id);
+      await tester.enterText(byKey('home-search-field'), '星球');
+      await settle(tester);
+      await tap(find.byTooltip('清空全局搜索'));
+      expectSource(other.id);
+      tester.view.physicalSize = const Size(900, 720);
+      await settle(tester);
+      expect(tester.getSize(byKey('desktop-rail')).width, 70);
+      await tap(byKey('sidebar-toggle-show'));
+      await tap(byKey('sidebar-directory-${local.id}'));
+      expect(byKey('desktop-rail'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets(
     'lazy search retains query and scroll across refresh and detail return',
@@ -977,8 +1304,8 @@ void main() {
       await tester.enterText(field, '影片');
       await tester.pump(const Duration(milliseconds: 180));
       await settle(tester);
-      final view = find.descendant(
-        of: find.byType(HomePage),
+      final view = find.ancestor(
+        of: find.byType(HomeSearchResults),
         matching: find.byType(CustomScrollView),
       );
       final scrollable = find
@@ -1085,8 +1412,15 @@ void main() {
       final afterBorder =
           (afterSearch.decoration! as BoxDecoration).border! as Border;
       expect(afterBorder.top.color, isNot(beforeBorder.top.color));
+      expect(afterBorder.top.width, DesignTokens.focusWidth);
+      expect(afterBorder.dimensions, beforeBorder.dimensions);
 
-      final stat = find.byKey(const ValueKey('home-stat-card-影片'));
+      final stat = find.byKey(
+        const ValueKey('home-stat-card-影片'),
+        skipOffstage: false,
+      );
+      await tester.ensureVisible(stat);
+      await settle(tester);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: Offset.zero);
@@ -1104,16 +1438,19 @@ void main() {
         const Offset(0, -420),
       );
       await settle(tester);
+      final dashboardButtonFinder = find.text('进入仪表盘 ›');
       final dashboardButton = tester.widget<TextButton>(
         find.ancestor(
-          of: find.text('进入仪表盘 ›'),
+          of: dashboardButtonFinder,
           matching: find.byType(TextButton),
         ),
       );
       final actionColor = dashboardButton.style?.foregroundColor?.resolve({});
       expect(
         actionColor,
-        isNot(Theme.of(tester.element(stat)).colorScheme.primary),
+        isNot(
+          Theme.of(tester.element(dashboardButtonFinder)).colorScheme.primary,
+        ),
       );
       expect(tester.takeException(), isNull);
     },
@@ -1139,6 +1476,10 @@ void main() {
       const Offset(0, -720),
     );
     await settle(tester);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('home-runtime-score'), skipOffstage: false),
+    );
+    await settle(tester);
     expect(find.text('运行状态'), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
@@ -1152,7 +1493,15 @@ void main() {
       final preview = GlobalKey();
       await pump(tester, launcher: launcher, preview: preview);
       expect(find.byType(HomePage), findsOneWidget);
-      expect(find.text('继续观看 · 剧集'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey(HomeCollection.recentlyPlayed)),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('home-stat-影片'), skipOffstage: false),
+      );
+      await settle(tester);
+      expect(find.text('继续观看 · 剧集', skipOffstage: false), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('home-stat-影片'))).data,
         '1',
@@ -1162,9 +1511,21 @@ void main() {
         '1',
       );
       final film = (sourceId: local.id, localId: '本地影片');
-      await tester.ensureVisible(find.byKey(ValueKey('home-open-$film')).first);
+      await tester.ensureVisible(
+        find.byKey(ValueKey('home-open-$film'), skipOffstage: false).first,
+      );
       await settle(tester);
       final open = find.byKey(ValueKey('home-open-$film')).first;
+      final fallback = tester.widget<LocalPosterPlaceholder>(
+        find
+            .descendant(
+              of: find.ancestor(of: open, matching: find.byType(HomeVideoCard)),
+              matching: find.byType(LocalPosterPlaceholder),
+            )
+            .first,
+      );
+      expect(fallback.title, '本地影片');
+      expect(fallback.showCaption, isFalse);
       final cardFocus = Focus.of(
         tester.element(
           find.descendant(of: open, matching: find.byType(SizedBox)).last,
@@ -1187,7 +1548,16 @@ void main() {
       await tester.tap(find.text('播放').last);
       await settle(tester);
       expect(launcher.opened, [film]);
-      await tester.tap(find.byKey(ValueKey('home-open-$film')).first);
+      await tester.tap(open);
+      await settle(tester);
+      expect(launcher.opened, [film, film]);
+      final poster = find.descendant(
+        of: find.byKey(const ValueKey(HomeCollection.recentlyAdded)),
+        matching: find.byKey(ValueKey('home-open-$film')),
+      );
+      await tester.ensureVisible(poster);
+      await settle(tester);
+      await tester.tap(poster);
       await settle(tester);
       expect(find.byType(LocalMediaDetailPage), findsOneWidget);
       await tester.tap(find.text('返回'));
@@ -1241,7 +1611,10 @@ void main() {
         .markWatched([(sourceId: remote.id, localId: 'ep1')], true);
     final home = _CountingHome(sources);
     await pump(tester, home: home);
-    final more = find.byKey(const ValueKey('home-more-continueWatching'));
+    final more = find.byKey(
+      const ValueKey('home-more-continueWatching'),
+      skipOffstage: false,
+    );
     await tester.ensureVisible(more);
     await settle(tester);
     await tester.tap(more);
@@ -1423,7 +1796,10 @@ void main() {
       await pump(tester, launcher: launcher, preview: preview);
       expect(find.byType(HomeHero), findsOneWidget);
       expect(find.text('继续观看 · 剧集'), findsNothing);
-      expect(find.text('收藏'), findsNothing);
+      expect(
+        find.descendant(of: find.byType(HomePage), matching: find.text('收藏')),
+        findsNothing,
+      );
       await tester.runAsync(() async {
         final boundary =
             preview.currentContext!.findRenderObject()!
@@ -1441,13 +1817,20 @@ void main() {
       await tester.tap(find.text('立即播放'));
       await settle(tester);
       expect(launcher.opened, hasLength(1));
-      await tester.tap(find.text('＋ 加入想看'));
+      await tester.tap(find.byTooltip('加入想看'));
       await settle(tester);
-      expect(find.text('✓ 已想看'), findsOneWidget);
-      expect(find.text('想看'), findsOneWidget);
+      expect(find.byTooltip('移出想看'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HomePage),
+          matching: find.text('想看', skipOffstage: false),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const ValueKey('home-hero-dot-1')));
       await settle(tester);
-      expect(find.text('＋ 加入想看'), findsOneWidget);
+      expect(find.byTooltip('加入想看'), findsOneWidget);
       final selected = tester
           .widget<HomeHero>(find.byType(HomeHero))
           .board
@@ -1513,7 +1896,7 @@ void main() {
       await pump(tester, home: repository, launcher: launcher);
       expect(find.textContaining('暂时离线'), findsOneWidget);
       expect(find.text('可用影片'), findsWidgets);
-      await tester.tap(find.text('立即播放'));
+      await tester.tap(find.text('继续播放'));
       await settle(tester);
       expect(launcher.opened.single, (sourceId: local.id, localId: '可用影片'));
       expect(find.textContaining('暂时离线'), findsOneWidget);

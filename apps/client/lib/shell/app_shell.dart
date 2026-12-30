@@ -12,6 +12,7 @@ import '../features/playback/application/transient_playback_providers.dart';
 import '../features/playback/domain/transient_playback_target.dart';
 import '../features/playback/presentation/transient_playback_controls.dart';
 import '../ui/widgets/app_feedback.dart';
+import '../features/home/application/home_source.dart';
 import 'desktop_shell.dart';
 import 'mobile_shell.dart';
 
@@ -106,13 +107,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             widget.navigationShell.goBranch(index, initialLocation: true);
         // Desktop window constraints live in the native runners, as in the
         // original MainWindowToolbarVisibilityGuard. Width is not a platform.
-        final desktop = switch (defaultTargetPlatform) {
-          TargetPlatform.windows ||
-          TargetPlatform.macOS ||
-          TargetPlatform.linux => true,
-          _ => false,
-        };
-        if (!desktop) {
+        if (!usesDesktopShell) {
           return MobileShell(
             selectedIndex: selectedIndex,
             onSelected: select,

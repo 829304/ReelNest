@@ -1041,6 +1041,44 @@ void main() {
     },
   );
 
+  test(
+    'background posters share one slot and promote without a duplicate',
+    () async {
+      final release = Completer<void>();
+      final order = <String>[];
+      server.artworkHandler = (r) async {
+        final parts = r.uri.pathSegments;
+        final id = parts[parts.indexOf('Images') - 1];
+        order.add(id);
+        if (id == 'hold') await release.future;
+        r.response.headers.contentType = ContentType('image', 'png');
+        r.response.add(png);
+        await r.response.close();
+      };
+      Future<List<int>> warm(String id) =>
+          cache.artwork(source.id, id, priority: ArtworkPriority.background);
+      final tasks = [warm('hold')];
+      try {
+        await waitFor(() => order.isNotEmpty);
+        tasks.addAll([warm('later'), warm('promote')]);
+        await waitFor(() => cache.queuedArtworkCount == 2);
+        expect(order, ['hold']);
+        await cache
+            .artwork(source.id, 'visible')
+            .timeout(const Duration(seconds: 2));
+        cache.promotePoster(source.id, 'promote', 0);
+        await tasks.last.timeout(const Duration(seconds: 2));
+        expect(order, ['hold', 'visible', 'promote']);
+        expect(cache.queuedArtworkCount, 1);
+      } finally {
+        release.complete();
+        await Future.wait(tasks);
+      }
+      expect(order, ['hold', 'visible', 'promote', 'later']);
+      expect(cache.queuedArtworkCount, 0);
+    },
+  );
+
   test('one prewarm worker leaves room for visible detail images', () async {
     final started = Completer<void>(), release = Completer<void>();
     server.artworkHandler = (r) async {

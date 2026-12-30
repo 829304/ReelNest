@@ -39,6 +39,9 @@ class VideoLibrarySettings {
     this.filter = LibraryWatchFilter.all,
     this.search = '',
     this.genre = '',
+    this.year = 0,
+    this.minimumScore = 0,
+    this.sourceId = '',
     this.cachedOnly = false,
     this.collectionOrder,
   });
@@ -47,13 +50,18 @@ class VideoLibrarySettings {
   final bool reverse;
   final bool cachedOnly;
   final bool? collectionOrder;
-  final String search, genre;
+  // Session-only refinements, like search and genre.
+  final String search, genre, sourceId;
+  final int year, minimumScore;
   VideoLibrarySettings copyWith({
     VideoLibrarySort? sort,
     bool? reverse,
     LibraryWatchFilter? filter,
     String? search,
     String? genre,
+    int? year,
+    int? minimumScore,
+    String? sourceId,
     bool? cachedOnly,
     bool? collectionOrder,
   }) => VideoLibrarySettings(
@@ -62,6 +70,9 @@ class VideoLibrarySettings {
     filter: filter ?? this.filter,
     search: search ?? this.search,
     genre: genre ?? this.genre,
+    year: year ?? this.year,
+    minimumScore: minimumScore ?? this.minimumScore,
+    sourceId: sourceId ?? this.sourceId,
     cachedOnly: cachedOnly ?? this.cachedOnly,
     collectionOrder: collectionOrder ?? this.collectionOrder,
   );
@@ -325,6 +336,11 @@ List<VideoLibraryEntry> filterVideoLibrary(
       LibraryWatchFilter.favorites => e.favorite,
     };
     return matched &&
+        (settings.year == 0 || e.item.year == settings.year) &&
+        (settings.minimumScore == 0 ||
+            (e.score ?? 0) >= settings.minimumScore) &&
+        (settings.sourceId.isEmpty ||
+            e.item.identity.sourceId == settings.sourceId) &&
         (settings.genre.isEmpty || e.genres.contains(settings.genre)) &&
         LibrarySearchMatcher.matches(settings.search, e.searchTerms);
   }).toList();

@@ -4,11 +4,19 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../ui/theme/app_palette.dart';
+
+String formatPlayerRate(double value) =>
+    '${value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}×';
+
+final playerAccent = const AppPalette.dark().accent;
+
 /// PlayerView.swift VideoControlPalette. Missing artwork resolves to dark
 /// content; poster luminance below .46 resolves to light content.
 class PlayerPalette {
   const PlayerPalette({this.lightContent = false});
   final bool lightContent;
+  Color get accent => lightContent ? playerAccent : const Color(0xff925311);
   Color get primary => (lightContent ? Colors.white : Colors.black).withValues(
     alpha: lightContent ? .95 : .82,
   );
@@ -20,12 +28,12 @@ class PlayerPalette {
   Color get rowFill => (lightContent ? Colors.white : Colors.black).withValues(
     alpha: lightContent ? .045 : .040,
   );
-  Color get selectedFill => (lightContent ? Colors.white : Colors.black)
-      .withValues(alpha: lightContent ? .16 : .11);
+  Color get selectedFill =>
+      (accent).withValues(alpha: lightContent ? .16 : .10);
   Color get rowStroke => (lightContent ? Colors.white : Colors.black)
       .withValues(alpha: lightContent ? .065 : .075);
-  Color get selectedStroke => (lightContent ? Colors.white : Colors.black)
-      .withValues(alpha: lightContent ? .18 : .16);
+  Color get selectedStroke =>
+      (accent).withValues(alpha: lightContent ? .18 : .16);
   Color get choiceFill => (lightContent ? Colors.white : Colors.black)
       .withValues(alpha: lightContent ? .12 : .07);
   Color get choiceSelectedFill => (lightContent ? Colors.white : Colors.black)
@@ -56,7 +64,7 @@ class PlayerPalette {
           Colors.white.withValues(alpha: .60),
         ];
   List<Color> get popoverFill => lightContent
-      ? [const Color(0xF21D2026), const Color(0xFA0C0E12)]
+      ? [const Color(0xEE29241F), const Color(0xF415120F)]
       : [
           Colors.white.withValues(alpha: .78),
           Colors.white.withValues(alpha: .68),
@@ -71,7 +79,7 @@ class PlayerPalette {
           Colors.black.withValues(alpha: .16),
         ];
   Color get opaqueBase => lightContent
-      ? const Color(0xFF101217)
+      ? const Color(0xFF14110F)
       : const Color.fromRGBO(240, 242, 245, 1);
 
   static Future<PlayerPalette> forPoster(String? path) async {
@@ -124,7 +132,7 @@ const playerTooltipTheme = TooltipThemeData(
     fontWeight: FontWeight.w600,
   ),
   decoration: BoxDecoration(
-    color: Color(0xF21A1D22),
+    color: Color(0xF225211E),
     borderRadius: BorderRadius.all(Radius.circular(8)),
     border: Border.fromBorderSide(BorderSide(color: Color(0x29FFFFFF))),
     boxShadow: [
@@ -143,21 +151,28 @@ const playerTooltipTheme = TooltipThemeData(
 /// rest of the app.
 ThemeData playerOverlayThemeData(ThemeData base) => base.copyWith(
   colorScheme: base.colorScheme.copyWith(
-    surface: const Color(0xFF15181D),
+    surface: const Color(0xFF24201D),
     onSurface: const Color(0xF2FFFFFF),
   ),
   dividerColor: const Color(0x24FFFFFF),
   tooltipTheme: playerTooltipTheme,
+  sliderTheme: base.sliderTheme.copyWith(
+    activeTrackColor: playerAccent,
+    thumbColor: Colors.white,
+    inactiveTrackColor: Colors.white24,
+    trackHeight: 5,
+    overlayColor: playerAccent.withValues(alpha: .13),
+  ),
   popupMenuTheme: PopupMenuThemeData(
-    color: const Color(0xFF15181D),
+    color: const Color(0xFF24201D),
     surfaceTintColor: Colors.transparent,
-    elevation: 0,
+    elevation: 12,
     textStyle: base.textTheme.bodyMedium?.copyWith(
       color: const Color(0xE8FFFFFF),
-      fontSize: 12,
+      fontSize: 13,
     ),
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(15),
       side: const BorderSide(color: Color(0x29FFFFFF), width: .8),
     ),
   ),
@@ -237,7 +252,7 @@ class PlayerPanelSurface extends StatelessWidget {
   const PlayerPanelSurface({
     required this.palette,
     required this.child,
-    this.radius = 18,
+    this.radius = 21,
     this.liveMaterial = false,
     this.shadowRadius = 9,
     this.shadowOffset = const Offset(0, 4),
@@ -256,9 +271,18 @@ class PlayerPanelSurface extends StatelessWidget {
     final borderRadius = BorderRadius.circular(radius);
     final background = DecoratedBox(
       decoration: BoxDecoration(
-        color: liveMaterial ? Colors.transparent : palette.opaqueBase,
+        color: liveMaterial ? null : palette.opaqueBase,
         gradient: LinearGradient(
-          colors: palette.popoverFill,
+          colors: liveMaterial
+              ? [
+                  palette.opaqueBase.withValues(
+                    alpha: palette.lightContent ? .72 : .91,
+                  ),
+                  palette.opaqueBase.withValues(
+                    alpha: palette.lightContent ? .84 : .95,
+                  ),
+                ]
+              : palette.popoverFill,
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
         ),
@@ -312,11 +336,90 @@ class PlayerPanelSurface extends StatelessWidget {
   }
 }
 
+/// Shared hierarchy for track menus, chapters and player preferences.
+class PlayerPanelHeading extends StatelessWidget {
+  const PlayerPanelHeading({
+    required this.palette,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    super.key,
+  });
+  final PlayerPalette palette;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(3, 1, 3, 5),
+    child: Row(
+      spacing: 10,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 3,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: palette.primary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (subtitle != null)
+                Text(
+                  subtitle!,
+                  style: TextStyle(color: palette.secondary, fontSize: 12),
+                ),
+            ],
+          ),
+        ),
+        ?trailing,
+      ],
+    ),
+  );
+}
+
+class PlayerPanelClose extends StatelessWidget {
+  const PlayerPanelClose({
+    required this.palette,
+    required this.tooltip,
+    required this.onPressed,
+    super.key,
+  });
+  final PlayerPalette palette;
+  final String tooltip;
+  final VoidCallback onPressed;
+  @override
+  Widget build(BuildContext context) => IconButton.filledTonal(
+    tooltip: tooltip,
+    onPressed: onPressed,
+    style: IconButton.styleFrom(
+      backgroundColor: palette.choiceFill,
+      foregroundColor: palette.primary,
+      minimumSize: const Size.square(34),
+    ),
+    icon: const Icon(Icons.close_rounded, size: 18),
+  );
+}
+
 /// A short entrance transition that leaves route dismissal immediate. Player
 /// popovers must disappear on the first Escape key event, matching the
 /// original window-level shortcut behavior.
 class PlayerPanelEntrance extends StatelessWidget {
-  const PlayerPanelEntrance({required this.child, super.key});
+  const PlayerPanelEntrance({
+    required this.child,
+    this.fromRight = false,
+    super.key,
+  });
+
+  final bool fromRight;
 
   final Widget child;
 
@@ -333,7 +436,9 @@ class PlayerPanelEntrance extends StatelessWidget {
       builder: (context, value, child) => Opacity(
         opacity: value,
         child: Transform.translate(
-          offset: Offset(0, (1 - value) * 5),
+          offset: fromRight
+              ? Offset((1 - value) * 32, 0)
+              : Offset(0, (1 - value) * 5),
           child: child,
         ),
       ),
@@ -659,8 +764,8 @@ class PlayerMenuRowSurface extends StatefulWidget {
     this.onTap,
     this.selected = false,
     this.enabled = true,
-    this.radius = 9,
-    this.minHeight = 32,
+    this.radius = 12,
+    this.minHeight = 36,
     this.padding = const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
     this.fill,
     this.stroke,

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -10,6 +9,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart';
 import 'package:media_kit/media_kit.dart' hide VideoTrack;
 import 'package:media_kit_video/media_kit_video.dart';
+// Pinned to media_kit_video 2.0.1. See _useWindowSize.
+// ignore: implementation_imports
+import 'package:media_kit_video/src/video_controller/native_video_controller/native_video_controller.dart'
+    show NativeVideoController;
 import 'package:path/path.dart' as p;
 
 import 'coalesced_refresh.dart';
@@ -17,6 +20,7 @@ import 'mpv_screenshot.dart';
 import 'video_screenshot_engine.dart';
 import '../features/playback/domain/video_screenshot.dart';
 import 'video_engine.dart';
+import 'video_viewport.dart';
 import 'video_tracks.dart';
 import 'video_track_shortcut_engine.dart';
 import 'video_timeline.dart';
@@ -64,6 +68,37 @@ class MediaKitVideoEngine
         VideoRenderEngine,
         VideoScreenshotEngine,
         DiagnosableVideoEngine {
+  factory MediaKitVideoEngine.forWindow(Size physicalSize) {
+    final size = Platform.isMacOS
+        ? VideoViewport.pixels(physicalSize, 1)
+        : null;
+    if (size == null) return MediaKitVideoEngine();
+    final engine = MediaKitVideoEngine(
+      videoConfiguration: VideoControllerConfiguration(
+        width: size.$1,
+        height: size.$2,
+      ),
+    );
+    engine._video.notifier.addListener(engine._useWindowSize);
+    return engine;
+  }
+
+  bool _windowSized = false;
+
+  // In 2.0.1 even a fixed output is overwritten by the plugin's source-size
+  // subscription. The notifier fires synchronously before open is unblocked.
+  // Only the dedicated macOS window owns sizing from creation to disposal.
+  // Keep our own videoParams listener for aspect, rotation and clock updates.
+  void _useWindowSize() {
+    final controller = _video.notifier.value;
+    if (_disposed || controller is! NativeVideoController) return;
+    final subscription = controller.videoParamsSubscription;
+    if (subscription == null) return;
+    _windowSized = true;
+    controller.videoParamsSubscription = null;
+    unawaited(subscription.cancel());
+  }
+
   MediaKitVideoEngine({
     Player? player,
     VideoControllerConfiguration videoConfiguration =
@@ -86,38 +121,36 @@ class MediaKitVideoEngine
     _sleep = PlaybackSleepGuard((warning) {
       if (!_disposed) {
         _warning = warning;
-        _changes.add(clock);
+        _emitClock();
       }
     });
-    void publish(dynamic _) {
-      if (!_disposed) {
-        _sleep.update(
-          _player.state.playing && !_player.state.completed && _error == null,
-        );
-        _changes.add(clock);
-      }
-    }
-
-    _publish = publish;
+    void publish(dynamic _) => _emitClock();
     _subscriptions.addAll([
       _player.stream.position.listen(publish),
-      _player.stream.duration.listen(publish),
+      _player.stream.duration.listen((value) {
+        if (_networkResource && value > Duration.zero) {
+          _loadMonitor?.parametersAvailable();
+        }
+        publish(value);
+      }),
       _player.stream.playing.listen(publish),
       _player.stream.buffering.listen(publish),
       _player.stream.completed.listen(publish),
       _player.stream.volume.listen(publish),
       _player.stream.rate.listen(publish),
-      _player.stream.videoParams.listen((_) {
-        // media_kit_video 2.0.1 resets its native output to source dimensions
-        // on parameter changes. Reassert the viewport after that update.
-        _viewportReset = true;
-        _scheduleViewport();
-        publish(null);
+      _player.stream.videoParams.listen((params) {
+        if (_networkResource && (params.dw ?? 0) > 0 && (params.dh ?? 0) > 0) {
+          _loadMonitor?.parametersAvailable();
+        }
+        if (!_windowSized) {
+          _viewport.source(params.dw, params.dh, params.rotate);
+        }
+        _emitClock(geometryChanged: true);
       }),
       _player.stream.tracks.listen((_) => _scheduleRefresh()),
       _player.stream.track.listen((_) => _scheduleRefresh()),
-      _player.stream.audioDevices.listen((_) => _scheduleRefresh()),
-      _player.stream.audioDevice.listen((_) => _scheduleRefresh()),
+      _player.stream.audioDevices.listen((_) => _publishDevices()),
+      _player.stream.audioDevice.listen((_) => _publishDevices()),
       _player.stream.error.listen((error) {
         // libmpv reports a rejected external subtitle through the same log
         // stream as decoder failures. addSubtitle verifies its new track and
@@ -132,7 +165,7 @@ class MediaKitVideoEngine
           code: _backendIssue!.code,
           status: _backendIssue!.status,
         );
-        if (!_opening) _scheduleFailureCheck(publish);
+        if (!_opening) _scheduleFailureCheck();
       }),
       _player.stream.log.listen((entry) {
         if (entry.level != 'error' &&
@@ -144,7 +177,7 @@ class MediaKitVideoEngine
         if (!entry.text.startsWith('Can not open external file ') &&
             issue.isStreamFailure) {
           _backendIssue = PlaybackIssue.prefer(_backendIssue, issue);
-          if (!_opening) _scheduleFailureCheck(publish);
+          if (!_opening) _scheduleFailureCheck();
         }
         // Prefixes and messages can contain paths; keep only classified codes.
         diagnosticTrace?.event(
@@ -158,9 +191,13 @@ class MediaKitVideoEngine
   late final Player _player;
   late final VideoController _video;
   late final PlaybackSleepGuard _sleep;
-  late final void Function(dynamic) _publish;
+  VideoClock? _lastPublished;
   String? _warning;
-  final _changes = StreamController<VideoClock>.broadcast();
+  late final _changes = StreamController<VideoClock>.broadcast(
+    onCancel: () {
+      _lastPublished = null;
+    },
+  );
   final _subscriptions = <StreamSubscription<dynamic>>[];
   String? _error;
   @override
@@ -175,10 +212,13 @@ class MediaKitVideoEngine
   bool _requestedPlayback = false;
   bool _observingNetworkSpeed = false;
   int? _networkBytesPerSecond;
-  Timer? _viewportTimer;
-  Future<void> _viewportUpdates = Future.value();
-  (int, int)? _viewportTarget, _viewportSubmitted;
-  bool _viewportReset = false;
+  late final _viewport = VideoViewport(_video.setSize, (error, stack) {
+    diagnosticTrace?.failure('video_viewport_resize_failed', error, stack);
+    if (!_disposed) {
+      _warning = '画面显示区域更新失败，请调整窗口大小或重新打开视频。';
+      _emitClock();
+    }
+  }, fastStart: Platform.isMacOS);
   final _screenshotSurface = GlobalKey();
   Future<void> _captures = Future.value();
 
@@ -251,76 +291,11 @@ class MediaKitVideoEngine
     return capture;
   }
 
-  void _requestViewport(Size logicalSize, double pixelRatio) {
-    if (_disposed ||
-        !logicalSize.isFinite ||
-        logicalSize.isEmpty ||
-        !pixelRatio.isFinite ||
-        pixelRatio <= 0) {
-      return;
-    }
-    final width = logicalSize.width * pixelRatio;
-    final height = logicalSize.height * pixelRatio;
-    final scale = math.min(1.0, 8192 / math.max(width, height));
-    final target = (
-      math.max(1, (width * scale).round()),
-      math.max(1, (height * scale).round()),
-    );
-    if (_viewportTarget == target) return;
-    _viewportTarget = target;
-    _scheduleViewport();
-  }
-
-  void _scheduleViewport() {
-    if (_disposed ||
-        _viewportTarget == null ||
-        (!_viewportReset && _viewportTarget == _viewportSubmitted)) {
-      return;
-    }
-    _viewportTimer?.cancel();
-    // Coalesce drag-resizes instead of reallocating a GPU texture per event.
-    _viewportTimer = Timer(const Duration(milliseconds: 80), () {
-      _viewportTimer = null;
-      _viewportUpdates = _viewportUpdates
-          .then((_) async {
-            final target = _viewportTarget;
-            if (_disposed ||
-                target == null ||
-                (!_viewportReset && target == _viewportSubmitted)) {
-              return;
-            }
-            final reset = _viewportReset;
-            _viewportReset = false;
-            if (reset) {
-              // Public reset invalidates the plugin's cached requested size after
-              // its videoParams listener has independently resized the renderer.
-              await _video.setSize();
-              if (_disposed) return;
-            }
-            await _video.setSize(width: target.$1, height: target.$2);
-            // The platform queues resize + redraw. This deduplicates submitted
-            // requests, not an acknowledgement of a rendered Flutter frame.
-            _viewportSubmitted = target;
-          })
-          .catchError((Object error, StackTrace stack) {
-            diagnosticTrace?.failure(
-              'video_viewport_resize_failed',
-              error,
-              stack,
-            );
-            if (!_disposed) {
-              _warning = '画面显示区域更新失败，请调整窗口大小或重新打开视频。';
-              _changes.add(clock);
-            }
-          });
-    });
-  }
-
   void _checkAlive() {
     if (_disposed) throw const PlaybackIssue('cancelled');
   }
 
-  void _scheduleFailureCheck(void Function(dynamic) publish) {
+  void _scheduleFailureCheck() {
     _failureCheck?.cancel();
     _failureCheck = Timer(const Duration(milliseconds: 150), () async {
       try {
@@ -336,18 +311,24 @@ class MediaKitVideoEngine
           code: issue.code,
           status: issue.status,
         );
-        publish(null);
+        _emitClock();
       } catch (error, stack) {
         diagnosticTrace?.failure('failure_probe_failed', error, stack);
       }
     });
   }
 
-  Future<VideoLoadSnapshot> _loadSnapshot() => readVideoLoadSnapshot(
-    property: _native.getProperty,
-    duration: () => _player.state.duration,
-    checkAlive: _checkAlive,
-  );
+  Future<VideoLoadSnapshot> _loadSnapshot(VideoLoadMonitor monitor) =>
+      readVideoLoadSnapshot(
+        property: _native.getProperty,
+        duration: () => _player.state.duration,
+        checkAlive: () {
+          _checkAlive();
+          if (monitor.cancelled || monitor.timedOutAt != null) {
+            throw const PlaybackIssue('cancelled');
+          }
+        },
+      );
 
   @override
   double? get videoAspectRatio {
@@ -631,7 +612,10 @@ class MediaKitVideoEngine
   @override
   Future<void> refreshChapters() async {
     if (_disposed) return;
-    final raw = await _native.getProperty('chapter-list');
+    _acceptChapters(await _native.getProperty('chapter-list'));
+  }
+
+  void _acceptChapters(String raw) {
     if (_disposed || raw == _chapterSnapshot) return;
     final chapters = VideoChapter.decode(raw);
     _chapterSnapshot = raw;
@@ -711,12 +695,23 @@ class MediaKitVideoEngine
       autoSubtitles: auto != 'no' && auto.isNotEmpty,
       subtitleDelay: delay,
       volumeBoost: _boost,
-      devices: _player.state.audioDevices
+    );
+    _publishDevices(force: true);
+  }
+
+  // Device events already contain their state. Only track events need mpv reads.
+  void _publishDevices({bool force = false}) {
+    if (_disposed) return;
+    final state = _player.state;
+    final next = _tracks.withDevices(
+      state.audioDevices
           .map((d) => VideoAudioDevice(d.name, d.description))
           .toList(growable: false),
-      audioDevice: _player.state.audioDevice.name,
+      state.audioDevice.name,
     );
-    _trackChanges.add(_tracks);
+    if (!force && identical(next, _tracks)) return;
+    _tracks = next;
+    _trackChanges.add(next);
   }
 
   Future<void> _set(String property, String value) =>
@@ -862,6 +857,21 @@ class MediaKitVideoEngine
     await refreshTracks();
   }
 
+  // mpv can signal several properties for an already updated player state.
+  // Drop consecutive identical snapshots, never throttle real transitions.
+  void _emitClock({bool geometryChanged = false}) {
+    if (_disposed) return;
+    final value = clock;
+    _sleep.update(value.playing && !_player.state.completed && _error == null);
+    if (!_changes.hasListener) {
+      _lastPublished = null;
+      return;
+    }
+    if (!geometryChanged && _lastPublished?.sameSnapshot(value) == true) return;
+    _lastPublished = value;
+    _changes.add(value);
+  }
+
   @override
   VideoClock get clock {
     final state = _player.state;
@@ -905,6 +915,7 @@ class MediaKitVideoEngine
   Future<void> open(String path, Duration start) async {
     _checkAlive();
     ++_statsGeneration;
+    _lastPublished = null;
     _error = null;
     _requestedPlayback = false;
     _networkResource = ['http', 'https'].contains(Uri.tryParse(path)?.scheme);
@@ -921,7 +932,7 @@ class MediaKitVideoEngine
             final rate = parseVideoNetworkSpeed(raw);
             if (_networkBytesPerSecond == rate) return;
             _networkBytesPerSecond = rate;
-            _changes.add(clock);
+            _emitClock();
           });
           _observingNetworkSpeed = true;
         } catch (error, stack) {
@@ -932,7 +943,7 @@ class MediaKitVideoEngine
       if (!_observingIdle) {
         await _native.observeProperty('idle-active', (_) async {
           if (!_disposed && !_opening && _backendIssue != null) {
-            _scheduleFailureCheck(_publish);
+            _scheduleFailureCheck();
           }
         });
         _observingIdle = true;
@@ -949,7 +960,7 @@ class MediaKitVideoEngine
       _checkAlive();
       diagnosticTrace?.stage('engine_ready');
       await monitor.wait(
-        read: _loadSnapshot,
+        read: () => _loadSnapshot(monitor),
         backendIssue: () => _backendIssue,
       );
       _checkAlive();
@@ -963,10 +974,10 @@ class MediaKitVideoEngine
       _checkAlive();
       try {
         if (!_observingChapters) {
-          await _native.observeProperty('chapter-list', (_) async {
+          await _native.observeProperty('chapter-list', (raw) async {
             if (_disposed) return;
             try {
-              await refreshChapters();
+              _acceptChapters(raw);
             } catch (error, stack) {
               diagnosticTrace?.failure('chapter_refresh_failed', error, stack);
               /* Explicit refresh remains retryable. */
@@ -981,6 +992,13 @@ class MediaKitVideoEngine
         // The session performs an explicit retry and exposes a control error.
       }
     } catch (error, stack) {
+      if (monitor.timedOutAt case final phase?) {
+        diagnosticTrace?.event(
+          'engine_ready_timeout',
+          code: phase.name,
+          remote: _networkResource,
+        );
+      }
       diagnosticTrace?.failure('engine_open_failed', error, stack);
       rethrow;
     } finally {
@@ -988,7 +1006,7 @@ class MediaKitVideoEngine
       if (_loadMonitor == monitor) _loadMonitor = null;
       _opening = false;
       if (!_disposed && _backendIssue != null) {
-        _scheduleFailureCheck(_publish);
+        _scheduleFailureCheck();
       }
     }
   }
@@ -1019,7 +1037,7 @@ class MediaKitVideoEngine
     // mpv's volume observation is asynchronous. Preserve the logical level
     // before the next boost command instead of reading the previous event.
     _volume = level;
-    if (!_disposed) _changes.add(clock);
+    if (!_disposed) _emitClock();
   }
 
   @override
@@ -1027,10 +1045,7 @@ class MediaKitVideoEngine
     key: _screenshotSurface,
     child: LayoutBuilder(
       builder: (context, constraints) {
-        _requestViewport(
-          constraints.biggest,
-          View.of(context).devicePixelRatio,
-        );
+        _viewport.layoutForView(context, constraints.biggest);
         return Video(
           controller: _video,
           controls: NoVideoControls,
@@ -1048,21 +1063,15 @@ class MediaKitVideoEngine
     ++_statsGeneration;
     _loadMonitor?.cancel();
     _failureCheck?.cancel();
-    _viewportTimer?.cancel();
-    _viewportTimer = null;
-    // Do not retain a last layout target or ask a closing native player to
-    // process a resize that can no longer be seen. The serialized operation is
-    // still awaited below so an already-running setSize call can finish safely.
-    _viewportTarget = null;
-    _viewportSubmitted = null;
-    _viewportReset = false;
+    _video.notifier.removeListener(_useWindowSize);
+    final pendingViewport = _viewport.close();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
     await _sleep.dispose();
     await _trackRefresh.close();
     await _captures;
-    await _viewportUpdates;
+    await pendingViewport;
     try {
       await _player.dispose();
     } finally {

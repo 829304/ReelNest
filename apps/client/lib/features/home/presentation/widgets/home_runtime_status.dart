@@ -55,24 +55,32 @@ class HomeRuntimeStatus extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 6,
           children: [
-            Container(
-              width: 5,
-              height: 20,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [_mint, _cyan]),
-                borderRadius: BorderRadius.circular(4),
-              ),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  width: 5,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [_mint, _cyan]),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(width: 9),
+                const Text(
+                  '运行状态',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(width: 10),
+                _badge('实时', _mint),
+              ],
             ),
-            const SizedBox(width: 9),
-            const Text(
-              '运行状态',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(width: 10),
-            _badge('实时', _mint),
-            const Spacer(),
             TextButton(
               onPressed: () => context.go('/health'),
               style: TextButton.styleFrom(
@@ -100,7 +108,10 @@ class HomeRuntimeStatus extends ConsumerWidget {
             final ringSize = 96 + 48 * (scale - 1);
             final compact = constraints.maxWidth < 720 * scale;
             final panelWidth = compact
-                ? math.min(300 + 120 * (scale - 1), constraints.maxWidth)
+                ? math.max(
+                    268 + 120 * (scale - 1),
+                    math.min(300 + 120 * (scale - 1), constraints.maxWidth),
+                  )
                 : (constraints.maxWidth - 32) / 3;
             final panels = Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -371,8 +382,11 @@ class HomeRuntimeStatus extends ConsumerWidget {
             if (!compact) return panels;
             return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              child: panels,
+              clipBehavior: Clip.hardEdge,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: panels,
+              ),
             );
           },
         ),
@@ -442,11 +456,15 @@ class _SourceList extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Tooltip(
-            message: '当前已载入的公开视频数量',
-            child: Text(
-              groups[i].count?.toString() ?? '—',
-              style: TextStyle(fontSize: 11.5, color: p.secondary),
+          Flexible(
+            child: Tooltip(
+              message: '当前已载入的公开视频数量 · ${groups[i].count ?? '—'}',
+              child: Text(
+                groups[i].count?.toString() ?? '—',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: p.secondary),
+              ),
             ),
           ),
         ],

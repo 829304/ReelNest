@@ -210,7 +210,7 @@ class _EmbyDetailExtrasState extends ConsumerState<EmbyDetailExtras> {
     title,
     icon,
     SizedBox(
-      height: 150,
+      height: 102 + MediaQuery.textScalerOf(context).scale(12) * 4,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),

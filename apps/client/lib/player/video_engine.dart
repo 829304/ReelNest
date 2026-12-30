@@ -32,6 +32,21 @@ class VideoClock {
   /// Estimated input bytes/second for an online stream. Null for local files,
   /// offline copies, unsupported backends or a not-yet-available sample.
   final int? networkBytesPerSecond;
+
+  // Snapshot comparison for backend notifications only. Keep object identity
+  // for explicit refreshes (e.g. a geometry change without a clock change).
+  bool sameSnapshot(VideoClock other) =>
+      position == other.position &&
+      duration == other.duration &&
+      playing == other.playing &&
+      buffering == other.buffering &&
+      completed == other.completed &&
+      volume == other.volume &&
+      rate == other.rate &&
+      warning == other.warning &&
+      error == other.error &&
+      playingBeforeError == other.playingBeforeError &&
+      networkBytesPerSecond == other.networkBytesPerSecond;
 }
 
 abstract interface class VideoEngine {
