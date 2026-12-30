@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../api/emby/emby_detail.dart';
+import '../../../../api/emby/emby_season.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../domain/playback_record.dart';
 import '../../../../domain/video_library.dart';
@@ -31,7 +32,9 @@ import '../../domain/home_snapshot.dart';
 import '../../../playback/presentation/ios/ios_player_page.dart';
 import 'ios_detail_links.dart';
 import 'ios_detail_rating_sheet.dart';
+import 'ios_detail_versions.dart';
 import 'ios_home_widgets.dart';
+import 'ios_home_navigation.dart';
 import 'ios_person_page.dart';
 import 'ios_rating_row.dart';
 
@@ -199,6 +202,8 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
   int _detailRefresh = 0;
   bool _expandedOverview = false;
   String? _selectedPartKey;
+  String? _selectedMediaSourceId;
+  String? _mediaSourceItemId;
   bool _busy = false;
   bool _scrolled = false;
   bool _pastHero = false;
@@ -370,6 +375,23 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     unawaited(context.push('/player', extra: request));
   }
 
+  String? _resolveMediaSourceId(
+    List<EmbyMediaSource> sources,
+    IndexedMedia item,
+  ) {
+    if (sources.isEmpty) return null;
+    if (_mediaSourceItemId == item.identity.localId &&
+        _selectedMediaSourceId != null &&
+        sources.any((source) => source.id == _selectedMediaSourceId)) {
+      return _selectedMediaSourceId;
+    }
+    final preferred = item.remote?.mediaSourceId;
+    if (preferred != null && sources.any((source) => source.id == preferred)) {
+      return preferred;
+    }
+    return sources.first.id;
+  }
+
   Future<void> _runAction(Future<void> Function() action) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -487,6 +509,26 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
     );
   }
 
+  Future<void> _openRelated(EmbySimilarItem item) async {
+    final repository = ref.read(sourceRepositoryProvider);
+    try {
+      final target = await repository.media((
+        sourceId: widget.video.source.id,
+        localId: item.id,
+      ));
+      if (!mounted) return;
+      final entry = VideoLibraryEntry(
+        item: target,
+        record: PlaybackRecord(identity: target.identity),
+        createdAt: DateTime(2000),
+      );
+      final video = HomeVideo(source: widget.video.source, entry: entry);
+      unawaited(context.push(iosWorkDetailLocation(video), extra: video));
+    } catch (_) {
+      if (mounted) _showToast('该作品尚未同步，请刷新媒体库后重试', error: true);
+    }
+  }
+
   Future<void> _openMoreMenu(
     String title,
     String? overview,
@@ -579,6 +621,17 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
       snapshot?.fetchedAt.millisecondsSinceEpoch ?? 0,
       video.source.lastScan?.millisecondsSinceEpoch ?? 0,
     );
+    final related = video.source.kind.isRemoteVideoSource
+        ? ref
+                  .watch(
+                    iosRelatedProvider((
+                      identity: detailIdentity,
+                      revision: revision,
+                    )),
+                  )
+                  .value ??
+              const <EmbySimilarItem>[]
+        : const <EmbySimilarItem>[];
     final pieceRecords = <MediaIdentity, PlaybackRecord>{};
     for (final piece in pieces) {
       final fallback = piece.item.identity == video.item.identity
@@ -608,6 +661,15 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
         ? detail
         : currentSnapshot?.detail;
     final record = pieceRecords[currentItem.identity]!;
+    final mediaSources =
+        currentDetail?.mediaSources ?? const <EmbyMediaSource>[];
+    final selectedMediaSourceId = _resolveMediaSourceId(
+      mediaSources,
+      currentItem,
+    );
+    final selectedMediaSource = mediaSources
+        .where((source) => source.id == selectedMediaSourceId)
+        .firstOrNull;
     final hasLocalPoster = detail?.hasPoster ?? root.posterPath != null;
     final detailLoading = detailAsync?.isLoading == true && snapshot == null;
     final remoteArtwork = detailLoading
@@ -873,6 +935,10 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                     subtitle: pieces.length > 1 ? selectedPiece.label : null,
                     startAt: record.watched ? Duration.zero : null,
                     remoteMedia: widget.video.source.kind.isRemoteVideoSource,
+                    source:
+                        mediaSources.length > 1 && selectedMediaSource != null
+                        ? iosPlaybackSourceFor(selectedMediaSource)
+                        : null,
                   ),
                 ),
                 child: Column(
@@ -1276,6 +1342,32 @@ class _IosMovieDetailPageState extends ConsumerState<IosMovieDetailPage> {
                         IosDetailSectionTitle('风格', colors: colors),
                         const SizedBox(height: 12),
                         IosDetailGenreChips(genres: genres, colors: colors),
+                      ],
+                      if (mediaSources.length > 1) ...[
+                        const SizedBox(height: 24),
+                        IosDetailSectionTitle('版本', colors: colors),
+                        const SizedBox(height: 12),
+                        IosDetailVersionStrip(
+                          sources: mediaSources,
+                          selectedId: selectedMediaSourceId,
+                          colors: colors,
+                          onSelected: (id) => setState(() {
+                            _mediaSourceItemId = currentItem.identity.localId;
+                            _selectedMediaSourceId = id;
+                          }),
+                        ),
+                      ],
+                      if (related.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        IosDetailSectionTitle('相关影片', colors: colors),
+                        const SizedBox(height: 12),
+                        IosRelatedStrip(
+                          source: video.source,
+                          items: related,
+                          revision: revision,
+                          colors: colors,
+                          onOpen: _openRelated,
+                        ),
                       ],
                       ...iosMediaInfoSection(currentDetail, colors),
                       if (fileCard != null) ...[
@@ -1899,6 +1991,224 @@ class IosDetailGenreChips extends StatelessWidget {
       ),
     );
   }
+}
+
+class IosRelatedStrip extends StatelessWidget {
+  const IosRelatedStrip({
+    super.key,
+    required this.source,
+    required this.items,
+    required this.revision,
+    required this.colors,
+    required this.onOpen,
+  });
+
+  final MediaSource source;
+  final List<EmbySimilarItem> items;
+  final int revision;
+  final IosDetailPalette colors;
+  final ValueChanged<EmbySimilarItem> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = items.take(10).toList(growable: false);
+    return SizedBox(
+      height: 206,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        itemCount: shown.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, index) {
+          final item = shown[index];
+          return Semantics(
+            button: true,
+            label: '相关影片 ${item.name}',
+            child: GestureDetector(
+              key: ValueKey('ios-detail-related-$index'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onOpen(item),
+              child: SizedBox(
+                width: 112,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(
+                        width: 112,
+                        height: 164,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (item.hasPoster)
+                              EmbyDetailImage(
+                                sourceId: source.id,
+                                itemId: item.id,
+                                width: 300,
+                                revision: revision,
+                              )
+                            else
+                              ColoredBox(
+                                color: colors.card,
+                                child: Icon(
+                                  CupertinoIcons.chevron_right,
+                                  size: 28,
+                                  color: colors.tertiary,
+                                ),
+                              ),
+                            if (item.rating != null)
+                              Positioned(
+                                right: 6,
+                                bottom: 6,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xCC111111),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Text(
+                                    item.rating!.toStringAsFixed(1),
+                                    style: const TextStyle(
+                                      color: Color(0xFFFFFFFF),
+                                      fontSize: 11,
+                                      height: 1.1,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.label,
+                        fontSize: 12.5,
+                        height: 1.2,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (item.year != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${item.year}',
+                        style: TextStyle(
+                          color: colors.secondary,
+                          fontSize: 11,
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class IosDetailVersionStrip extends StatelessWidget {
+  const IosDetailVersionStrip({
+    required this.sources,
+    required this.selectedId,
+    required this.colors,
+    required this.onSelected,
+    super.key,
+  });
+
+  final List<EmbyMediaSource> sources;
+  final String? selectedId;
+  final IosDetailPalette colors;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    key: const ValueKey('ios-detail-versions'),
+    height: 56,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      itemCount: sources.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 8),
+      itemBuilder: (context, index) {
+        final source = sources[index];
+        final selected = source.id == selectedId;
+        final title = iosMediaSourceTitle(source, index);
+        final detail = iosMediaSourceDetail(source);
+        return Semantics(
+          button: true,
+          selected: selected,
+          label: '播放版本 ${index + 1}，$title${detail.isEmpty ? '' : '，$detail'}',
+          excludeSemantics: true,
+          child: GestureDetector(
+            key: ValueKey('ios-detail-version-${source.id}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onSelected(source.id),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              constraints: const BoxConstraints(minWidth: 96, maxWidth: 220),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: selected ? colors.label : colors.card,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: selected ? colors.label : colors.border,
+                  width: 1,
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected ? colors.background : colors.label,
+                      fontSize: 13,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (detail.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected
+                            ? colors.background.withValues(alpha: .72)
+                            : colors.secondary,
+                        fontSize: 11,
+                        height: 1.15,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }
 
 class _MediaInfoCardData {

@@ -19,6 +19,7 @@ import '../../application/emby_library_providers.dart';
 import '../../application/emby_providers.dart';
 import '../../application/source_providers.dart';
 import '../../data/artwork_image_pipeline.dart';
+import '../../data/emby_browse_repository.dart';
 import '../../data/emby_library_repository.dart';
 import '../../domain/emby_library.dart';
 import '../local_media_artwork.dart';
@@ -30,7 +31,23 @@ EmbyVideoDestination _libraryDestination(String sourceId, String? libraryId) =>
       libraryId: libraryId,
     );
 
-enum _IosBatchAction { watched, unwatched, rate, clearHistory }
+enum _IosBatchAction {
+  watched,
+  unwatched,
+  rate,
+  clearHistory,
+  watchlist,
+  remove,
+}
+
+enum _IosItemAction {
+  watched,
+  unwatched,
+  clearHistory,
+  watchlist,
+  favorite,
+  rate,
+}
 
 /// Full library browse page reached from home category cards/rows and
 /// “查看全部”. It is not a tab: source/library management stays in 媒体库.
@@ -77,10 +94,18 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
   int _batchProcessed = 0;
   int _batchTotal = 0;
 
+  EmbyBrowseCursor? _browse;
+  ScanCancellation? _browseToken;
+  bool _browsePreparing = false;
+  bool _browseLoading = false;
+  String? _browseError;
+  String? _browseLibraryId;
+
   @override
   void initState() {
     super.initState();
     _libraryId = widget.initialLibraryId;
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadSettings(applyInitial: true));
     });
@@ -88,10 +113,148 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
 
   @override
   void dispose() {
+    _browseToken?.cancel();
+    _scroll.removeListener(_onScroll);
     _searchDebounce?.cancel();
     _searchController.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scroll.hasClients && _scroll.position.extentAfter < 700) {
+      unawaited(_loadNextBrowse());
+    }
+  }
+
+  void _resetBrowse() {
+    _browseToken?.cancel();
+    _browseToken = null;
+    _browse = null;
+    _browsePreparing = false;
+    _browseLoading = false;
+    _browseError = null;
+    _browseLibraryId = null;
+  }
+
+  void _scheduleBrowse(MediaSource? source) {
+    final want =
+        source != null &&
+        source.lastScan == null &&
+        _settings != null &&
+        !_loadingSettings;
+    if (!want) {
+      final active =
+          _browse != null ||
+          _browsePreparing ||
+          _browseLoading ||
+          _browseError != null ||
+          _browseLibraryId != null ||
+          _browseToken != null;
+      if (active) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _resetBrowse();
+          setState(() {});
+        });
+      }
+      return;
+    }
+    if (_browsePreparing || _browseLoading || _browse != null) return;
+    if (_browseError != null && _browseLibraryId == _libraryId) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_prepareBrowse());
+    });
+  }
+
+  Future<void> _prepareBrowse() async {
+    final requestedLibrary = _libraryId;
+    final token = ScanCancellation();
+    _browseToken?.cancel();
+    _browseToken = token;
+    if (!mounted) return;
+    setState(() {
+      _browsePreparing = true;
+      _browseError = null;
+      _browseLibraryId = requestedLibrary;
+      _browse = null;
+      _browseLoading = false;
+    });
+    try {
+      final source = await ref
+          .read(sourceRepositoryProvider)
+          .source(widget.sourceId, includeCounts: false);
+      if (!mounted || token.isCancelled) return;
+      if (source.lastScan != null) {
+        _resetBrowse();
+        if (mounted) setState(() {});
+        return;
+      }
+      final cursor = await ref
+          .read(embyBrowseRepositoryProvider)
+          .open(source.id, libraryId: requestedLibrary, cancellation: token);
+      if (!mounted || token.isCancelled) return;
+      setState(() {
+        _browse = cursor;
+        _browsePreparing = false;
+      });
+      await _loadNextBrowse();
+    } on ScanCancelled {
+      // Only foreground browsing is cancelled; the background sync continues.
+    } catch (error) {
+      if (mounted && !token.isCancelled) {
+        setState(() {
+          _browsePreparing = false;
+          _browseError = sourceErrorMessage(error);
+        });
+      }
+    } finally {
+      if (mounted && identical(_browseToken, token) && _browsePreparing) {
+        setState(() => _browsePreparing = false);
+      }
+    }
+  }
+
+  Future<void> _loadNextBrowse() async {
+    final cursor = _browse;
+    final token = _browseToken;
+    if (_browseLoading ||
+        cursor == null ||
+        token == null ||
+        token.isCancelled ||
+        !cursor.hasMore) {
+      return;
+    }
+    final current = ref.read(embyVideoSnapshotProvider(widget.sourceId)).value;
+    if (current?.source.lastScan != null) return;
+    setState(() {
+      _browseLoading = true;
+      _browseError = null;
+    });
+    try {
+      await cursor.next();
+      if (!mounted || token.isCancelled) return;
+      final latest = ref.read(embyVideoSnapshotProvider(widget.sourceId)).value;
+      if (latest?.source.lastScan != null) {
+        _resetBrowse();
+        setState(() {});
+      }
+    } on ScanCancelled {
+      // Navigation or scope change cancelled this page request.
+    } catch (error) {
+      if (mounted && !token.isCancelled) {
+        final latest = ref
+            .read(embyVideoSnapshotProvider(widget.sourceId))
+            .value;
+        if (latest?.source.lastScan == null) {
+          setState(() => _browseError = sourceErrorMessage(error));
+        }
+      }
+    } finally {
+      if (mounted && identical(_browseToken, token)) {
+        if (_browseLoading) setState(() => _browseLoading = false);
+      }
+    }
   }
 
   VideoLibrarySettings _applyInitial(VideoLibrarySettings settings) {
@@ -142,6 +305,7 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
 
   void _selectLibrary(String? libraryId) {
     if (libraryId == _libraryId || _settings == null) return;
+    _resetBrowse();
     _libraryId = libraryId;
     unawaited(_loadSettings(applyInitial: false));
   }
@@ -219,6 +383,7 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
         _selected.clear();
       });
     }
+    if (_browseError != null) setState(() => _browseError = null);
     await ref.read(sourceScansProvider.notifier).scan(source.id);
     if (!mounted) return;
     ref.invalidate(embyBrowseCatalogProvider(source.id));
@@ -273,6 +438,7 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
         ? widget.title!
         : libraryName ?? widget.title ?? '媒体库';
     final subtitle = source?.name ?? '媒体库浏览';
+    _scheduleBrowse(source);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: iosStatusStyleFor(context),
@@ -380,6 +546,72 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
         ],
       ),
     );
+  }
+
+  Widget? _browseFooter(BuildContext context, IosPalette p) {
+    if (_browseError case final error?) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          iosBottomContentPadding(context) + 16,
+        ),
+        child: IosNotice(
+          key: const ValueKey('ios-library-browse-error'),
+          kind: IosNoticeKind.error,
+          message: error,
+          actionLabel: '重试',
+          onAction: () =>
+              unawaited(_browse == null ? _prepareBrowse() : _loadNextBrowse()),
+        ),
+      );
+    }
+    if (_browsePreparing || _browseLoading) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          iosBottomContentPadding(context) + 20,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const CupertinoActivityIndicator(radius: 8),
+            const SizedBox(width: 10),
+            Text(
+              _browsePreparing ? '正在读取服务端视频…' : '正在加载更多视频…',
+              style: IosText.footnote(p),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_browse?.hasMore == true) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          8,
+          20,
+          iosBottomContentPadding(context) + 16,
+        ),
+        child: Center(
+          child: CupertinoButton(
+            key: const ValueKey('ios-library-load-more'),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            minimumSize: const Size(44, 38),
+            onPressed: () => unawaited(_loadNextBrowse()),
+            child: Text(
+              '加载更多',
+              style: IosText.footnote(p)
+                  .copyWith(color: p.accent, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      );
+    }
+    return null;
   }
 
   List<Widget> _buildBody(
@@ -517,6 +749,18 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
               onAction: () => unawaited(
                 ref.read(sourceScansProvider.notifier).scan(source.id),
               ),
+            ),
+          ),
+        ),
+      if (ref.watch(sourceReachabilityProvider).value?[source.id] == false)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: IosNotice(
+              kind: IosNoticeKind.warning,
+              message: '当前离线，已显示本机缓存内容。',
+              actionLabel: '重试',
+              onAction: () => ref.invalidate(sourceReachabilityProvider),
             ),
           ),
         ),
@@ -671,10 +915,51 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
           settings.search.isNotEmpty ||
           settings.filter != LibraryWatchFilter.all ||
           settings.genre.isNotEmpty;
-      if (source.lastScan == null && scan.busy && !filtering) {
-        slivers.add(
-          const SliverToBoxAdapter(child: IosLoadingState(label: '正在同步媒体库…')),
-        );
+      final unsynced = source.lastScan == null;
+      if (unsynced && !filtering) {
+        if (_browseError != null) {
+          final footer = _browseFooter(context, IosPalette.of(context));
+          if (footer != null) slivers.add(SliverToBoxAdapter(child: footer));
+        } else if (_browsePreparing || _browseLoading) {
+          slivers.add(
+            SliverToBoxAdapter(
+              child: IosLoadingState(
+                label: _browsePreparing ? '正在读取服务端视频…' : '正在加载更多视频…',
+              ),
+            ),
+          );
+        } else if (_browse != null) {
+          slivers.add(
+            const SliverToBoxAdapter(
+              child: IosEmptyState(
+                icon: CupertinoIcons.film,
+                title: '这个媒体库暂无内容',
+                message: '服务器未返回可浏览的视频。',
+              ),
+            ),
+          );
+        } else if (scan.busy) {
+          slivers.add(
+            const SliverToBoxAdapter(child: IosLoadingState(label: '正在同步媒体库…')),
+          );
+        } else {
+          slivers.add(
+            SliverToBoxAdapter(
+              child: IosEmptyState(
+                icon: CupertinoIcons.arrow_2_circlepath,
+                title: scan.failed ? '媒体库同步失败' : '尚未同步媒体库',
+                message: scan.failed ? '请检查服务器连接后重新同步。' : '从服务器同步后，电影与剧集可在此浏览。',
+                actionLabel: scan.busy ? null : '立即同步',
+                actionIcon: CupertinoIcons.arrow_2_circlepath,
+                onAction: scan.busy
+                    ? null
+                    : () => unawaited(
+                        ref.read(sourceScansProvider.notifier).scan(source.id),
+                      ),
+              ),
+            ),
+          );
+        }
       } else if (filtering) {
         slivers.add(
           SliverToBoxAdapter(
@@ -688,23 +973,10 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
             ),
           ),
         );
-      } else if (source.lastScan == null) {
-        slivers.add(
-          SliverToBoxAdapter(
-            child: IosEmptyState(
-              icon: CupertinoIcons.arrow_2_circlepath,
-              title: scan.failed ? '媒体库同步失败' : '尚未同步媒体库',
-              message: scan.failed ? '请检查服务器连接后重新同步。' : '从服务器同步后，电影与剧集可在此浏览。',
-              actionLabel: scan.busy ? null : '立即同步',
-              actionIcon: CupertinoIcons.arrow_2_circlepath,
-              onAction: scan.busy
-                  ? null
-                  : () => unawaited(
-                      ref.read(sourceScansProvider.notifier).scan(source.id),
-                    ),
-            ),
-          ),
-        );
+        if (unsynced) {
+          final footer = _browseFooter(context, IosPalette.of(context));
+          if (footer != null) slivers.add(SliverToBoxAdapter(child: footer));
+        }
       } else {
         slivers.add(
           const SliverToBoxAdapter(
@@ -716,11 +988,14 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
           ),
         );
       }
-      slivers.add(
-        SliverToBoxAdapter(
-          child: SizedBox(height: iosBottomContentPadding(context)),
-        ),
-      );
+      if (!(unsynced &&
+          (_browseError != null || _browsePreparing || _browseLoading))) {
+        slivers.add(
+          SliverToBoxAdapter(
+            child: SizedBox(height: iosBottomContentPadding(context)),
+          ),
+        );
+      }
       return slivers;
     }
 
@@ -778,6 +1053,9 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
                 onLongPress: _batchBusy
                     ? null
                     : () => _toggleSelected(identity),
+                onMore: _batchBusy || _selectionMode
+                    ? null
+                    : () => unawaited(_showItemActions(video)),
                 onTap: _selectionMode
                     ? () => _toggleSelected(identity)
                     : () => unawaited(
@@ -836,6 +1114,9 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
                     onLongPress: _batchBusy
                         ? null
                         : () => _toggleSelected(identity),
+                    onMore: _batchBusy || _selectionMode
+                        ? null
+                        : () => unawaited(_showItemActions(video)),
                     onTap: _selectionMode
                         ? () => _toggleSelected(identity)
                         : () => unawaited(
@@ -852,7 +1133,129 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
         ),
       );
     }
+    if (source.lastScan == null) {
+      final footer = _browseFooter(context, IosPalette.of(context));
+      if (footer != null) slivers.add(SliverToBoxAdapter(child: footer));
+    }
     return slivers;
+  }
+
+  Future<void> _showItemActions(HomeVideo video) async {
+    if (_batchBusy) return;
+    final item = video.item;
+    final identity = item.identity;
+    final entry = video.entry;
+    final watched = entry.record.watched;
+    final watchlist = entry.watchlist;
+    final favorite = entry.favorite;
+    final action = await showCupertinoModalPopup<_IosItemAction>(
+      context: context,
+      builder: (sheetContext) => CupertinoActionSheet(
+        title: Text(item.title),
+        actions: [
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-library-item-action-watched'),
+            onPressed: () => Navigator.of(
+              sheetContext,
+            ).pop(watched ? _IosItemAction.unwatched : _IosItemAction.watched),
+            child: Text(watched ? '标记为未观看' : '标记为已观看'),
+          ),
+          if (entry.hasTrace)
+            CupertinoActionSheetAction(
+              key: const ValueKey('ios-library-item-action-clear-history'),
+              onPressed: () =>
+                  Navigator.of(sheetContext).pop(_IosItemAction.clearHistory),
+              child: const Text('清除播放记录'),
+            ),
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-library-item-action-watchlist'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosItemAction.watchlist),
+            child: Text(watchlist ? '移出想看' : '加入想看'),
+          ),
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-library-item-action-favorite'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosItemAction.favorite),
+            child: Text(favorite ? '取消喜欢' : '喜欢'),
+          ),
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-library-item-action-rate'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosItemAction.rate),
+            child: const Text('评级…'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(sheetContext).pop(),
+          child: const Text('取消'),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == _IosItemAction.rate) {
+      final choice = await showIosRatingPicker(
+        context: context,
+        title: item.title,
+        current: entry.userRating,
+      );
+      if (!mounted || choice == null) return;
+      await _runBatch((_, _) async {
+        await ref.read(iosSetRatingProvider)([
+          identity,
+        ], choice.clear ? null : choice.rating);
+        return (
+          message: choice.clear
+              ? '已清除评级'
+              : '已设为 ${choice.rating!.toStringAsFixed(0)} 星',
+          error: false,
+        );
+      });
+      return;
+    }
+    await _runBatch((cancellation, _) async {
+      switch (action) {
+        case _IosItemAction.watched:
+        case _IosItemAction.unwatched:
+          final nextWatched = action == _IosItemAction.watched;
+          final targets = await ref.read(iosExpandSeriesTargetsProvider)([
+            identity,
+          ]);
+          cancellation.check();
+          final failed = await ref.read(iosMarkPlayedProvider)(
+            targets,
+            nextWatched,
+          );
+          return (
+            message: failed == 0
+                ? (nextWatched ? '已标记为已观看' : '已标记为未观看')
+                : '有 $failed 项未能写回远程服务器，本机状态已保存。',
+            error: failed > 0,
+          );
+        case _IosItemAction.clearHistory:
+          final targets = await ref.read(iosExpandSeriesTargetsProvider)([
+            identity,
+          ]);
+          cancellation.check();
+          final failed = await ref.read(iosClearHistoryProvider)(targets);
+          return (
+            message: failed == 0
+                ? '已清除播放记录'
+                : '有 $failed 项未能清除远程播放记录，本机播放记录已清除。',
+            error: failed > 0,
+          );
+        case _IosItemAction.watchlist:
+          await ref.read(iosWatchlistBatchProvider)([identity], !watchlist);
+          return (message: watchlist ? '已移出想看' : '已加入想看', error: false);
+        case _IosItemAction.favorite:
+          await ref
+              .read(iosDetailActionsProvider)
+              .setFavorite(identity, !favorite);
+          return (message: favorite ? '已取消喜欢' : '已喜欢', error: false);
+        case _IosItemAction.rate:
+          throw StateError('Rating is handled before item action');
+      }
+    });
   }
 
   void _toggleSelectionMode() {
@@ -918,10 +1321,23 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
             child: const Text('个人评级…'),
           ),
           CupertinoActionSheetAction(
+            key: const ValueKey('ios-batch-watchlist'),
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosBatchAction.watchlist),
+            child: const Text('加入想看'),
+          ),
+          CupertinoActionSheetAction(
             key: const ValueKey('ios-batch-clear-history'),
             onPressed: () =>
                 Navigator.of(sheetContext).pop(_IosBatchAction.clearHistory),
             child: const Text('清除播放记录'),
+          ),
+          CupertinoActionSheetAction(
+            key: const ValueKey('ios-batch-remove'),
+            isDestructiveAction: true,
+            onPressed: () =>
+                Navigator.of(sheetContext).pop(_IosBatchAction.remove),
+            child: const Text('移出媒体库'),
           ),
         ],
         cancelButton: CupertinoActionSheetAction(
@@ -931,6 +1347,28 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
       ),
     );
     if (!mounted || action == null) return;
+    if (action == _IosBatchAction.remove) {
+      final confirmed = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (dialogContext) => CupertinoAlertDialog(
+          title: Text('移出所选 ${ids.length} 个条目？'),
+          content: const Text('仅从媒体库索引移除，不会删除服务器上的内容；下次同步可能重新入库。'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消'),
+            ),
+            CupertinoDialogAction(
+              key: const ValueKey('ios-batch-remove-confirm'),
+              isDestructiveAction: true,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('移出媒体库'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     if (action == _IosBatchAction.rate) {
       final choice = await showIosRatingPicker(
         context: context,
@@ -985,6 +1423,17 @@ class _IosMediaBrowsePageState extends ConsumerState<IosMediaBrowsePage> {
                 ? '已清除 ${targets.length} 项的播放记录'
                 : '有 $failed 项未能清除远程播放记录，本机记录已清除。',
             error: failed > 0,
+          );
+        case _IosBatchAction.watchlist:
+          await ref.read(iosWatchlistBatchProvider)(ids, true);
+          return (message: '已加入 ${ids.length} 项想看', error: false);
+        case _IosBatchAction.remove:
+          final removed = await ref.read(iosRemoveFromLibraryBatchProvider)(
+            ids,
+          );
+          return (
+            message: removed > 0 ? '已移出 $removed 项' : '未移出任何条目',
+            error: false,
           );
         case _IosBatchAction.rate:
           throw StateError('Rating is handled before batch execution');
@@ -1574,6 +2023,7 @@ class _IosLibraryListItem extends StatelessWidget {
     this.selectionMode = false,
     this.selected = false,
     this.onLongPress,
+    this.onMore,
     super.key,
   });
 
@@ -1582,6 +2032,7 @@ class _IosLibraryListItem extends StatelessWidget {
   final bool selectionMode;
   final bool selected;
   final VoidCallback? onLongPress;
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -1722,14 +2173,36 @@ class _IosLibraryListItem extends StatelessWidget {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(left: 4, top: 28),
-              child: Icon(
-                CupertinoIcons.chevron_right,
-                size: 15,
-                color: p.tertiaryLabel,
+            if (onMore != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 2, top: 22),
+                child: Semantics(
+                  button: true,
+                  label: '${item.title} 更多操作',
+                  child: CupertinoButton(
+                    key: ValueKey(
+                      'ios-library-more-${item.identity.sourceId}-${item.identity.localId}',
+                    ),
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(36, 36),
+                    onPressed: onMore,
+                    child: Icon(
+                      CupertinoIcons.ellipsis,
+                      size: 18,
+                      color: p.secondaryLabel,
+                    ),
+                  ),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(left: 4, top: 28),
+                child: Icon(
+                  CupertinoIcons.chevron_right,
+                  size: 15,
+                  color: p.tertiaryLabel,
+                ),
               ),
-            ),
           ],
         ),
       ),

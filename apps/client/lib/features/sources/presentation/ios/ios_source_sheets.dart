@@ -9,8 +9,8 @@ import '../../../../domain/source_options.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../application/remote_source_rules.dart';
-import '../../application/source_providers.dart';
 import '../../data/emby_connection_repository.dart';
+import 'ios_source_error.dart';
 
 Future<bool?> showIosSourceSettingsSheet({
   required BuildContext context,
@@ -99,7 +99,7 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _loadError = sourceErrorMessage(error));
+      if (mounted) setState(() => _loadError = iosSourceErrorMessage(error));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -133,7 +133,7 @@ class _IosSourceSettingsSheetState extends State<IosSourceSettingsSheet> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _saveError = sourceErrorMessage(error);
+          _saveError = iosSourceErrorMessage(error);
         });
       }
     }
@@ -424,7 +424,7 @@ class _IosConnectionSheetState extends State<_IosConnectionSheet> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = sourceErrorMessage(error);
+          _error = iosSourceErrorMessage(error);
         });
       }
     }
@@ -445,7 +445,7 @@ class _IosConnectionSheetState extends State<_IosConnectionSheet> {
           _error = null;
         });
       } catch (error) {
-        setState(() => _error = sourceErrorMessage(error));
+        setState(() => _error = iosSourceErrorMessage(error));
       }
       return;
     }

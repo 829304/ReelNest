@@ -8,6 +8,7 @@ import '../../../../domain/media_source.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../home/application/home_providers.dart';
+import '../../../home/application/ios_movie_work.dart';
 import '../../../home/application/ios_detail_providers.dart';
 import '../../../home/data/home_repository.dart';
 import '../../../home/domain/home_snapshot.dart';
@@ -296,18 +297,18 @@ class _IosRecentPageState extends ConsumerState<IosRecentPage> {
       ))
         source.id: source,
     };
-    final browsed = [
+    final browsed = dedupeIosMovieWorkCards([
       for (final video in ref.watch(iosRecentBrowsingProvider))
         if (remoteById[video.source.id] case final source?
             when video.belongsTo(source))
           video,
-    ];
-    final played = _items
-        .where((video) {
-          final source = remoteById[video.source.id];
-          return source != null && video.belongsTo(source);
-        })
-        .toList(growable: false);
+    ]);
+    final played = dedupeIosMovieWorkCards(
+      _items.where((video) {
+        final source = remoteById[video.source.id];
+        return source != null && video.belongsTo(source);
+      }),
+    );
     final loading = _loading && !_loaded;
     final sourcesEmpty =
         remoteAsync.hasValue && remoteById.isEmpty && browsed.isEmpty;

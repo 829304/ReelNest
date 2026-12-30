@@ -787,6 +787,64 @@
   - 本轮所有验证均为单元测试与模拟器合成夹具/假引擎/受控提供者，未重新用真实 Emby/Jellyfin/Plex 服务器联调；真实网络取消正在进行的 HTTP、真实片源缓冲、真机行为仍待验证。
   - 剧集详情整季/整部批量写回与清除暂未显示逐条进度/取消按钮；后续可复用 `iosMarkPlayedBatchProvider`/`iosClearHistoryBatchProvider` 接入。
 
+### iOS C：首期剩余功能收口（第一批，2026-12-29）
+
+- 背景：按用户“首期剩余功能收口 先做C”启动迭代 C；本轮先完成可独立落地且不依赖真实服务器回归的 C1 项及部分 C2 项，桌面端既有行为保持不变。
+- 完成内容：
+  - **媒体浏览渐进加载**：`IosMediaBrowsePage` 接入桌面同源 `EmbyBrowseCursor`（未完整同步来源按需前台分页并缓存到本地索引），滚动接近底部自动加载、页脚显示加载/加载更多/错误重试（`ios-library-load-more`、`ios-library-browse-error`），切换媒体库范围、同步完成或退出时取消游标；恢复已同步来源走原有全量快照筛选/排序/搜索路径。
+  - **批量与单项媒体操作**：媒体浏览选择栏新增“加入想看”（`ios-batch-watchlist`）与“移出媒体库”（`ios-batch-remove`，二次确认 `ios-batch-remove-confirm` 后仅移出本地索引）；新增单项快捷操作面板（卡片/列表 `ios-library-more-*` 按钮触发，含已看/未看、清除记录、想看、喜欢、评级，`ios-library-item-action-*`）。复用 `iosExpandSeriesTargetsProvider` 与共享仓储通知。
+  - **剧集详情批量进度/取消**：剧集详情整季/整部批量已看、清除播放记录改用 `iosMarkPlayedBatchProvider`/`iosClearHistoryBatchProvider`，顶部显示 `ios-series-batch-progress` 进度条并可 `ios-series-batch-cancel` 取消，取消保留本机状态并提示已写回进度。
+  - **来源与离线体验**：新增 `ios_source_error.dart`，连接/扫描网络失败时附带 iOS 本地网络权限引导文案（“设置 > 隐私与安全性 > 本地网络”）；首页与媒体浏览在当前来源不可达且有缓存时显示离线缓存提示及重试；iOS 回到前台时失效可达性状态。补来源添加→扫描、设置保存范围变化才扫描、取消不扫描、连接失败提示测试。
+  - **播放器/字幕**：中央控制新增上一集/上一部按钮（有上一项时显示，锁定按钮上移避让），`ios-player-previous` 与下一集对称；全局播放设置新增“字幕字体”选择（`ios-playback-subtitle-font`，经 `reelnest/subtitle_fonts` 原生产生字体列表）；字幕弹层新增“字幕样式”面板（`ios-subtitle-style-sheet`，当前播放内可调字体/颜色/加粗/描边/背景/恢复默认，仅作用于本次播放）；进度条补充 VoiceOver slider 语义与增减动作。
+  - **播放器基础默认与信息**：全局播放设置加入“快进/快退”“恢复回退”“显示剩余时间”“启动音量/音量设定”，写入共享 `PlaybackOptions` 并在新会话生效；底部时长按 `showRemainingTime` 显示 `-剩余时间`；设置弹层新增“播放信息”面板（`ios-playback-info-sheet`，展示条目/类型/ID/来源/容器/分辨率/编码/时长/当前画质/音轨/字幕/倍速/画面设置）。
+  - **缓存与后台音频**：`ios_detail_artwork_providers.dart` 增加远程主图磁盘缓存清理（最多 120 个文件、总量约 64MB 的尽力裁剪）与“我的→存储→清除图片缓存”入口（二次确认、结果提示）；`AppDelegate.swift` 监听 `AVAudioSession` 中断/路由变化/媒体服务重置并通过 `reelnest/playback_audio` 通知 Dart，`PlaybackAudioSession` 提供事件流，`IosPlaybackBackend` 在中断开始或旧输出设备丢失时暂停、允许恢复时继续播放，暂停/恢复仍走共享进度保存。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - 全量 `flutter test`：**1722 通过、48 跳过、0 失败**（最终追加播放信息/基础默认后复跑）。
+  - 新增/扩展测试：`ios_library_test.dart`（渐进加载三页、单项快捷操作、批量想看/移出及确认取消）；`ios_home_test.dart`（剧集批量进度取消、首页离线缓存提示）；`ios_source_sheets_test.dart`（添加服务器→扫描、设置范围变化才扫描/取消不扫描、连接失败本地网络提示）；`ios_playback_settings_test.dart`（字幕字体选择与持久化、快进/快退、恢复回退、显示剩余时间、启动音量）；`ios_player_test.dart`（上一集/上一部、播放中字幕样式面板、播放信息面板、隐藏/切换）；`ios_shell_test.dart`（设置页清除图片缓存确认/结果）；`ios_playback_backend_test.dart`（音频中断开始/允许恢复/输出丢失暂停）。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：`integration_test/ios_shell_smoke_test.dart` 通过（Xcode 构建含新的原生音频通知监听，真实应用启动与页面切换正常）；临时字幕样式预览通过并截图 `apps/client/build/ui-review/c-fixes/fix-subtitle-style-sheet.png`（字体列表来自真实系统字体通道）；临时预览与日志已删除。
+- 未完成/后续（C2 剩余项）：
+  - 单条目内多 `MediaSources` 版本/分卷选择、首页/搜索/最近卡片级去重、Emby `/Items/Resume` 续播顺序尚未实现；
+  - Plex 的季元数据/相关影片/Logo/RemoteImages/收藏/清晰度能力降级仍待产品或连接器补齐决策；
+  - 播放器全局画面显示与音画延迟默认项、截图/A-B 循环/逐帧/均衡器等桌面进阶工具未纳入本轮；全局字幕样式只在当前播放会话内可调，全局设置新增字体选择与基础播放默认；
+  - 真实服务器与真机未复验；原生音频中断/输出路由事件仅通过 Dart 事件模拟与模拟器编译验证，真机来电/耳机拔出行为待实机验证；缓存裁剪为尽力而为，未做并发文件锁竞争测试。
+
+### iOS C2 收口补充：续播顺序、Plex 季、卡片去重与精确控制（2026-12-30）
+
+- 完成内容：
+  - **Emby/Jellyfin 续播顺序**：`RemoteMediaClient`/`EmbyClient` 新增 `resumeItemIds` 读取 `Items/Resume`（Recursive、Episode、Video、ParentId、Limit），Plex 返回空由本地规则兜底；`EmbyConnectionRepository.resumeItemIds` 走前台读取；`iosSeriesResumeProvider` 优先按服务器 Resume 顺序匹配未看完的本机剧集，失败/为空时保留原有本地最近/进度规则。
+  - **Plex 季元数据**：`PlexClient.seasons` 读取 `/library/metadata/{id}/children`，解析 `type=season` 的 ratingKey/title/index/summary/thumb/art 并按季号排序，返回 `EmbySeason`；Plex 其它详情增强（similar/logo/remoteImages/favorite/清晰度）仍维持降级。
+  - **卡片级多分卷去重**：新增 `dedupeIosMovieWorkCards`，复用 `buildIosMovieWork` 的同来源/年份/TMDB 兼容与歧义规则，将同一作品的 CD/Pt/上中下分卷折叠为单张卡片；接入首页 Hero/内容行、搜索结果分组、最近浏览/最近播放；普通影片、跨来源或歧义分卷不合并。
+  - **精确/节奏控制**：播放器“更多设置”新增 A-B 循环（点按依次设置 A/B/重新开始，显示清除行）与上一帧/下一帧控制，复用共享 `PlaybackSession.cycleABLoop`/`clearABLoop`/`stepFrame`。
+- 验证：
+  - `flutter analyze --fatal-infos` 无问题。
+  - 全量 `flutter test`：**1727 通过、48 跳过、0 失败**（新增 5 项测试：Emby Resume 解析与服务器顺序优先、Plex 季子项解析、多分卷卡片去重/跨来源不合并）。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：`integration_test/ios_player_preview_test.dart` 通过并截图 `apps/client/build/ui-review/c2-fixes/ios-player-settings.png`（更多设置显示 A-B 循环、上一帧/下一帧、播放信息、播放统计、从头播放）。
+- 仍未完成/限制：
+  - 单条目内多 `MediaSources` 版本/分卷选择；
+  - Plex 的 similar/logo/RemoteImages/收藏/清晰度能力仍为已知降级；
+  - 播放器全局画面显示/音画延迟默认、截图保存入口、均衡器未实现（A-B 循环/逐帧已完成）；
+  - Resume 与 Plex 季仅以本地协议夹具测试，真实 Emby/Jellyfin/Plex 服务器与真机未复验。
+
+### iOS C2 剩余项收口（2026-12-30）
+
+- 背景：继续完成 C2 剩余项，补齐单条目多 `MediaSources` 版本选择、Plex 详情能力、全局画面/音画同步默认、截图保存入口与均衡器；共享层新增参数/字段保持向后兼容，桌面端默认行为不变。
+- 完成内容：
+  - **多 MediaSources 版本选择**：`EmbyDetail` 新增可选 `EmbyMediaSource` 列表（id、安全文件名、容器、大小、码率、宽高、视频/音频编码；跳过无效 id，不保存原始路径/URL），JSON 缓存向下兼容；`EmbyClient`/`PlexClient` 都从 `MediaSources`/多个 `Media` Part 填充。新增 `PlaybackMediaSourceSelection` 与 `IosPlaybackRequest.source`，`IosPlaybackBackend.open`/`PlaybackSession.open` 接收并应用播放源覆盖（同步覆盖 `mediaSourceId`、容器、分辨率、编码、码率），覆盖版本时跳过旧缓存、切换版本会强制重开活动会话；电影详情与剧集详情新增“版本”横向选择条（`ios-detail-versions`、`ios-detail-version-{id}`），播放按钮把所选版本传入播放器；播放/进度/服务器字幕/播放信息均使用所选媒体源，`EmbyDetail` 选择指定 `mediaSourceId` 时仍按目标源解析流信息。
+  - **Plex 详情增强**：`PlexClient` 新增 `/library/metadata/{id}/related` 解析（Hub 中 movie/show，排除自身与剧集，映射 `EmbySimilarItem`）；`plexItem` 识别 `<Image type="clearLogo">`/`clearLogo` 并在详情标记 Logo，`PlexClient.logo` 按同源相对/同源绝对路径取图（仅允许同源或白名单公开 HTTPS 图片域名，不带凭据到外部）；`remoteImages` 仍返回空。电影详情新增“相关影片”横向条（`IosRelatedStrip` 从剧集页提取共享，Emby/Plex 均可用）；Plex 多 `Media`/`Part` 进入版本选择。Plex 收藏保持本机同步（既有行为）；Plex 转码/清晰度保持仅原画直连的明确降级。
+  - **全局画面显示与音画同步默认**：iOS 播放设置新增“音画同步默认”（音频延迟/字幕延迟/字幕大小/字幕位置，写入 `videoDefault*` 并新增事务式 `PlayerPreferencesRepository.rememberTiming`）与“画面显示默认”（画面比例/黑边裁切/去隔行/画面旋转/镜像翻转，写入共享显示默认），打开新会话时套用；播放器内仍只作用于本次播放。
+  - **截图保存到相册**：`Info.plist` 新增 `NSPhotoLibraryAddUsageDescription`；`AppDelegate` 新增 `reelnest/screenshots` 通道（`saveToPhotos` 请求 `.addOnly` 授权后以 `PHAssetChangeRequest` 写入照片图库，返回安全错误码）；新增 `PlatformIosScreenshotSaver`、`iosScreenshotSaverProvider` 与 `ios_screenshot_sheet.dart`（`ios-screenshot-sheet`：带字幕/纯视频/窗口所见选择 + 取消/保存到相册，结果 HUD 提示，失败保留面板并显示安全错误，临时截图文件保存后清理）；播放器“更多设置”新增“截图”入口；全局播放设置新增“截图内容”默认；iOS `RuntimeStoragePaths.screenshots()` 使用应用支持目录下的临时 `screenshots` 目录。截图内容在播放器内会话级生效，全局默认在下次打开生效。
+  - **均衡器**：iOS 播放设置新增“音频均衡器”启用开关与 8 个 firequalizer 预设（`ios-playback-equalizer-enabled`、`ios-playback-equalizer-preset`），保存到共享 `VideoEqualizerSettings` 并在新会话加载；播放器音频弹层“音频设置”新增“均衡器”展开项（启用/关闭与预设列表，`ios-player-audio-equalizer-*`）；iOS 会话内均衡器调整按 `persistPlaybackAdjustments` 仅作用于当前播放，不回写全局默认（桌面默认仍持久化）。
+- 验证：
+  - `flutter analyze --fatal-infos`：无问题。
+  - 全量 `flutter test`：**1734 通过、48 跳过、0 失败**（较上轮新增 7 项：Emby MediaSources 解析/缓存/脱敏、Plex 多版本/clearLogo/related、iOS 播放源覆盖 URL/元数据、会话作用域均衡器/截图不写全局、全局显示/同步/均衡器/截图设置持久化、iOS 播放器截图保存与均衡器交互、活动会话切换播放源强制重开）。
+  - 模拟器（iPhone 16 Pro / iOS 27.2）：`integration_test/ios_shell_smoke_test.dart` 通过（含新增 Photos 通道的 Xcode 构建与真实应用壳层启动）；临时预览 `_ios_c2_preview_test.dart` 通过并截图 `apps/client/build/ui-review/c2-remaining/`：`c2-settings-sync.png`、`c2-settings-display.png`、`c2-settings-equalizer.png`、`c2-settings-screenshot.png`（全局播放设置新分区）、`c2-detail-versions.png`（版本条与相关影片条）、`c2-player-audio-equalizer.png`（音频均衡器预设与选中态）、`c2-player-screenshot-sheet.png`（截图保存面板）；临时测试与日志已删除。
+- 未完成/限制：
+  - Plex 仍不支持转码/清晰度切换与 RemoteImages 远程海报（明确降级）；Plex 收藏仅本机保存。
+  - 截图写入相册使用系统 `.addOnly` 授权，模拟器未验证真实相册写入与权限弹窗，真机需复核；播放器截图引擎对 iOS 实机解码/字幕样式截图仍待真机验证。
+  - 均衡器实际 firequalizer 音频处理依赖媒体引擎，模拟器只验证 UI/会话/持久化，真机音效需复核。
+  - 新增 `MediaSources` 版本选择、Plex related/clearLogo、截图通道与均衡器仅由夹具/单测或合成预览验证，尚未用真实 Emby/Jellyfin/Plex 联调；所有 C 变更仍未提交/push。
+
 ## 记录模板
 
 ```text

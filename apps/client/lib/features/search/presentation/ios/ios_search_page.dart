@@ -11,6 +11,7 @@ import '../../../../storage/preference_store.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../home/application/home_search_providers.dart';
+import '../../../home/application/ios_movie_work.dart';
 import '../../../home/domain/home_search.dart';
 import '../../../home/domain/home_snapshot.dart';
 import '../../../home/presentation/ios/ios_home_navigation.dart';
@@ -263,13 +264,13 @@ class _IosSearchPageState extends ConsumerState<IosSearchPage> {
     final groups = <HomeSearchGroup, List<HomeVideo>>{};
     for (final entry in state.groups.entries) {
       if (_typeFilter != null && entry.key != _typeFilter) continue;
-      final items = _sourceFilterId == null
-          ? entry.value
-          : entry.value
-                .where(
-                  (video) => video.item.identity.sourceId == _sourceFilterId,
-                )
-                .toList(growable: false);
+      final items = dedupeIosMovieWorkCards(
+        _sourceFilterId == null
+            ? entry.value
+            : entry.value.where(
+                (video) => video.item.identity.sourceId == _sourceFilterId,
+              ),
+      );
       if (items.isNotEmpty) groups[entry.key] = items;
     }
     final count = groups.values.fold(0, (sum, items) => sum + items.length);

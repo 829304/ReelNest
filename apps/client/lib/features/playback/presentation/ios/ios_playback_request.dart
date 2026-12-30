@@ -1,4 +1,5 @@
 import '../../../../domain/media_source.dart';
+import '../../domain/playback_media_source.dart';
 
 /// Route payload for the single iOS full-screen player.
 class IosPlaybackRequest {
@@ -8,11 +9,16 @@ class IosPlaybackRequest {
     this.subtitle,
     this.startAt,
     this.remoteMedia = false,
+    this.source,
   });
 
   final MediaIdentity identity;
   final String title;
   final String? subtitle;
+
+  /// Selected Emby/Jellyfin/Plex media version for this item, when multiple
+  /// MediaSources were returned by the detail page.
+  final PlaybackMediaSourceSelection? source;
 
   /// Explicit playback start position. Used by "重新播放" for watched items,
   /// whose saved progress sits at the end of the media.

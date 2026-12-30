@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/source_options.dart';
+import 'package:reelnest/features/home/application/ios_detail_providers.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
@@ -531,6 +533,69 @@ void main() {
       );
       expect(progress, [(0, 2), (1, 2)]);
       expect(flags(), ['a']);
+    },
+  );
+  test('resumeItemIds parses server resume order for a series', () async {
+    server.resumeHandler = (request) async {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'Items': [
+            {'Id': 'ep2', 'Name': '第二集', 'Type': 'Episode'},
+            {'Id': 'ep1', 'Name': '第一集', 'Type': 'Episode'},
+            {'Id': 'show', 'Name': '系列', 'Type': 'Series'},
+          ],
+        }),
+      );
+      await request.response.close();
+    };
+    final ids = await connections.resumeItemIds(
+      source.id,
+      parentId: 'show',
+      limit: 5,
+    );
+    expect(ids, ['ep2', 'ep1']);
+    final request = server.requests.last;
+    expect(request.uri.path, endsWith('/Items/Resume'));
+    expect(request.uri.queryParameters['ParentId'], 'show');
+    expect(request.uri.queryParameters['Recursive'], 'true');
+  });
+  test(
+    'resume choice follows server series resume order before local recency',
+    () async {
+      server.resumeHandler = (request) async {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'Items': [
+              {'Id': 'ep2', 'Name': '第二集', 'Type': 'Episode'},
+              {'Id': 'ep1', 'Name': '第一集', 'Type': 'Episode'},
+            ],
+          }),
+        );
+        await request.response.close();
+      };
+      await records.save(
+        id('ep1'),
+        position: const Duration(seconds: 40),
+        duration: const Duration(seconds: 100),
+      );
+      await records.save(
+        id('ep2'),
+        position: const Duration(seconds: 10),
+        duration: const Duration(seconds: 100),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(sources),
+          embyConnectionProvider.overrideWithValue(connections),
+        ],
+      );
+      addTearDown(container.dispose);
+      final resolved = await container.read(
+        iosSeriesResumeProvider(id('show')).future,
+      );
+      expect(resolved?.identity, id('ep2'));
     },
   );
   test('stale player checkpoint cannot restore history, a newly opened player can save', () async {

@@ -182,7 +182,9 @@ mixin _PlaybackSessionSettings {
       before,
       next,
       equalizer.setEqualizerSettings,
-      preferences.rememberEqualizerSettings,
+      persistPlaybackAdjustments
+          ? preferences.rememberEqualizerSettings
+          : (_) async {},
       refresh: () => equalizerSettings = equalizer.equalizerSettings,
       rollbackScope: 'equalizer',
       rollbackFailure: const VideoEqualizerRollbackFailure(),

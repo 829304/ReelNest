@@ -10,6 +10,7 @@ import '../../application/emby_providers.dart';
 import '../../application/source_providers.dart';
 import '../media_server_brand_mark.dart';
 import 'ios_source_actions.dart';
+import 'ios_source_error.dart';
 
 enum _IosSourceAction {
   sync,
@@ -402,7 +403,7 @@ class _IosSourceCard extends StatelessWidget {
       if (address.isNotEmpty && address != source.name) address,
       if (source.itemCount > 0) '${source.itemCount} 项',
     ].join(' · ');
-    final scanMessage =
+    final rawScanMessage =
         scan.message ??
         (scan.busy
             ? scan.queued
@@ -411,6 +412,9 @@ class _IosSourceCard extends StatelessWidget {
                   ? '已读取 ${scan.progress.processedFiles} 个媒体条目'
                   : '正在同步媒体库…'
             : null);
+    final scanMessage = scan.failed && rawScanMessage != null
+        ? iosNetworkGuidance(rawScanMessage)
+        : rawScanMessage;
     return IosCard(
       onTap: enabled && !scan.busy ? onOpen : null,
       semanticLabel: '${source.name}，$statusLabel',

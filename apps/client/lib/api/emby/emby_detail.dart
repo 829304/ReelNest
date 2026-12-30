@@ -16,9 +16,8 @@ int? _asInt(Object? value) => value is int
     : value is num
     ? value.toInt()
     : int.tryParse(value?.toString() ?? '');
-double? _asDouble(Object? value) => value is num
-    ? value.toDouble()
-    : double.tryParse(value?.toString() ?? '');
+double? _asDouble(Object? value) =>
+    value is num ? value.toDouble() : double.tryParse(value?.toString() ?? '');
 bool _asBool(Object? value) =>
     value == true || value?.toString().toLowerCase() == 'true';
 
@@ -140,9 +139,7 @@ class EmbyMediaStream {
       height: _positive(_asInt(raw['Height'])),
       channels: _positive(_asInt(raw['Channels'])),
       sampleRate: _positive(_asInt(raw['SampleRate'])),
-      bitrate: _positive(
-        _asInt(raw['BitRate']) ?? _asInt(raw['Bitrate']),
-      ),
+      bitrate: _positive(_asInt(raw['BitRate']) ?? _asInt(raw['Bitrate'])),
       bitDepth: _positive(_asInt(raw['BitDepth'])),
       refFrames: _positive(_asInt(raw['RefFrames'])),
       frameRate: _positiveDouble(
@@ -157,7 +154,6 @@ class EmbyMediaStream {
 
 double? _positiveDouble(Object? value) =>
     value is double && value > 0 ? value : null;
-
 
 /// Server-provided external platform rating (for example IMDb or Rotten
 /// Tomatoes). Only display values are kept; unknown sources are ignored by UI.
@@ -187,10 +183,7 @@ class EmbyRating {
   /// Accepts both the generic `Ratings` list shape and Plex-derived entries.
   factory EmbyRating.fromServer(Map raw) {
     final source =
-        (_text(raw['Source']) ??
-                _text(raw['Name']) ??
-                _text(raw['Type']) ??
-                '')
+        (_text(raw['Source']) ?? _text(raw['Name']) ?? _text(raw['Type']) ?? '')
             .toLowerCase()
             .replaceAll(RegExp(r'[^a-z0-9]'), '');
     final value = _asDouble(raw['Value'] ?? raw['Rating']);
@@ -199,11 +192,7 @@ class EmbyRating {
         _asBool(raw['IsPercentage']) ||
         source.contains('tomato') ||
         (value != null && value > 10);
-    return EmbyRating(
-      source: source,
-      value: value ?? 0,
-      percent: percent,
-    );
+    return EmbyRating(source: source, value: value ?? 0, percent: percent);
   }
 }
 
@@ -346,6 +335,82 @@ class EmbyRemoteImage {
   }
 }
 
+/// One selectable media version/part returned in `MediaSources`. Only safe
+/// display labels and technical summary fields are retained for caching.
+class EmbyMediaSource {
+  const EmbyMediaSource({
+    required this.id,
+    this.name,
+    this.container,
+    this.size,
+    this.bitrate,
+    this.width,
+    this.height,
+    this.videoCodec,
+    this.audioCodec,
+  });
+
+  final String id;
+  final String? name, container, videoCodec, audioCodec;
+  final int? size, bitrate, width, height;
+
+  static EmbyMediaSource? fromServer(Map raw) {
+    final id = _text(raw['Id']);
+    if (id == null) return null;
+    EmbyMediaStream? video;
+    EmbyMediaStream? audio;
+    for (final entry in (raw['MediaStreams'] as List? ?? []).whereType<Map>()) {
+      final stream = EmbyMediaStream.fromServer(entry);
+      if (stream.type == 'video') {
+        video ??= stream;
+      } else if (stream.type == 'audio') {
+        audio ??= stream;
+      }
+    }
+    final rawContainer = _text(raw['Container'])?.toLowerCase();
+    final container =
+        rawContainer != null && RegExp(r'^[a-z0-9]+$').hasMatch(rawContainer)
+        ? rawContainer
+        : null;
+    return EmbyMediaSource(
+      id: id,
+      name: _safeFileName(raw['Name'] ?? raw['File']),
+      container: container,
+      size: _positive(_asInt(raw['Size'])),
+      bitrate: _positive(_asInt(raw['Bitrate']) ?? _asInt(raw['BitRate'])),
+      width: video?.width,
+      height: video?.height,
+      videoCodec: _text(video?.codec),
+      audioCodec: _text(audio?.codec),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'container': container,
+    'size': size,
+    'bitrate': bitrate,
+    'width': width,
+    'height': height,
+    'videoCodec': videoCodec,
+    'audioCodec': audioCodec,
+  };
+
+  factory EmbyMediaSource.fromJson(Map<String, dynamic> json) =>
+      EmbyMediaSource(
+        id: json['id'] as String,
+        name: json['name'] as String?,
+        container: json['container'] as String?,
+        size: json['size'] as int?,
+        bitrate: json['bitrate'] as int?,
+        width: json['width'] as int?,
+        height: json['height'] as int?,
+        videoCodec: json['videoCodec'] as String?,
+        audioCodec: json['audioCodec'] as String?,
+      );
+}
+
 class EmbyDetail {
   const EmbyDetail({
     required this.itemId,
@@ -370,6 +435,7 @@ class EmbyDetail {
     this.streams = const [],
     this.mediaFileName,
     this.ratings = const [],
+    this.mediaSources = const [],
   });
   final String itemId, tmdbKind;
   final String? overview, status, contentRating, tmdbId, imdbId;
@@ -384,6 +450,7 @@ class EmbyDetail {
   final List<EmbyMediaStream> streams;
   final String? mediaFileName;
   final List<EmbyRating> ratings;
+  final List<EmbyMediaSource> mediaSources;
   List<EmbyPerson> get cast =>
       people.where((p) => p.category == 'cast').toList(growable: false);
   List<EmbyPerson> get crew =>
@@ -449,13 +516,22 @@ class EmbyDetail {
         ),
       );
     }
-    final sources = (dto['MediaSources'] as List? ?? []).whereType<Map>();
+    final sources = (dto['MediaSources'] as List? ?? [])
+        .whereType<Map>()
+        .toList(growable: false);
+    final mediaSources = <EmbyMediaSource>[];
+    final sourceIds = <String>{};
+    for (final raw in sources) {
+      final parsed = EmbyMediaSource.fromServer(raw);
+      if (parsed != null && sourceIds.add(parsed.id)) mediaSources.add(parsed);
+    }
     final source =
         sources.where((s) => s['Id'] == mediaSourceId).firstOrNull ??
         sources.firstOrNull ??
         const {};
     final streams = <EmbyMediaStream>[];
-    for (final raw in (source['MediaStreams'] as List? ?? []).whereType<Map>()) {
+    for (final raw
+        in (source['MediaStreams'] as List? ?? []).whereType<Map>()) {
       final stream = EmbyMediaStream.fromServer(raw);
       if (const {'video', 'audio', 'subtitle'}.contains(stream.type)) {
         streams.add(stream);
@@ -483,6 +559,7 @@ class EmbyDetail {
       ),
       streams: List.unmodifiable(streams),
       mediaFileName: _safeFileName(source['Name']),
+      mediaSources: List.unmodifiable(mediaSources),
       ratings: List.unmodifiable(ratings),
       overview: _text(dto['Overview']),
       status: _text(dto['Status']),
@@ -521,6 +598,7 @@ class EmbyDetail {
     'technical': technical.toJson(),
     'streams': streams.map((stream) => stream.toJson()).toList(),
     'mediaFileName': mediaFileName,
+    'mediaSources': mediaSources.map((source) => source.toJson()).toList(),
     'ratings': ratings.map((rating) => rating.toJson()).toList(),
     'overview': overview,
     'status': status,
@@ -550,15 +628,20 @@ class EmbyDetail {
       json['technical'] as Map<String, dynamic>,
     ),
     streams: List.unmodifiable(
-      ((json['streams'] as List?) ?? const [])
-          .whereType<Map>()
-          .map((s) => EmbyMediaStream.fromJson(Map<String, dynamic>.from(s))),
+      ((json['streams'] as List?) ?? const []).whereType<Map>().map(
+        (s) => EmbyMediaStream.fromJson(Map<String, dynamic>.from(s)),
+      ),
     ),
     mediaFileName: json['mediaFileName'] as String?,
+    mediaSources: List.unmodifiable(
+      ((json['mediaSources'] as List?) ?? const []).whereType<Map>().map(
+        (source) => EmbyMediaSource.fromJson(Map<String, dynamic>.from(source)),
+      ),
+    ),
     ratings: List.unmodifiable(
-      ((json['ratings'] as List?) ?? const [])
-          .whereType<Map>()
-          .map((r) => EmbyRating.fromJson(Map<String, dynamic>.from(r))),
+      ((json['ratings'] as List?) ?? const []).whereType<Map>().map(
+        (r) => EmbyRating.fromJson(Map<String, dynamic>.from(r)),
+      ),
     ),
     overview: json['overview'] as String?,
     status: json['status'] as String?,

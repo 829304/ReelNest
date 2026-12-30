@@ -4,7 +4,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reelnest/api/remote_media_models.dart';
+import 'package:reelnest/api/emby/emby_client.dart';
+import 'package:reelnest/api/emby/emby_item.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/domain/playback_record.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
@@ -13,6 +14,7 @@ import 'package:reelnest/features/home/presentation/ios/ios_home_widgets.dart';
 import 'package:reelnest/features/sources/application/emby_library_providers.dart';
 import 'package:reelnest/features/sources/application/emby_providers.dart';
 import 'package:reelnest/features/sources/application/source_providers.dart';
+import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
 import 'package:reelnest/features/sources/data/emby_library_repository.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/domain/emby_library.dart';
@@ -678,6 +680,147 @@ void main() {
     );
   });
 
+  testWidgets(
+    'iOS media browse quick item actions and batch watchlist/remove',
+    (tester) async {
+      final watchlistCalls = <(List<MediaIdentity>, bool)>[];
+      final removeCalls = <List<MediaIdentity>>[];
+      final favoriteCalls = <(MediaIdentity, bool)>[];
+      final marked = <(List<MediaIdentity>, bool)>[];
+      await _pumpLibrary(
+        tester,
+        repository: repository,
+        source: source,
+        snapshot: snapshot,
+        extraOverrides: [
+          iosExpandSeriesTargetsProvider.overrideWithValue(
+            (ids) async => ids.toList(),
+          ),
+          iosWatchlistBatchProvider.overrideWithValue((ids, value) async {
+            watchlistCalls.add((ids.toList(), value));
+          }),
+          iosRemoveFromLibraryBatchProvider.overrideWithValue((ids) async {
+            removeCalls.add(ids.toList());
+            return ids.length;
+          }),
+          iosMarkPlayedProvider.overrideWithValue((ids, watched) async {
+            marked.add((ids.toList(), watched));
+            return 0;
+          }),
+          iosDetailActionsProvider.overrideWithValue((
+            markWatched: (id, watched) async => 0,
+            setFavorite: (id, favorite) async {
+              favoriteCalls.add((id, favorite));
+            },
+            setWatchlist: (id, watchlist) async {},
+          )),
+        ],
+      );
+      final moreA = find.byKey(
+        const ValueKey('ios-library-more-emby-1-movie-a'),
+      );
+      final movieA = find.byKey(
+        const ValueKey('ios-library-item-emby-1-movie-a'),
+      );
+      final movieB = find.byKey(
+        const ValueKey('ios-library-item-emby-1-movie-b'),
+      );
+
+      await tester.tap(moreA);
+      await _settleOverlay(tester);
+      expect(
+        find.byKey(const ValueKey('ios-library-item-action-clear-history')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-library-item-action-watchlist')),
+      );
+      await tester.pumpAndSettle();
+      expect(watchlistCalls.single.$1, [
+        (sourceId: source.id, localId: 'movie-a'),
+      ]);
+      expect(watchlistCalls.single.$2, isTrue);
+      expect(find.text('已加入想看'), findsOneWidget);
+      await _waitFor(tester, () => movieA.evaluate().isNotEmpty);
+
+      await tester.tap(
+        find.byKey(const ValueKey('ios-library-more-emby-1-movie-a')),
+      );
+      await _settleOverlay(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('ios-library-item-action-favorite')),
+      );
+      await tester.pumpAndSettle();
+      expect(favoriteCalls.single.$1, (
+        sourceId: source.id,
+        localId: 'movie-a',
+      ));
+      expect(favoriteCalls.single.$2, isTrue);
+      expect(find.text('已喜欢'), findsOneWidget);
+      await _waitFor(tester, () => movieA.evaluate().isNotEmpty);
+
+      await tester.tap(
+        find.byKey(const ValueKey('ios-library-more-emby-1-movie-a')),
+      );
+      await _settleOverlay(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('ios-library-item-action-watched')),
+      );
+      await tester.pumpAndSettle();
+      expect(marked.single.$1, [(sourceId: source.id, localId: 'movie-a')]);
+      expect(marked.single.$2, isTrue);
+      expect(find.text('已标记为已观看'), findsOneWidget);
+      await _waitFor(tester, () => movieA.evaluate().isNotEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('ios-library-select-button')));
+      await tester.pump();
+      await tester.tap(movieA);
+      await tester.pump();
+      await tester.tap(movieB);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('ios-library-batch-actions')));
+      await _settleOverlay(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-batch-watchlist')));
+      await tester.pumpAndSettle();
+      expect(watchlistCalls.last.$1.toSet(), {
+        (sourceId: source.id, localId: 'movie-a'),
+        (sourceId: source.id, localId: 'movie-b'),
+      });
+      expect(watchlistCalls.last.$2, isTrue);
+      expect(find.text('已加入 2 项想看'), findsOneWidget);
+      await _waitFor(
+        tester,
+        () => movieA.evaluate().isNotEmpty && movieB.evaluate().isNotEmpty,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('ios-library-select-button')));
+      await tester.pump();
+      await tester.tap(movieA);
+      await tester.pump();
+      await tester.tap(movieB);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('ios-library-batch-actions')));
+      await _settleOverlay(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-batch-remove')));
+      await tester.pumpAndSettle();
+      expect(find.text('移出所选 2 个条目？'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(removeCalls, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('ios-library-batch-actions')));
+      await _settleOverlay(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-batch-remove')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ios-batch-remove-confirm')));
+      await tester.pumpAndSettle();
+      expect(removeCalls.single.toSet(), {
+        (sourceId: source.id, localId: 'movie-a'),
+        (sourceId: source.id, localId: 'movie-b'),
+      });
+      expect(find.text('已移出 2 项'), findsOneWidget);
+    },
+  );
+
   testWidgets('iOS media browse batch write reports progress and cancels', (
     tester,
   ) async {
@@ -748,4 +891,125 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets('iOS media browse progressively loads an unsynced library', (
+    tester,
+  ) async {
+    final source = (await tester.runAsync(
+      () => repository.add(
+        sourceId: 'emby-unsynced',
+        kind: MediaSourceKind.emby,
+        name: '渐进浏览测试',
+        location: 'emby://fixture/emby-unsynced',
+      ),
+    ))!;
+    await tester.runAsync(
+      () => EmbyLibraryRepository(repository).replaceViews(source.id, const [
+        EmbyLibrary(id: 'movies', name: '电影', collectionType: 'movies'),
+      ]),
+    );
+    final client = EmbyClient(deviceId: 'ios-browse-fixture');
+    final pages = _Pages(repository, client);
+    addTearDown(() {
+      pages.dispose();
+      client.close();
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sourceRepositoryProvider.overrideWithValue(repository),
+          sourcesProvider.overrideWith((ref) async => [source]),
+          sourceReachabilityProvider.overrideWith(
+            (ref) async => {source.id: true},
+          ),
+          embyConnectionProvider.overrideWithValue(pages),
+        ],
+        child: CupertinoApp(home: IosMediaBrowsePage(sourceId: source.id)),
+      ),
+    );
+    await _waitFor(
+      tester,
+      () => find
+          .byKey(ValueKey('ios-library-item-${source.id}-film-0'))
+          .evaluate()
+          .isNotEmpty,
+      reason: 'first progressive page did not render',
+    );
+    expect(pages.starts, [0]);
+    final scroll = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byKey(const PageStorageKey<String>('ios-browse-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await _waitFor(
+      tester,
+      () => pages.starts.length >= 2,
+      reason: 'scrolling did not load the second page',
+    );
+    expect(pages.starts, [0, 60]);
+    await tester.pumpAndSettle();
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await _waitFor(
+      tester,
+      () => pages.starts.length >= 3,
+      reason: 'scrolling did not load the third page',
+    );
+    expect(pages.starts, [0, 60, 120]);
+    await tester.pumpAndSettle();
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ios-library-load-more')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('ios-library-browse-error')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(ValueKey('ios-library-item-${source.id}-film-179')),
+      findsOneWidget,
+    );
+  });
+}
+
+class _Pages extends EmbyConnectionRepository {
+  _Pages(SourceRepository sources, EmbyClient client)
+    : super(
+        sources: sources,
+        client: Future.value(client),
+        stores: (_) => throw StateError('No real login in progressive test'),
+      );
+
+  final starts = <int>[];
+
+  @override
+  Future<EmbyItemPage> browsePage(
+    String id, {
+    String? parentId,
+    String? personKey,
+    bool episodesOnly = false,
+    required int start,
+    int limit = 60,
+    ScanCancellation? cancellation,
+  }) async {
+    cancellation?.check();
+    starts.add(start);
+    return EmbyItemPage.fromJson({
+      'TotalRecordCount': 180,
+      'Items': [
+        for (var n = start; n < (start + limit).clamp(0, 180); n++)
+          {
+            'Id': 'film-$n',
+            'Name': 'Film ${n.toString().padLeft(3, '0')}',
+            'Type': 'Movie',
+          },
+      ],
+    });
+  }
 }

@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/domain/playback_record.dart';
 import 'package:reelnest/domain/remote_media_metadata.dart';
+import 'package:reelnest/domain/video_library.dart';
 import 'package:reelnest/features/home/application/ios_movie_work.dart';
+import 'package:reelnest/features/home/domain/home_snapshot.dart';
 
 IndexedMedia _movie(
   String id,
@@ -91,5 +94,48 @@ void main() {
     final cd1a = _movie('cd1a', '大电影 - CD1', year: 2020, tmdbId: 5);
     final cd1b = _movie('cd1b', '大电影 - CD1', year: 2020, tmdbId: 5);
     expect(buildIosMovieWork(entry, [cd1a, cd1b]), isNull);
+  });
+
+  _dedupeTests();
+}
+
+HomeVideo _card(IndexedMedia item) => HomeVideo(
+  source: MediaSource(
+    id: item.identity.sourceId,
+    kind: MediaSourceKind.emby,
+    name: '测试来源',
+    location: 'emby://fixture/${item.identity.sourceId}',
+    createdAt: DateTime(2026, 1, 1),
+    updatedAt: DateTime(2026, 1, 1),
+  ),
+  entry: VideoLibraryEntry(
+    item: item,
+    record: PlaybackRecord(identity: item.identity),
+    createdAt: DateTime(2026, 1, 1),
+  ),
+);
+
+void _dedupeTests() {
+  test('dedupes split movie cards while leaving ordinary movies in order', () {
+    final cd2 = _card(_movie('cd2', '大电影 - CD2', year: 2020, tmdbId: 777));
+    final normal = _card(_movie('normal', '普通电影', year: 2021));
+    final cd1 = _card(_movie('cd1', '大电影 - CD1', year: 2020, tmdbId: 777));
+    final result = dedupeIosMovieWorkCards([cd2, normal, cd1]);
+    expect(result.map((v) => v.item.identity.localId), ['cd1', 'normal']);
+  });
+
+  test('does not merge split movie parts from different sources', () {
+    final first = _card(_movie('cd1', '大电影 - CD1', year: 2020, tmdbId: 777));
+    final secondItem = IndexedMedia(
+      identity: (sourceId: 'other', localId: 'cd2'),
+      title: '大电影 - CD2',
+      type: 'movie',
+      bytes: 1024,
+      modified: DateTime(2026, 1, 1),
+      year: 2020,
+      remote: const RemoteMediaMetadata(externalId: 'cd2', tmdbId: 777),
+    );
+    final result = dedupeIosMovieWorkCards([first, _card(secondItem)]);
+    expect(result, hasLength(2));
   });
 }

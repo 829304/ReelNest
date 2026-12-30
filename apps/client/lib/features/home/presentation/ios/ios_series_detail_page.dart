@@ -24,7 +24,6 @@ import '../../../ratings/application/ratings_providers.dart';
 import '../../../ratings/domain/media_rating.dart';
 import '../../../sources/application/emby_providers.dart';
 import '../../../sources/application/source_providers.dart';
-import '../../../sources/presentation/emby_detail_extras.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
 import '../../application/ios_detail_artwork_providers.dart';
 import '../../application/ios_detail_providers.dart';
@@ -33,6 +32,7 @@ import '../../../playback/presentation/ios/ios_player_page.dart';
 import 'ios_home_navigation.dart';
 import 'ios_detail_links.dart';
 import 'ios_detail_rating_sheet.dart';
+import 'ios_detail_versions.dart';
 import 'ios_home_widgets.dart';
 import 'ios_movie_detail_page.dart';
 import 'ios_person_page.dart';
@@ -104,9 +104,14 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
   int _detailRefresh = 0;
   String? _selectedSeasonKey;
   String? _selectedEpisodeId;
+  String? _selectedMediaSourceId;
+  String? _mediaSourceEpisodeId;
   String? _autoScrolledEpisode;
   bool _expandedOverview = false;
   bool _busy = false;
+  ScanCancellation? _batchCancel;
+  int _batchProcessed = 0;
+  int _batchTotal = 0;
   bool _scrolled = false;
   bool _pastHero = false;
   OverlayEntry? _toastEntry;
@@ -220,6 +225,55 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
     }
   }
 
+  Future<void> _runBatchWrite(
+    Future<({String message, bool error})> Function(
+      ScanCancellation cancellation,
+      void Function(int processed, int total) onProgress,
+    )
+    action,
+  ) async {
+    if (_busy) return;
+    final cancellation = ScanCancellation();
+    setState(() {
+      _busy = true;
+      _batchCancel = cancellation;
+      _batchProcessed = 0;
+      _batchTotal = 0;
+    });
+    void onProgress(int processed, int total) {
+      if (!mounted || !identical(_batchCancel, cancellation)) return;
+      if (processed == _batchProcessed && total == _batchTotal) return;
+      setState(() {
+        _batchProcessed = processed;
+        _batchTotal = total;
+      });
+    }
+
+    try {
+      final result = await action(cancellation, onProgress);
+      if (mounted) _showToast(result.message, error: result.error);
+    } on ScanCancelled {
+      if (mounted) {
+        final processed = _batchProcessed;
+        final total = _batchTotal;
+        _showToast(
+          total > 0 ? '已取消批量操作，已写回 $processed / $total 集，本机状态已保存。' : '已取消批量操作。',
+        );
+      }
+    } catch (error) {
+      if (mounted) _showToast(_errorMessage(error), error: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _batchCancel = null;
+          _batchProcessed = 0;
+          _batchTotal = 0;
+        });
+      }
+    }
+  }
+
   String _errorMessage(Object error) {
     final message = error.toString();
     return message.startsWith('SourceFailure: ')
@@ -262,21 +316,23 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
     required bool wholeSeries,
     int? season,
     required bool watched,
-  }) => _runAction(() async {
+  }) => _runBatchWrite((cancellation, onProgress) async {
     final batch = await ref.read(
       iosSeriesBatchWatchedProvider((
         series: widget.root.identity,
         season: wholeSeries ? null : season,
       )).future,
     );
-    if (batch.ids.isEmpty) {
-      if (mounted) _showToast('没有可操作的剧集', error: true);
-      return;
-    }
-    final failed = await ref.read(iosMarkPlayedProvider)(batch.ids, watched);
-    if (!mounted) return;
-    _showToast(
-      failed == 0
+    if (batch.ids.isEmpty) throw const SourceFailure('没有可操作的剧集');
+    cancellation.check();
+    final failed = await ref.read(iosMarkPlayedBatchProvider)(
+      batch.ids,
+      watched,
+      cancellation: cancellation,
+      onProgress: onProgress,
+    );
+    return (
+      message: failed == 0
           ? '已${watched ? '标记' : '取消'} ${batch.ids.length} 集为${watched ? '已观看' : '未观看'}'
           : '有 $failed 集未能写回远程服务器，本机状态已保存，请检查连接后重新操作。',
       error: failed > 0,
@@ -284,24 +340,25 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
   });
 
   Future<void> _clearBatchHistory({required bool wholeSeries, int? season}) =>
-      _runAction(() async {
+      _runBatchWrite((cancellation, onProgress) async {
         final batch = await ref.read(
           iosSeriesBatchWatchedProvider((
             series: widget.root.identity,
             season: wholeSeries ? null : season,
           )).future,
         );
-        if (batch.ids.isEmpty) {
-          if (mounted) _showToast('没有可操作的剧集', error: true);
-          return;
-        }
+        if (batch.ids.isEmpty) throw const SourceFailure('没有可操作的剧集');
+        cancellation.check();
         final targets = wholeSeries
             ? [widget.root.identity, ...batch.ids]
             : batch.ids;
-        final failed = await ref.read(iosClearHistoryProvider)(targets);
-        if (!mounted) return;
-        _showToast(
-          failed == 0
+        final failed = await ref.read(iosClearHistoryBatchProvider)(
+          targets,
+          cancellation: cancellation,
+          onProgress: onProgress,
+        );
+        return (
+          message: failed == 0
               ? '已清除 ${batch.ids.length} 集播放记录'
               : '有 $failed 项未能清除远程播放记录，本机播放记录已清除。',
           error: failed > 0,
@@ -358,6 +415,23 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
 
   void _openPlayer(IosPlaybackRequest request) {
     unawaited(context.push('/player', extra: request));
+  }
+
+  String? _resolveMediaSourceId(
+    List<EmbyMediaSource> sources,
+    IndexedMedia? episode,
+  ) {
+    if (sources.isEmpty || episode == null) return null;
+    if (_mediaSourceEpisodeId == episode.identity.localId &&
+        _selectedMediaSourceId != null &&
+        sources.any((source) => source.id == _selectedMediaSourceId)) {
+      return _selectedMediaSourceId;
+    }
+    final preferred = episode.remote?.mediaSourceId;
+    if (preferred != null && sources.any((source) => source.id == preferred)) {
+      return preferred;
+    }
+    return sources.first.id;
   }
 
   Future<void> _openLink(Uri uri) async {
@@ -721,6 +795,15 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
               .value
         : null;
     final episodeDetail = episodeSnapshot?.detail;
+    final episodeMediaSources =
+        episodeDetail?.mediaSources ?? const <EmbyMediaSource>[];
+    final selectedMediaSourceId = _resolveMediaSourceId(
+      episodeMediaSources,
+      episode,
+    );
+    final selectedMediaSource = episodeMediaSources
+        .where((source) => source.id == selectedMediaSourceId)
+        .firstOrNull;
     final episodeStills =
         episode != null &&
             episodeDetail != null &&
@@ -1079,6 +1162,11 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                       subtitle: _episodeContextLabel(episode, season),
                       startAt: record.watched ? Duration.zero : null,
                       remoteMedia: widget.video.source.kind.isRemoteVideoSource,
+                      source:
+                          episodeMediaSources.length > 1 &&
+                              selectedMediaSource != null
+                          ? iosPlaybackSourceFor(selectedMediaSource)
+                          : null,
                     ),
                   );
                 },
@@ -1706,10 +1794,25 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                         IosDetailGenreChips(genres: genres, colors: colors),
                         const SizedBox(height: 24),
                       ],
+                      if (episodeMediaSources.length > 1) ...[
+                        const SizedBox(height: 24),
+                        IosDetailSectionTitle('版本', colors: colors),
+                        const SizedBox(height: 12),
+                        IosDetailVersionStrip(
+                          sources: episodeMediaSources,
+                          selectedId: selectedMediaSourceId,
+                          colors: colors,
+                          onSelected: (id) => setState(() {
+                            _mediaSourceEpisodeId = episode?.identity.localId;
+                            _selectedMediaSourceId = id;
+                          }),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
                       if (related.isNotEmpty) ...[
                         IosDetailSectionTitle('相关影片', colors: colors),
                         const SizedBox(height: 12),
-                        _IosRelatedStrip(
+                        IosRelatedStrip(
                           source: video.source,
                           items: related,
                           revision: revision,
@@ -1741,6 +1844,68 @@ class _IosSeriesDetailPageState extends ConsumerState<IosSeriesDetailPage> {
                 ),
               ],
             ),
+            if (_batchCancel != null)
+              Positioned(
+                top: top + 58,
+                left: 16,
+                right: 16,
+                child: Container(
+                  key: const ValueKey('ios-series-batch-progress'),
+                  padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+                  decoration: BoxDecoration(
+                    color: colors.card,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: colors.border.withValues(alpha: .9),
+                      width: .6,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x33000000),
+                        blurRadius: 18,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      const CupertinoActivityIndicator(radius: 8),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _batchTotal > 0
+                              ? '正在写回 $_batchProcessed / $_batchTotal 集…'
+                              : '正在准备剧集…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: colors.label,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      CupertinoButton(
+                        key: const ValueKey('ios-series-batch-cancel'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        minimumSize: const Size(44, 32),
+                        onPressed: () => _batchCancel?.cancel(),
+                        child: Text(
+                          '取消',
+                          style: TextStyle(
+                            color: colors.secondary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             IosDetailTopBar(
               colors: colors,
               top: top,
@@ -2451,132 +2616,6 @@ class _IosAllEpisodeTile extends ConsumerWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _IosRelatedStrip extends StatelessWidget {
-  const _IosRelatedStrip({
-    required this.source,
-    required this.items,
-    required this.revision,
-    required this.colors,
-    required this.onOpen,
-  });
-
-  final MediaSource source;
-  final List<EmbySimilarItem> items;
-  final int revision;
-  final IosDetailPalette colors;
-  final ValueChanged<EmbySimilarItem> onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final shown = items.take(10).toList(growable: false);
-    return SizedBox(
-      height: 206,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        itemCount: shown.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 12),
-        itemBuilder: (context, index) {
-          final item = shown[index];
-          return Semantics(
-            button: true,
-            label: '相关影片 ${item.name}',
-            child: GestureDetector(
-              key: ValueKey('ios-detail-related-$index'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onOpen(item),
-              child: SizedBox(
-                width: 112,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: SizedBox(
-                        width: 112,
-                        height: 164,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (item.hasPoster)
-                              EmbyDetailImage(
-                                sourceId: source.id,
-                                itemId: item.id,
-                                width: 300,
-                                revision: revision,
-                              )
-                            else
-                              ColoredBox(
-                                color: colors.card,
-                                child: Icon(
-                                  CupertinoIcons.chevron_right,
-                                  size: 28,
-                                  color: colors.tertiary,
-                                ),
-                              ),
-                            if (item.rating != null)
-                              Positioned(
-                                right: 6,
-                                bottom: 6,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 5,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xCC111111),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: Text(
-                                    item.rating!.toStringAsFixed(1),
-                                    style: const TextStyle(
-                                      color: Color(0xFFFFFFFF),
-                                      fontSize: 11,
-                                      height: 1.1,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 7),
-                    Text(
-                      item.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colors.label,
-                        fontSize: 12.5,
-                        height: 1.2,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (item.year != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        '${item.year}',
-                        style: TextStyle(
-                          color: colors.secondary,
-                          fontSize: 11,
-                          height: 1.15,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
       ),
     );
   }

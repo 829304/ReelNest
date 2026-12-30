@@ -721,6 +721,26 @@ void main() {
       );
     },
   );
+  test('Plex seasons read children metadata with poster flags', () async {
+    await sync();
+    server.childrenHandler = (request) async {
+      expect(request.uri.path, endsWith('/library/metadata/201/children'));
+      request.response.write(
+        PlexFixture.container(
+          '<Directory ratingKey="302" title="第 2 季" type="season" index="2" summary="第二季"/>'
+          '<Directory ratingKey="301" title="第 1 季" type="season" index="1" summary="第一季" thumb="/x"/>',
+          total: 2,
+        ),
+      );
+      await request.response.close();
+    };
+    final show = await sources.media(identity('201'));
+    final seasons = await connections.seasons(show);
+    expect(seasons.map((season) => season.name), ['第 1 季', '第 2 季']);
+    expect(seasons.first.hasPoster, isTrue);
+    expect(seasons.last.hasPoster, isFalse);
+    expect(seasons.last.overview, '第二季');
+  });
   test(
     'unverifiable official account responses never replace saved credentials',
     () async {
@@ -802,4 +822,66 @@ void main() {
     cancellation.cancel();
     await expected.timeout(const Duration(seconds: 1));
   });
+
+  test(
+    'Plex detail exposes media versions, clear logo and related videos',
+    () async {
+      await sync();
+      final xml = plexMovie()
+          .replaceFirst(
+            '<Role',
+            '<Image type="clearLogo" url="/library/metadata/101/clearLogo/7"/><Role',
+          )
+          .replaceFirst(
+            '</Media>\n</Video>',
+            '</Media>\n'
+                '  <Media id="1002" container="mkv" videoCodec="hevc" audioCodec="aac" width="3840" height="2160" bitrate="40000">'
+                '<Part id="9002" key="/library/parts/9002/1700000000/file-4k.mkv" container="mkv" size="2048" file="/media/Movie.4K.mkv">'
+                '<Stream id="1" streamType="1" codec="hevc" width="3840" height="2160"/>'
+                '<Stream id="2" streamType="2" codec="aac"/></Part></Media>\n'
+                '</Video>',
+          );
+      server.details['101'] = xml;
+      final movie = await sources.media(identity('101'));
+      final detail = await connections.detail(movie);
+      expect(detail.hasLogo, isTrue);
+      expect(detail.mediaSources.map((source) => source.id), ['9001', '9002']);
+      expect(detail.mediaSources.last.name, 'Movie.4K.mkv');
+      expect(detail.mediaSources.last.width, 3840);
+      expect(detail.mediaSources.last.videoCodec, 'hevc');
+      final logo = await connections.logo(movie);
+      expect(logo, isNotNull);
+      expect(logo!, isNotEmpty);
+      expect(
+        server.requests.last.uri.path,
+        '/plex/library/metadata/101/clearLogo/7',
+      );
+      expect(server.requests.last.headers['x-plex-token'], server.token);
+      expect(await connections.remoteImages(movie), isEmpty);
+
+      server.relatedHandler = (request) async {
+        expect(request.uri.path, '/plex/library/metadata/101/related');
+        request.response.write(
+          PlexFixture.container(
+            '<Hub type="mixed">'
+            '<Video ratingKey="102" title="相似电影" type="movie" year="2020" '
+            'audienceRating="8.2" thumb="/library/metadata/102/thumb/1" art="/library/metadata/102/art/1"/>'
+            '<Video ratingKey="201" title="相似剧集" type="show" year="2021"/>'
+            '<Video ratingKey="101" title="自身" type="movie"/>'
+            '<Video ratingKey="301" title="忽略集" type="episode"/>'
+            '</Hub>',
+            total: 4,
+          ),
+        );
+        await request.response.close();
+      };
+      final similar = await connections.similar(movie);
+      expect(similar.map((item) => item.id), ['102', '201']);
+      expect(similar.first.type, 'movie');
+      expect(similar.first.year, 2020);
+      expect(similar.first.rating, 8.2);
+      expect(similar.first.hasPoster, isTrue);
+      expect(similar.last.type, 'tvShow');
+    },
+  );
 }

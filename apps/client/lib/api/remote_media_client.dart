@@ -64,6 +64,14 @@ abstract interface class RemoteMediaClient {
     ScanCancellation? cancellation,
   });
 
+  /// Server-ordered in-progress episodes for a series (Emby/Jellyfin Resume).
+  Future<List<String>> resumeItemIds(
+    EmbySession session, {
+    String? parentId,
+    int limit = 20,
+    ScanCancellation? cancellation,
+  });
+
   Future<EmbyDetail> detail(
     EmbySession session,
     String itemId, {

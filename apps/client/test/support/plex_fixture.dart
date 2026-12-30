@@ -22,6 +22,8 @@ class PlexFixture {
   };
   final details = <String, String>{};
   Future<void> Function(HttpRequest)? override,
+      childrenHandler,
+      relatedHandler,
       detailHandler,
       accountHandler,
       itemsHandler,
@@ -159,8 +161,14 @@ class PlexFixture {
         request.response.write(container(item, total: 1));
       }
     } else if (path.endsWith('/children')) {
+      if (childrenHandler != null) return childrenHandler!(request);
       request.response.write(container('', total: 0));
-    } else if (path.contains('/thumb/') || path.contains('/art/')) {
+    } else if (path.endsWith('/related')) {
+      if (relatedHandler != null) return relatedHandler!(request);
+      request.response.write(container('', total: 0));
+    } else if (path.contains('/thumb/') ||
+        path.contains('/art/') ||
+        path.contains('/clearLogo')) {
       if (artworkHandler != null) return artworkHandler!(request);
       request.response.headers.contentType = ContentType('image', 'png');
       request.response.add(

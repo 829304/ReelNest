@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_detail.dart';
+import 'package:reelnest/api/emby/emby_season.dart';
 import 'package:reelnest/api/remote_media_models.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/domain/media_source.dart';
@@ -36,6 +37,7 @@ import 'package:reelnest/features/ratings/domain/media_rating.dart';
 import 'package:reelnest/features/ratings/data/ratings_settings_repository.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
+import 'package:reelnest/features/playback/domain/playback_media_source.dart';
 import 'package:reelnest/features/playback/application/playback_providers.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/api/remote_media_client.dart';
@@ -186,6 +188,7 @@ Future<void> _pumpHome(
   Uint8List? logoBytes,
   String? detailRefreshError,
   SourceRepository? repositoryOverride,
+  Map<String, bool>? reachability,
   List<Override> extraOverrides = const [],
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -215,7 +218,8 @@ Future<void> _pumpHome(
         sourcesProvider.overrideWith((ref) async => sources),
         sidebarSourcesProvider.overrideWith((ref) async => sources),
         sourceReachabilityProvider.overrideWith(
-          (ref) async => {for (final source in sources) source.id: true},
+          (ref) async =>
+              reachability ?? {for (final source in sources) source.id: true},
         ),
         appVersionProvider.overrideWith(
           (ref) async => AppVersion.parse('0.1.0+1')!,
@@ -604,6 +608,21 @@ void main() {
     expect(find.byKey(const ValueKey('ios-library-menu-add')), findsNothing);
     expect(find.text('沙丘：第二部'), findsWidgets);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets(
+    'iOS home shows offline cached notice when the active source is unreachable',
+    (tester) async {
+      final source = _source();
+      await _pumpHome(
+        tester,
+        sources: [source],
+        board: HomeRecommendation(hero: [_video(source, 'hero', '缓存电影')]),
+        reachability: {source.id: false},
+      );
+      expect(find.textContaining('当前离线，已显示本机缓存内容。'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('iOS home library settings cancel does not trigger remote sync', (
     tester,
@@ -2974,6 +2993,29 @@ void main() {
             clearCalls.add(ids.toList());
             return 0;
           }),
+          iosMarkPlayedBatchProvider.overrideWithValue((
+            ids,
+            watched, {
+            cancellation,
+            onProgress,
+          }) async {
+            final list = ids.toList();
+            onProgress?.call(0, list.length);
+            markCalls.add((ids: list, watched: watched));
+            onProgress?.call(list.length, list.length);
+            return 0;
+          }),
+          iosClearHistoryBatchProvider.overrideWithValue((
+            ids, {
+            cancellation,
+            onProgress,
+          }) async {
+            final list = ids.toList();
+            onProgress?.call(0, list.length);
+            clearCalls.add(list);
+            onProgress?.call(list.length, list.length);
+            return 0;
+          }),
         ],
       );
       await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
@@ -3052,6 +3094,99 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
+
+  testWidgets('iOS series detail batch write reports progress and cancels', (
+    tester,
+  ) async {
+    final source = _source();
+    final series = _video(source, 'series-1', '取消测试剧集', type: 'tvShow');
+    final ep1 = _video(
+      source,
+      'ep-1',
+      '第一集',
+      type: 'episode',
+      seasonNumber: 1,
+      episodeNumber: 1,
+    );
+    final ep2 = _video(
+      source,
+      'ep-2',
+      '第二集',
+      type: 'episode',
+      seasonNumber: 1,
+      episodeNumber: 2,
+    );
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    var completed = false;
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [series]),
+      extraOverrides: [
+        sourceSeasonsProvider.overrideWith(
+          (ref, identity) async => const [
+            IndexedSeason(number: 1, episodeCount: 2),
+          ],
+        ),
+        iosSeasonEpisodesProvider.overrideWith(
+          (ref, key) async => [ep1.item, ep2.item],
+        ),
+        playbackRecordProvider.overrideWith(
+          (ref, id) async => PlaybackRecord(identity: id),
+        ),
+        iosSeriesBatchWatchedProvider.overrideWith((ref, key) async {
+          final ids = [ep1.item.identity, ep2.item.identity];
+          return (ids: ids, allWatched: false);
+        }),
+        iosMarkPlayedBatchProvider.overrideWithValue((
+          ids,
+          watched, {
+          cancellation,
+          onProgress,
+        }) async {
+          final list = ids.toList();
+          onProgress?.call(0, list.length);
+          final unlisten = cancellation?.listen(() {
+            if (!gate.isCompleted) gate.complete();
+          });
+          if (!started.isCompleted) started.complete();
+          await gate.future;
+          unlisten?.call();
+          cancellation?.check();
+          completed = true;
+          onProgress?.call(list.length, list.length);
+          return 0;
+        }),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-detail-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('ios-detail-more-series-watched')),
+    );
+    await tester.pump();
+    expect(started.isCompleted, isTrue);
+    expect(
+      find.byKey(const ValueKey('ios-series-batch-progress')),
+      findsOneWidget,
+    );
+    expect(find.text('正在写回 0 / 2 集…'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ios-series-batch-cancel')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-series-batch-cancel')));
+    await tester.pumpAndSettle();
+    expect(completed, isFalse);
+    expect(
+      find.byKey(const ValueKey('ios-series-batch-progress')),
+      findsNothing,
+    );
+    expect(find.text('已取消批量操作，已写回 0 / 2 集，本机状态已保存。'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets(
     'iOS home menu refresh and pull refresh trigger remote server sync',
@@ -3444,11 +3579,125 @@ void main() {
     expect(find.textContaining('最近播放读取失败'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS detail selects media versions and opens related works', (
+    tester,
+  ) async {
+    final source = _source();
+    final movie = _video(source, 'movie-versions', '多版本电影', year: 2024);
+    final coordinator = _FailingPlaybackCoordinator();
+    await _pumpHome(
+      tester,
+      sources: [source],
+      board: HomeRecommendation(hero: [movie]),
+      detailBuilder: (identity) => const EmbyDetail(
+        itemId: 'movie-versions',
+        people: [],
+        backdropCount: 0,
+        hasPoster: true,
+        technical: EmbyTechnicalInfo(
+          durationMs: 6000000,
+          width: 1920,
+          height: 1080,
+        ),
+        mediaSources: [
+          EmbyMediaSource(
+            id: 'version-1080',
+            name: '1080p 版本',
+            container: 'mkv',
+            width: 1920,
+            height: 1080,
+            videoCodec: 'h264',
+            audioCodec: 'aac',
+            bitrate: 8000000,
+          ),
+          EmbyMediaSource(
+            id: 'version-4k',
+            name: '4K 版本',
+            container: 'mp4',
+            width: 3840,
+            height: 2160,
+            videoCodec: 'hevc',
+            audioCodec: 'eac3',
+            bitrate: 20000000,
+          ),
+        ],
+      ),
+      extraOverrides: [
+        iosPlaybackBackendProvider.overrideWithValue(coordinator),
+        iosRelatedProvider.overrideWith(
+          (ref, key) async => const [
+            EmbySimilarItem(
+              id: 'movie-related',
+              name: '相关电影',
+              type: 'movie',
+              year: 2020,
+              rating: 8.2,
+              hasPoster: true,
+            ),
+          ],
+        ),
+        playbackRecordProvider.overrideWith(
+          (ref, id) async => PlaybackRecord(identity: id),
+        ),
+        videoPreferencesProvider.overrideWith(
+          (ref, id) async => (watchlist: false, favorite: false, rating: null),
+        ),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-hero-title-0')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-detail-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('ios-detail-versions')),
+      260,
+      scrollable: scroll.first,
+    );
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('ios-detail-version-version-1080')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('ios-detail-version-version-4k')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('ios-detail-version-version-4k')),
+    );
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('ios-detail-related-0')),
+      260,
+      scrollable: scroll.first,
+    );
+    await tester.pump();
+    expect(find.text('相关影片'), findsOneWidget);
+    expect(find.text('相关电影'), findsOneWidget);
+    final state = tester.state<ScrollableState>(scroll.first);
+    state.position.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ios-detail-play')));
+    await tester.pumpAndSettle();
+    expect(coordinator.openedIdentity, movie.item.identity);
+    expect(coordinator.openedSource?.mediaSourceId, 'version-4k');
+    expect(coordinator.openedSource?.container, 'mp4');
+    expect(coordinator.openedSource?.resolution, '3840x2160');
+    expect(coordinator.openedSource?.videoCodec, 'hevc');
+    expect(coordinator.openedSource?.audioCodec, 'eac3');
+    expect(coordinator.openedSource?.bitrate, 20000000);
+    await tester.tap(find.byKey(const ValueKey('ios-player-error-close')));
+    await tester.pumpAndSettle();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
 
 class _FailingPlaybackCoordinator implements IosPlaybackCoordinator {
   final ValueNotifier<PlaybackSession?> _session = ValueNotifier(null);
   MediaIdentity? openedIdentity;
+  PlaybackMediaSourceSelection? openedSource;
 
   @override
   PlaybackSession? get session => null;
@@ -3465,8 +3714,10 @@ class _FailingPlaybackCoordinator implements IosPlaybackCoordinator {
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
     Duration? startAt,
+    PlaybackMediaSourceSelection? source,
   }) async {
     openedIdentity = identity;
+    openedSource = source;
     throw const SourceFailure('测试播放失败');
   }
 

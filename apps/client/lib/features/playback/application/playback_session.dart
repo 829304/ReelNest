@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../application/async_tasks.dart';
 import '../../../domain/media_source.dart';
+import '../../../domain/remote_media_metadata.dart';
 import '../../../api/emby/emby_client.dart' show EmbyFailure;
 import '../../../api/emby/emby_subtitle.dart';
 import '../../../api/emby/emby_quality.dart';
@@ -41,6 +42,7 @@ import '../domain/video_screenshot.dart';
 import '../../../player/video_screenshot_engine.dart';
 import '../data/playback_marker_repository.dart';
 import '../domain/playback_marker.dart';
+import '../domain/playback_media_source.dart';
 import 'playback_timeline_controller.dart';
 import 'playback_progress.dart';
 import 'playback_subtitle_files.dart';
@@ -65,6 +67,30 @@ import '../domain/video_keyboard_shortcuts.dart';
 import '../../../player/video_track_shortcut_engine.dart';
 
 part 'playback_session_settings.dart';
+
+IndexedMedia _withRemoteMetadata(
+  IndexedMedia item,
+  RemoteMediaMetadata remote,
+) => IndexedMedia(
+  identity: item.identity,
+  title: item.title,
+  type: item.type,
+  bytes: item.bytes,
+  modified: item.modified,
+  missing: item.missing,
+  year: item.year,
+  seasonNumber: item.seasonNumber,
+  episodeNumber: item.episodeNumber,
+  seriesDirectory: item.seriesDirectory,
+  isSeries: item.isSeries,
+  parentId: item.parentId,
+  originalTitle: item.originalTitle,
+  overview: item.overview,
+  posterPath: item.posterPath,
+  backdropPath: item.backdropPath,
+  updatedAt: item.updatedAt,
+  remote: remote,
+);
 
 /// Owns a single engine; transitions and checkpoints are serialized. No widget
 /// sends native commands or writes SQLite directly.
@@ -552,7 +578,9 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   Future<void> setScreenshotMode(VideoScreenshotMode value) =>
       _controls(() async {
-        await preferences.rememberScreenshotMode(value);
+        if (persistPlaybackAdjustments) {
+          await preferences.rememberScreenshotMode(value);
+        }
         screenshotMode = value;
       }, failureMessage: '截图内容设置保存失败，请重试。');
 
@@ -874,7 +902,25 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
 
   bool get _onlineRemote => item?.remote != null && filePath == null;
 
-  Future<void> open(MediaIdentity identity, {Duration? at}) => _serialize(() {
+  Future<void> open(
+    MediaIdentity identity, {
+    Duration? at,
+    PlaybackMediaSourceSelection? source,
+  }) => _serialize(() {
+    final activeSource = item?.identity == identity ? _sourceSelection : null;
+    final requestedSource = source ?? activeSource;
+    if (item?.identity == identity &&
+        engine != null &&
+        requestedSource?.mediaSourceId != activeSource?.mediaSourceId) {
+      return _open(
+        identity,
+        at: at ?? clock.position,
+        force: true,
+        autoplay:
+            (error != null ? _playingBeforeError : null) ?? clock.playing,
+        mediaSource: source,
+      );
+    }
     if (_onlineRemote &&
         error != null &&
         engine != null &&
@@ -888,11 +934,13 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
             ? EmbyVideoQuality.source
             : quality,
         autoplay: _playingBeforeError ?? clock.playing,
+        mediaSource: source,
       );
     }
     return _open(
       identity,
       at: at,
+      mediaSource: source,
       transientTarget:
           _failedTransientTarget?.identity == identity ||
               (engine == null && error != null && item?.identity == identity)
@@ -903,6 +951,8 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
   Future<void> openTransient(TransientPlaybackTarget target) =>
       _serialize(() => _open(target.identity, transientTarget: target));
 
+  PlaybackMediaSourceSelection? _sourceSelection;
+
   Future<void> _open(
     MediaIdentity identity, {
     EmbyVideoQuality targetQuality = EmbyVideoQuality.source,
@@ -911,6 +961,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
     bool autoplay = true,
     bool fullTimeline = false,
     TransientPlaybackTarget? transientTarget,
+    PlaybackMediaSourceSelection? mediaSource,
   }) async {
     lastOpenSucceeded = false;
     if (_closed || _closing != null) return;
@@ -981,7 +1032,26 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
         _openingPrivate = await authorizeVault?.call(identity) ?? false;
       }
       if (_closed || _closing != null) return;
-      final selected = target?.item ?? await sources.media(identity);
+      var selected = target?.item ?? await sources.media(identity);
+      final effectiveSource =
+          mediaSource ?? (item?.identity == identity ? _sourceSelection : null);
+      final originalSourceId = selected.remote?.mediaSourceId;
+      if (effectiveSource != null && selected.remote != null) {
+        selected = _withRemoteMetadata(
+          selected,
+          selected.remote!.withMediaSource(
+            mediaSourceId: effectiveSource.mediaSourceId,
+            container: effectiveSource.container,
+            resolution: effectiveSource.resolution,
+            videoCodec: effectiveSource.videoCodec,
+            audioCodec: effectiveSource.audioCodec,
+            bitrate: effectiveSource.bitrate,
+          ),
+        );
+      }
+      final sourceChanged =
+          effectiveSource != null &&
+          effectiveSource.mediaSourceId != originalSourceId;
       final source = target != null
           ? null
           : await sources.source(identity.sourceId, includeCounts: false);
@@ -1124,7 +1194,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       } else if (source.kind == MediaSourceKind.url ||
           (source.kind.isRemoteVideoSource && emby != null)) {
         ({String path, String lease})? cached;
-        if (!force) {
+        if (!force && !sourceChanged) {
           trace?.stage('cache_lookup');
           try {
             cached = await cache?.acquire(identity);
@@ -1357,6 +1427,7 @@ class PlaybackSession extends ChangeNotifier with _PlaybackSessionSettings {
       _trace = trace;
       candidate = null;
       item = selected;
+      _sourceSelection = effectiveSource;
       _transientTarget = target;
       _failedTransientTarget = null;
       _fileAccess = candidateAccess;

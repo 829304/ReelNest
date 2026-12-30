@@ -8,7 +8,10 @@ import '../../../../player/video_playback_stats.dart';
 import '../../../../player/video_engine.dart';
 import '../../application/playback_session.dart';
 import '../../domain/online_subtitle.dart';
+import '../../domain/video_equalizer_settings.dart';
+import 'ios_playback_info_sheet.dart';
 import 'ios_player_popovers.dart';
+import 'ios_subtitle_style_sheet.dart';
 
 Future<void> showIosAudioPopover({
   required BuildContext context,
@@ -39,6 +42,7 @@ class _AudioPopoverContent extends StatefulWidget {
 
 class _AudioPopoverContentState extends State<_AudioPopoverContent> {
   bool _settingsOpen = false;
+  bool _equalizerOpen = false;
 
   PlaybackSession get session => widget.session;
 
@@ -54,6 +58,7 @@ class _AudioPopoverContentState extends State<_AudioPopoverContent> {
           ? state.volumeBoost.clamp(1.0, 2.0).toDouble()
           : 1.0;
       final audioDelay = session.timing.audioDelay;
+      final equalizer = session.equalizerSettings;
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -110,6 +115,44 @@ class _AudioPopoverContentState extends State<_AudioPopoverContent> {
               onPlus: () => unawaited(session.volumeBoost(boost + .1)),
               onReset: () => unawaited(session.volumeBoost(1)),
             ),
+            _PopoverExpandableRow(
+              key: const ValueKey('ios-player-audio-equalizer-toggle'),
+              title: '均衡器',
+              trailing: equalizer.enabled ? equalizer.preset.displayName : '关闭',
+              expanded: _equalizerOpen,
+              onTap: () => setState(() => _equalizerOpen = !_equalizerOpen),
+            ),
+            if (_equalizerOpen) ...[
+              IosPopoverRow(
+                key: const ValueKey('ios-player-audio-equalizer-enable'),
+                title: equalizer.enabled ? '关闭均衡器' : '启用均衡器',
+                selected: equalizer.enabled,
+                onTap: () => unawaited(
+                  session.updateEqualizerSettings(enabled: !equalizer.enabled),
+                ),
+              ),
+              for (final preset in VideoEqualizerPreset.values)
+                IosPopoverRow(
+                  key: ValueKey('ios-player-audio-equalizer-${preset.name}'),
+                  title: preset.displayName,
+                  subtitle: preset == VideoEqualizerPreset.flat
+                      ? '不改变音色'
+                      : preset.gainsDB
+                            .map(
+                              (gain) => gain > 0
+                                  ? '+${gain.toInt()}'
+                                  : '${gain.toInt()}',
+                            )
+                            .join(' / '),
+                  selected: equalizer.enabled && equalizer.preset == preset,
+                  onTap: () => unawaited(
+                    session.updateEqualizerSettings(
+                      enabled: true,
+                      preset: preset,
+                    ),
+                  ),
+                ),
+            ],
           ],
         ],
       );
@@ -497,6 +540,15 @@ class _SubtitlesPopoverContentState extends State<_SubtitlesPopoverContent> {
               ),
               onReset: () => unawaited(session.subtitlePosition(100)),
             ),
+            IosPopoverRow(
+              key: const ValueKey('ios-player-subtitle-style'),
+              title: '字幕样式',
+              subtitle: session.subtitleStyle.fontName ?? '字体、颜色与描边',
+              selected: false,
+              onTap: () => unawaited(
+                showIosSubtitleStyleSheet(context: context, session: session),
+              ),
+            ),
           ],
           if (state.subtitles.isEmpty && session.loading)
             const IosPopoverHint('正在读取字幕…'),
@@ -518,18 +570,20 @@ class _SubtitlesPopoverContentState extends State<_SubtitlesPopoverContent> {
   );
 }
 
-Future<void> showIosSettingsPopover({
+enum IosSettingsPopoverAction { screenshot }
+
+Future<IosSettingsPopoverAction?> showIosSettingsPopover({
   required BuildContext context,
   required GlobalKey anchorKey,
   required PlaybackSession session,
-}) => showIosAnchoredPopover(
+}) => showIosAnchoredPopover<IosSettingsPopoverAction>(
   context: context,
   anchorKey: anchorKey,
   title: '更多设置',
   popoverKey: const ValueKey('ios-player-popover-settings'),
   placement: IosPopoverPlacement.above,
   maxWidth: 284,
-  maxHeight: 400,
+  maxHeight: 430,
   builder: (_) => _SettingsPopoverContent(session: session),
 );
 
@@ -551,9 +605,15 @@ class _SettingsPopoverContentState extends State<_SettingsPopoverContent> {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: session,
+    animation: Listenable.merge([session, session.precision]),
     builder: (context, _) {
       final qualities = session.qualityOptions;
+      final loop = session.precision.value.loop;
+      final loopSubtitle = loop.hasRange
+          ? '已启用 · 点按重新设置'
+          : loop.start == null
+          ? '点按设置 A 点'
+          : '已设 A 点 · 点按设置 B 点';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -576,6 +636,52 @@ class _SettingsPopoverContentState extends State<_SettingsPopoverContent> {
                   onTap: () => unawaited(session.selectQuality(option)),
                 ),
           ],
+          IosPopoverRow(
+            key: const ValueKey('ios-player-settings-ab-loop'),
+            title: 'A-B 循环',
+            subtitle: loopSubtitle,
+            selected: loop.hasRange,
+            onTap: () => unawaited(session.cycleABLoop()),
+          ),
+          if (loop.start != null || loop.end != null)
+            IosPopoverRow(
+              key: const ValueKey('ios-player-settings-ab-clear'),
+              title: '清除 A-B 循环',
+              subtitle: '取消当前区间循环',
+              selected: false,
+              onTap: () => unawaited(session.clearABLoop()),
+            ),
+          IosPopoverRow(
+            key: const ValueKey('ios-player-settings-frame-back'),
+            title: '上一帧',
+            subtitle: '逐帧后退',
+            selected: false,
+            onTap: () => unawaited(session.stepFrame(backward: true)),
+          ),
+          IosPopoverRow(
+            key: const ValueKey('ios-player-settings-frame-forward'),
+            title: '下一帧',
+            subtitle: '逐帧前进',
+            selected: false,
+            onTap: () => unawaited(session.stepFrame()),
+          ),
+          IosPopoverRow(
+            key: const ValueKey('ios-player-settings-info'),
+            title: '播放信息',
+            subtitle: '条目、画质、轨道与画面',
+            selected: false,
+            onTap: () => unawaited(
+              showIosPlaybackInfoSheet(context: context, session: session),
+            ),
+          ),
+          IosPopoverRow(
+            key: const ValueKey('ios-player-settings-screenshot'),
+            title: '截图',
+            subtitle: '保存当前画面到相册',
+            selected: false,
+            onTap: () =>
+                Navigator.of(context).pop(IosSettingsPopoverAction.screenshot),
+          ),
           _PopoverExpandableRow(
             key: const ValueKey('ios-player-settings-stats'),
             title: '播放统计',

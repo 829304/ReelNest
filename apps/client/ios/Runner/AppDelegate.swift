@@ -1,5 +1,6 @@
 import AVFoundation
 import Flutter
+import Photos
 import UIKit
 
 @main
@@ -9,6 +10,7 @@ import UIKit
   private var subtitleFontsChannel: FlutterMethodChannel?
   private var shareChannel: FlutterMethodChannel?
   private var externalLinksChannel: FlutterMethodChannel?
+  private var screenshotsChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -96,6 +98,49 @@ import UIKit
       }
     }
     playbackAudioChannel = audio
+    let session = AVAudioSession.sharedInstance()
+    NotificationCenter.default.addObserver(
+      forName: AVAudioSession.interruptionNotification,
+      object: session,
+      queue: .main
+    ) { [weak self] notification in
+      guard
+        let rawType =
+          (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
+        let type = AVAudioSession.InterruptionType(rawValue: rawType)
+      else { return }
+      let rawOptions =
+        (notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
+      let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
+        .contains(.shouldResume)
+      self?.playbackAudioChannel?.invokeMethod(
+        "interruption",
+        arguments: ["began": type == .began, "shouldResume": shouldResume]
+      )
+    }
+    NotificationCenter.default.addObserver(
+      forName: AVAudioSession.routeChangeNotification,
+      object: session,
+      queue: .main
+    ) { [weak self] notification in
+      guard
+        let rawReason =
+          (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue,
+        let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
+        reason == .oldDeviceUnavailable
+      else { return }
+      self?.playbackAudioChannel?.invokeMethod(
+        "routeChange",
+        arguments: ["reason": "oldDeviceUnavailable"]
+      )
+    }
+    NotificationCenter.default.addObserver(
+      forName: AVAudioSession.mediaServicesWereResetNotification,
+      object: session,
+      queue: .main
+    ) { [weak self] _ in
+      self?.playbackAudioChannel?.invokeMethod("mediaServicesReset", arguments: nil)
+    }
 
     let fonts = FlutterMethodChannel(
       name: "reelnest/subtitle_fonts",
@@ -164,6 +209,62 @@ import UIKit
       }
     }
     shareChannel = share
+
+    let screenshots = FlutterMethodChannel(
+      name: "reelnest/screenshots",
+      binaryMessenger: messenger
+    )
+    screenshots.setMethodCallHandler { call, result in
+      guard call.method == "saveToPhotos" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard
+        let typed = call.arguments as? FlutterStandardTypedData,
+        let image = UIImage(data: typed.data)
+      else {
+        result(
+          FlutterError(
+            code: "invalid_argument",
+            message: "Expected valid PNG image data",
+            details: nil
+          )
+        )
+        return
+      }
+      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+          DispatchQueue.main.async {
+            result(
+              FlutterError(
+                code: "permission",
+                message: "Photo library add permission denied",
+                details: nil
+              )
+            )
+          }
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          PHAssetChangeRequest.creationRequestForAsset(from: image)
+        }) { success, _ in
+          DispatchQueue.main.async {
+            if success {
+              result(true)
+            } else {
+              result(
+                FlutterError(
+                  code: "save_failed",
+                  message: "Unable to save screenshot",
+                  details: nil
+                )
+              )
+            }
+          }
+        }
+      }
+    }
+    screenshotsChannel = screenshots
 
     let links = FlutterMethodChannel(
       name: "reelnest/external_links",

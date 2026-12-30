@@ -10,6 +10,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
+import 'package:reelnest/features/playback/domain/playback_media_source.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/online_subtitle_service.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
@@ -73,10 +74,11 @@ class _PreviewCoordinator implements IosPlaybackCoordinator {
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
     Duration? startAt,
+    PlaybackMediaSourceSelection? source,
   }) async {
     _listenable.value = _session;
     _session.waitForSurface = waitForSurface;
-    await _session.open(identity, at: startAt);
+    await _session.open(identity, at: startAt, source: source);
     return _session;
   }
 

@@ -448,13 +448,62 @@ class PlexClient implements RemoteMediaClient {
     mediaSourceId: mediaSourceId,
   );
 
+  static const _publicArtworkHosts = {
+    'metadata-static.plex.tv',
+    'image.tmdb.org',
+    'image.themoviedb.org',
+    'assets.fanart.tv',
+    'artworks.thetvdb.com',
+  };
+
+  static const _authQueryKeys = {'x-plex-token', 'api_key', 'apikey', 'token'};
+
   @override
   Future<Uint8List?> logo(
     EmbySession session,
     String itemId, {
     int? maxWidth,
     ScanCancellation? cancellation,
-  }) async => null;
+  }) async {
+    final node = await _metadata(session, itemId, cancellation);
+    final raw = plexLogoPath(node);
+    if (raw == null) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment ||
+        uri.pathSegments.any((s) => s == '..' || s.contains('\\'))) {
+      return null;
+    }
+    final query = {
+      for (final entry in uri.queryParameters.entries)
+        if (!_authQueryKeys.contains(entry.key.toLowerCase()))
+          entry.key: entry.value,
+    };
+    if (!uri.hasScheme || uri.origin == session.server.origin) {
+      return _bytes(
+        session.server,
+        uri.path,
+        session.token,
+        query: query,
+        maxBytes: maxArtworkBytes,
+        cancellation: cancellation,
+      );
+    }
+    if (uri.scheme != 'https' ||
+        !_publicArtworkHosts.contains(uri.host.toLowerCase())) {
+      return null;
+    }
+    return _bytes(
+      uri.replace(path: '', query: ''),
+      uri.path,
+      '',
+      query: query,
+      publicArtwork: true,
+      maxBytes: maxArtworkBytes,
+      cancellation: cancellation,
+    );
+  }
 
   @override
   Future<List<EmbyRemoteImage>> remoteImages(
@@ -464,18 +513,114 @@ class PlexClient implements RemoteMediaClient {
   }) async => const [];
 
   @override
+  Future<List<String>> resumeItemIds(
+    EmbySession session, {
+    String? parentId,
+    int limit = 20,
+    ScanCancellation? cancellation,
+  }) async => const [];
+
+  @override
   Future<List<EmbySeason>> seasons(
     EmbySession session,
     String seriesId, {
     ScanCancellation? cancellation,
-  }) async => const [];
+  }) async {
+    final root = await _xml(
+      session.server,
+      '/library/metadata/${_id(seriesId)}/children',
+      session.token,
+      cancellation: cancellation,
+    );
+    final result = <EmbySeason>[];
+    for (final node in root.childElements) {
+      final type = plexText(node, 'type');
+      if (type != null && type != 'season') continue;
+      final id = plexText(node, 'ratingKey');
+      final name = plexText(node, 'title');
+      if (id == null || name == null) continue;
+      result.add(
+        EmbySeason(
+          id: id,
+          name: name,
+          indexNumber: int.tryParse(plexText(node, 'index') ?? ''),
+          overview: plexText(node, 'summary'),
+          hasPoster: plexText(node, 'thumb') != null,
+          hasBackdrop: plexText(node, 'art') != null,
+        ),
+      );
+    }
+    result.sort((a, b) {
+      final left = a.indexNumber ?? 1 << 30;
+      final right = b.indexNumber ?? 1 << 30;
+      return left.compareTo(right);
+    });
+    return List.unmodifiable(result);
+  }
 
   @override
   Future<List<EmbySimilarItem>> similar(
     EmbySession session,
     String itemId, {
     ScanCancellation? cancellation,
-  }) async => const [];
+  }) async {
+    final root = await _xml(
+      session.server,
+      '/library/metadata/${_id(itemId)}/related',
+      session.token,
+      cancellation: cancellation,
+    );
+    final result = <EmbySimilarItem>[];
+    final seen = <String>{itemId};
+    for (final node in root.descendantElements.where(
+      (node) => node.name.local == 'Video' || node.name.local == 'Directory',
+    )) {
+      final id = plexText(node, 'ratingKey');
+      final name = plexText(node, 'title');
+      final type = plexText(node, 'type')?.toLowerCase();
+      if (id == null ||
+          name == null ||
+          (type != 'movie' && type != 'show') ||
+          !seen.add(id)) {
+        continue;
+      }
+      final rating =
+          _plexRating(plexText(node, 'audienceRating')) ??
+          _plexRating(plexText(node, 'rating'));
+      final poster = plexArtworkReference(
+        plexText(node, 'thumb'),
+        session.server,
+      );
+      final backdrop = plexArtworkReference(
+        plexText(node, 'art'),
+        session.server,
+      );
+      try {
+        result.add(
+          EmbySimilarItem.fromServer({
+            'Id': id,
+            'Name': name,
+            'Type': type == 'show' ? 'Series' : 'Movie',
+            'ProductionYear': plexInt(node, 'year'),
+            'CommunityRating': rating,
+            'ImageTags': {'Primary': ?poster},
+            'BackdropImageTags': [?backdrop],
+          }),
+        );
+      } on FormatException {
+        continue;
+      }
+      if (result.length >= 12) break;
+    }
+    return List.unmodifiable(result);
+  }
+
+  static double? _plexRating(String? value) {
+    final rating = double.tryParse(value ?? '');
+    return rating != null && rating.isFinite && rating > 0 && rating <= 10
+        ? rating
+        : null;
+  }
 
   @override
   Future<List<EmbySubtitle>> subtitles(

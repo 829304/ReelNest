@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../features/sources/application/emby_providers.dart';
 import '../features/sources/application/automatic_scan_providers.dart';
+import '../features/sources/application/source_providers.dart';
 import '../features/metadata/application/automatic_tmdb_providers.dart';
 
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -80,7 +81,11 @@ class _ReelNestAppState extends ConsumerState<ReelNestApp>
     releaseWindowsTextInputOnFocusLoss(state);
     if (state == AppLifecycleState.hidden) _releaseSearchCaches();
     if (state == AppLifecycleState.resumed) {
-      if (!usesIosInterface) ref.read(embyOfflineProvider).request();
+      if (!usesIosInterface) {
+        ref.read(embyOfflineProvider).request();
+      } else {
+        ref.invalidate(sourceReachabilityProvider);
+      }
       if (widget.enableOnboarding) {
         ref.read(traktProvider.notifier).requestDrain();
       }
@@ -213,6 +218,7 @@ class _IosPipLayer extends ConsumerWidget {
           title: pip.request.title,
           subtitle: pip.request.subtitle,
           remoteMedia: pip.request.remoteMedia,
+          source: pip.request.source,
         );
         unawaited(router.push('/player', extra: request));
       },

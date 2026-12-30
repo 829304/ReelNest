@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/api/emby/emby_quality.dart';
@@ -15,14 +16,23 @@ import 'package:reelnest/features/playback/data/online_subtitle_payload.dart';
 import 'package:reelnest/features/playback/data/online_subtitle_service.dart';
 import 'package:reelnest/features/playback/data/playback_marker_repository.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
+import 'package:reelnest/features/playback/data/video_screenshot_store.dart';
 import 'package:reelnest/features/playback/data/player_preferences_repository.dart';
 import 'package:reelnest/features/playback/domain/online_subtitle.dart';
 import 'package:reelnest/features/playback/domain/playback_marker.dart';
+import 'package:reelnest/features/playback/domain/playback_media_source.dart';
 import 'package:reelnest/features/playback/domain/video_display_settings.dart';
+import 'package:reelnest/features/playback/domain/video_equalizer_settings.dart';
 import 'package:reelnest/features/playback/domain/video_queue.dart';
+import 'package:reelnest/features/playback/domain/video_screenshot.dart';
+import 'package:reelnest/features/playback/domain/video_subtitle_settings.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_pip_overlay.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_player_page.dart';
 import 'package:reelnest/features/playback/presentation/ios/ios_player_panels.dart';
+import 'package:reelnest/features/playback/presentation/ios/ios_screenshot_sheet.dart';
+import 'package:reelnest/platform/ios_screenshot_saver.dart';
+import 'package:reelnest/player/video_equalizer_engine.dart';
+import 'package:reelnest/player/video_screenshot_engine.dart';
 import 'package:reelnest/player/video_display_settings_engine.dart';
 import 'package:reelnest/player/video_playback_stats.dart';
 import 'package:reelnest/player/video_timeline.dart';
@@ -34,6 +44,10 @@ import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 import 'support/fake_online_subtitle_settings.dart';
 import 'support/fake_video_engine.dart';
 import 'support/test_database.dart';
+
+final _testPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+);
 
 class _TestOnlineSubtitleService extends OnlineSubtitleService {
   List<OnlineSubtitleResult> results = const [];
@@ -67,10 +81,29 @@ class _TestOnlineSubtitleService extends OnlineSubtitleService {
 }
 
 class _StatsVideoEngine extends FakeVideoEngine
-    implements VideoStatsEngine, VideoDisplayEngine {
+    implements
+        VideoStatsEngine,
+        VideoDisplayEngine,
+        VideoEqualizerEngine,
+        VideoScreenshotEngine {
   @override
   VideoDisplaySettings displaySettings = const VideoDisplaySettings();
   final List<VideoDisplaySettings> displayHistory = [];
+  @override
+  VideoEqualizerSettings equalizerSettings = const VideoEqualizerSettings();
+  final screenshotModes = <VideoScreenshotMode>[];
+
+  @override
+  Future<void> setEqualizerSettings(VideoEqualizerSettings value) async {
+    if (failControl) throw StateError('equalizer command failed');
+    equalizerSettings = value;
+  }
+
+  @override
+  Future<Uint8List> captureCurrentFrame(VideoScreenshotMode mode) async {
+    screenshotModes.add(mode);
+    return _testPng;
+  }
 
   @override
   Future<void> setDisplaySettings(VideoDisplaySettings value) async {
@@ -115,6 +148,7 @@ class _TestPlaybackSession extends PlaybackSession {
     super.onlineSubtitleService,
     super.queueResolver,
     super.persistPlaybackAdjustments,
+    super.screenshotStore,
   });
 
   List<EmbyVideoQuality> qualityOverride = const [];
@@ -155,6 +189,7 @@ class _FakeCoordinator implements IosPlaybackCoordinator {
   Object? openError;
   bool failSave = false;
   bool discardUsed = false;
+  PlaybackMediaSourceSelection? lastSource;
 
   @override
   PlaybackSession? get session => _sessionListenable.value;
@@ -174,15 +209,17 @@ class _FakeCoordinator implements IosPlaybackCoordinator {
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
     Duration? startAt,
+    PlaybackMediaSourceSelection? source,
   }) async {
     openCalls++;
+    lastSource = source;
     final gate = openGate;
     if (gate != null) await gate.future;
     final failure = openError;
     if (failure != null) throw failure;
     _sessionListenable.value = _session;
     _session.waitForSurface = waitForSurface;
-    await _session.open(identity, at: startAt);
+    await _session.open(identity, at: startAt, source: source);
     return _session;
   }
 
@@ -199,6 +236,19 @@ class _FakeCoordinator implements IosPlaybackCoordinator {
   Future<void> dispose() async {
     await _checkpoints.close();
     _sessionListenable.dispose();
+  }
+}
+
+class _FakeScreenshotSaver implements IosScreenshotSaver {
+  final saved = <Uint8List>[];
+  bool fail = false;
+
+  @override
+  Future<void> saveToPhotos(Uint8List png) async {
+    if (fail) {
+      throw const IosScreenshotFailure('无法保存到相册，请在系统设置中允许 ReelNest 添加照片。');
+    }
+    saved.add(png);
   }
 }
 
@@ -291,6 +341,9 @@ void main() {
       ),
       onlineSubtitleService: subtitleService,
       persistPlaybackAdjustments: false,
+      screenshotStore: VideoScreenshotStore(
+        directory: () async => Directory(p.join(sandbox.path, 'shots')),
+      ),
       onCheckpoint: (id) => created.emitCheckpoint(id),
       queueResolver: (selected) async =>
           queueOverride ?? VideoQueue(sequence: [selected], items: [selected]),
@@ -337,7 +390,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  Widget hostPage({IosPlaybackRequest? request, Widget? home}) {
+  Widget hostPage({
+    IosPlaybackRequest? request,
+    Widget? home,
+    List<Override> overrides = const [],
+  }) {
     final page = IosPlayerPage(
       request:
           request ??
@@ -345,7 +402,10 @@ void main() {
       backend: coordinator,
     );
     return ProviderScope(
-      overrides: [sourceRepositoryProvider.overrideWithValue(sources)],
+      overrides: [
+        sourceRepositoryProvider.overrideWithValue(sources),
+        ...overrides,
+      ],
       child: CupertinoApp(home: home ?? page),
     );
   }
@@ -426,6 +486,7 @@ void main() {
     required String requestTitle,
     required String expectedLabel,
     required String expectedDetail,
+    required String expectedPreviousDetail,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(393, 852);
@@ -508,8 +569,28 @@ void main() {
     expect(engines[1].openedPath, endsWith('Film2.mkv'));
     expect(engines[1].clock.playing, isTrue);
     expect(find.byKey(const ValueKey('ios-player-next')), findsNothing);
+    expect(find.byKey(const ValueKey('ios-player-previous')), findsOneWidget);
     expect(find.text(expectedLabel), findsOneWidget);
     expect(find.text(expectedDetail), findsOneWidget);
+
+    await ensureControls(tester);
+    await tester.tap(find.byKey(const ValueKey('ios-player-previous')));
+    await tester.pump();
+    await waitUntil(
+      tester,
+      () =>
+          engines.length == 3 &&
+          session.item?.identity == film &&
+          !session.loading &&
+          session.error == null,
+      reason: 'Previous queue item did not open',
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('ios-player-previous')), findsNothing);
+    expect(find.byKey(const ValueKey('ios-player-next')), findsOneWidget);
+    expect(find.text(expectedLabel.replaceFirst('下', '上')), findsOneWidget);
+    expect(find.text(expectedPreviousDetail), findsOneWidget);
     await ensureControls(tester);
     await tester.tap(find.byKey(const ValueKey('ios-player-back')));
     await tester.pump();
@@ -531,6 +612,7 @@ void main() {
       requestTitle: '测试剧集',
       expectedLabel: '下一集',
       expectedDetail: 'S01E02',
+      expectedPreviousDetail: 'S01E01',
     ),
   );
 
@@ -544,6 +626,7 @@ void main() {
       requestTitle: '测试电影',
       expectedLabel: '下一部',
       expectedDetail: 'CD2',
+      expectedPreviousDetail: 'CD1',
     ),
   );
 
@@ -1275,6 +1358,67 @@ void main() {
       await tester.tap(positionReset);
       await tester.pump();
       await waitUntil(tester, () => session.timing.subtitlePosition == 100);
+      final styleRow = find.byKey(const ValueKey('ios-player-subtitle-style'));
+      await tester.ensureVisible(styleRow);
+      await tester.pump();
+      await tester.tap(styleRow);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-subtitle-style-sheet')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-subtitle-style-color-yellow')),
+      );
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () =>
+            engine.subtitleStyle.colorPreset == VideoSubtitleColorPreset.yellow,
+      );
+      final styleBold = find.byKey(const ValueKey('ios-subtitle-style-bold'));
+      await tester.ensureVisible(styleBold);
+      await tester.pump();
+      await tester.tap(styleBold);
+      await tester.pump();
+      await waitUntil(tester, () => engine.subtitleStyle.bold);
+      final borderPlus = find.byKey(
+        const ValueKey('ios-subtitle-style-border-plus'),
+      );
+      await tester.ensureVisible(borderPlus);
+      await tester.pump();
+      await tester.tap(borderPlus);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => (engine.subtitleStyle.borderSize - 3.5).abs() < .001,
+      );
+      final backgroundPlus = find.byKey(
+        const ValueKey('ios-subtitle-style-background-plus'),
+      );
+      await tester.ensureVisible(backgroundPlus);
+      await tester.pump();
+      await tester.tap(backgroundPlus);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => (engine.subtitleStyle.backgroundOpacity - .05).abs() < .001,
+      );
+      final styleReset = find.byKey(const ValueKey('ios-subtitle-style-reset'));
+      await tester.ensureVisible(styleReset);
+      await tester.pump();
+      await tester.tap(styleReset);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => engine.subtitleStyle == VideoSubtitleStyle.standard,
+      );
+      await tester.tapAt(const Offset(20, 40));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-subtitle-style-sheet')),
+        findsNothing,
+      );
       await dismissPopover();
       expect(subtitlesPopover, findsNothing);
       // Player timing and audio changes are session-only on iOS.
@@ -1306,6 +1450,53 @@ void main() {
         find.byKey(const ValueKey('ios-player-quality-1080-5800000')),
         findsNothing,
       );
+      expect(
+        find.byKey(const ValueKey('ios-player-settings-info')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-player-settings-info')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-playback-info-sheet')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-playback-info-title')),
+        findsOneWidget,
+      );
+      await tester.tapAt(const Offset(20, 40));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-playback-info-sheet')),
+        findsNothing,
+      );
+      final abLoop = find.byKey(const ValueKey('ios-player-settings-ab-loop'));
+      await tester.ensureVisible(abLoop);
+      await tester.pump();
+      await tester.tap(abLoop);
+      await tester.pump();
+      await waitUntil(tester, () => engine.abStart != null);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('ios-player-settings-ab-clear')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ios-player-settings-ab-clear')),
+      );
+      await tester.pump();
+      await waitUntil(tester, () => engine.abStart == null);
+      final frameForward = find.byKey(
+        const ValueKey('ios-player-settings-frame-forward'),
+      );
+      await tester.ensureVisible(frameForward);
+      await tester.pump();
+      await tester.tap(frameForward);
+      await tester.pump();
+      await waitUntil(tester, () => engine.frameSteps.contains(false));
+      engine.emit(playing: true);
+      await tester.pump();
+      await waitUntil(tester, () => session.clock.playing);
       await tester.tap(
         find.byKey(const ValueKey('ios-player-settings-quality')),
       );
@@ -2186,6 +2377,158 @@ void main() {
       await tester.tapAt(const Offset(8, 250));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 220));
+      await closeViaBack(tester);
+      await cleanup(tester);
+    },
+  );
+
+  testWidgets(
+    'iOS player saves screenshots to photos and adjusts the video equalizer',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final saver = _FakeScreenshotSaver();
+      await tester.pumpWidget(
+        hostPage(
+          overrides: [iosScreenshotSaverProvider.overrideWithValue(saver)],
+        ),
+      );
+      await waitUntil(
+        tester,
+        () =>
+            session.engine != null &&
+            !session.loading &&
+            find
+                .byKey(const ValueKey('ios-player-surface'))
+                .evaluate()
+                .isNotEmpty,
+      );
+      engine.emit(position: const Duration(seconds: 12), playing: true);
+      await tester.pump();
+      await waitUntil(tester, () => session.clock.playing);
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      final screenshotRow = find.byKey(
+        const ValueKey('ios-player-settings-screenshot'),
+      );
+      await tester.ensureVisible(screenshotRow);
+      await tester.pump();
+      await tester.tap(screenshotRow);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('ios-screenshot-sheet')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ios-screenshot-mode-subtitles')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-screenshot-mode-video')));
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () => session.screenshotMode == VideoScreenshotMode.video,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-screenshot-capture')));
+      await waitUntil(
+        tester,
+        () => saver.saved.isNotEmpty,
+        reason: 'Screenshot should be delivered to the photo saver',
+      );
+      await waitUntil(
+        tester,
+        () => find.text('截图已保存到相册').evaluate().isNotEmpty,
+        reason: 'Screenshot sheet should close and show the saved HUD',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ios-screenshot-sheet')), findsNothing);
+      expect(find.text('截图已保存到相册'), findsOneWidget);
+      expect(listEquals(saver.saved.single, _testPng), isTrue);
+      expect(engine.screenshotModes.last, VideoScreenshotMode.video);
+      await tester.runAsync(() async {
+        final shots = Directory(p.join(sandbox.path, 'shots'));
+        if (await shots.exists()) {
+          expect(await shots.list().length, 0);
+        }
+        // Player screenshot mode is session-only on iOS.
+        expect(
+          await PlayerPreferencesRepository(sources.database).screenshotMode,
+          VideoScreenshotMode.subtitles,
+        );
+      });
+
+      // A failed photo save keeps the sheet open with a safe error message.
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.ensureVisible(screenshotRow);
+      await tester.pump();
+      await tester.tap(screenshotRow);
+      await tester.pumpAndSettle();
+      saver.fail = true;
+      await tester.tap(find.byKey(const ValueKey('ios-screenshot-capture')));
+      await waitUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey('ios-screenshot-error'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.textContaining('无法保存到相册'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ios-screenshot-sheet')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('ios-screenshot-cancel')));
+      await tester.pumpAndSettle();
+
+      // Equalizer presets are available from the audio popover.
+      await ensureControls(tester);
+      await tester.tap(find.byKey(const ValueKey('ios-player-audio')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      final audioSettings = find.byKey(
+        const ValueKey('ios-player-audio-settings-toggle'),
+      );
+      await tester.ensureVisible(audioSettings);
+      await tester.pump();
+      await tester.tap(audioSettings);
+      await tester.pump();
+      final equalizerToggle = find.byKey(
+        const ValueKey('ios-player-audio-equalizer-toggle'),
+      );
+      await tester.ensureVisible(equalizerToggle);
+      await tester.pump();
+      await tester.tap(equalizerToggle);
+      await tester.pump();
+      final rock = find.byKey(
+        const ValueKey('ios-player-audio-equalizer-rock'),
+      );
+      await tester.ensureVisible(rock);
+      await tester.pump();
+      await tester.tap(rock);
+      await tester.pump();
+      await waitUntil(
+        tester,
+        () =>
+            engine.equalizerSettings.enabled &&
+            engine.equalizerSettings.preset == VideoEqualizerPreset.rock,
+      );
+      expect(session.equalizerSettings.preset, VideoEqualizerPreset.rock);
+      await tester.runAsync(() async {
+        expect(
+          await PlayerPreferencesRepository(sources.database).equalizerSettings,
+          const VideoEqualizerSettings(),
+        );
+      });
+      await tester.tapAt(const Offset(8, 250));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
       await closeViaBack(tester);
       await cleanup(tester);
     },

@@ -9,6 +9,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ReelNest 需要连接你指定的局域网媒体服务器，读取媒体库。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>ReelNest 需要将播放器截图保存到你的照片图库。</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

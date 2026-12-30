@@ -558,6 +558,22 @@ class EmbyConnectionRepository {
     );
   }
 
+  Future<List<String>> resumeItemIds(
+    String id, {
+    String? parentId,
+    int limit = 20,
+    ScanCancellation? cancellation,
+  }) => _foreground(
+    id,
+    (api, session) => api.resumeItemIds(
+      session,
+      parentId: parentId,
+      limit: limit,
+      cancellation: cancellation,
+    ),
+    cancellation: cancellation,
+  );
+
   Future<List<EmbySeason>> seasons(
     IndexedMedia item, {
     ScanCancellation? cancellation,

@@ -112,6 +112,23 @@ final iosSeriesResumeProvider = FutureProvider.autoDispose
         final seasons = await repository.seasons(series);
         if (seasons.isEmpty) return null;
         final playback = PlaybackRepository(repository.database);
+        var resumeIds = const <String>[];
+        final remote = (await repository.media(series)).remote;
+        if (remote != null && remote.externalId.isNotEmpty) {
+          try {
+            resumeIds = await ref
+                .read(embyConnectionProvider)
+                .resumeItemIds(
+                  series.sourceId,
+                  parentId: remote.externalId,
+                  limit: 20,
+                );
+          } catch (_) {
+            // Server Resume order is optional; retain the local heuristic.
+          }
+        }
+        IndexedMedia? serverResume;
+        int? serverRank;
         IndexedMedia? best;
         DateTime? bestAt;
         var bestPosition = -1;
@@ -135,6 +152,16 @@ final iosSeriesResumeProvider = FutureProvider.autoDispose
           );
           for (final episode in episodes) {
             final record = records[episode.identity];
+            final externalId = episode.remote?.externalId;
+            if (externalId != null &&
+                !(record?.watched ?? false) &&
+                resumeIds.contains(externalId)) {
+              final rank = resumeIds.indexOf(externalId);
+              if (serverRank == null || rank < serverRank) {
+                serverRank = rank;
+                serverResume = episode;
+              }
+            }
             if (record == null ||
                 record.watched ||
                 record.position <= Duration.zero) {
@@ -163,7 +190,7 @@ final iosSeriesResumeProvider = FutureProvider.autoDispose
             }
           }
         }
-        return best;
+        return serverResume ?? best;
       } catch (_) {
         return null;
       }
@@ -305,6 +332,30 @@ final iosClearHistoryBatchProvider = Provider<IosBatchClearHistory>((ref) {
         cancellation: cancellation,
         onProgress: onProgress,
       );
+});
+
+typedef IosWatchlistBatch = Future<void> Function(
+  Iterable<MediaIdentity> ids,
+  bool value,
+);
+
+/// Batch/local watchlist mutation used by the iOS library selection bar and
+/// quick actions. Uses the shared repository validation and notification path.
+final iosWatchlistBatchProvider = Provider<IosWatchlistBatch>((ref) {
+  return (ids, value) =>
+      ref.read(embyLibraryRepositoryProvider).setWatchlistMany(ids, value);
+});
+
+typedef IosRemoveFromLibraryBatch = Future<int> Function(
+  Iterable<MediaIdentity> ids,
+);
+
+/// Removes selected entries from the local remote index (never from the server).
+final iosRemoveFromLibraryBatchProvider = Provider<IosRemoveFromLibraryBatch>((
+  ref,
+) {
+  return (ids) =>
+      ref.read(embyLibraryRepositoryProvider).removeFromLibrary(ids);
 });
 
 /// Local personal rating (1-5 stars, null clears) for remote entries, matching

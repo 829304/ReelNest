@@ -50,6 +50,43 @@ class RemoteMediaMetadata {
   final String? videoCodec, audioCodec, resolution;
   final int? bitrate;
   final bool supportsQualitySelection;
+
+  /// Overrides only the selected media version while keeping the same item
+  /// identity, progress and server metadata.
+  RemoteMediaMetadata withMediaSource({
+    String? mediaSourceId,
+    String? container,
+    String? resolution,
+    String? videoCodec,
+    String? audioCodec,
+    int? bitrate,
+  }) => RemoteMediaMetadata(
+    externalId: externalId,
+    libraryId: libraryId,
+    libraryName: libraryName,
+    collectionType: collectionType,
+    durationMs: durationMs,
+    positionMs: positionMs,
+    playedPercentage: playedPercentage,
+    watched: watched,
+    favorite: favorite,
+    rating: rating,
+    initialUserRating: initialUserRating,
+    artist: artist,
+    album: album,
+    trackNumber: trackNumber,
+    genres: genres,
+    mediaSourceId: mediaSourceId ?? this.mediaSourceId,
+    container: container ?? this.container,
+    lastPlayedAt: lastPlayedAt,
+    videoCodec: videoCodec ?? this.videoCodec,
+    audioCodec: audioCodec ?? this.audioCodec,
+    resolution: resolution ?? this.resolution,
+    bitrate: bitrate ?? this.bitrate,
+    supportsQualitySelection: supportsQualitySelection,
+    tmdbId: tmdbId,
+  );
+
   Map<String, dynamic> toJson() => {
     'externalId': externalId,
     if (tmdbId != null) 'tmdbId': tmdbId,

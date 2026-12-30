@@ -533,6 +533,7 @@ class IosHomePosterCard extends StatelessWidget {
     this.selectionMode = false,
     this.selected = false,
     this.onLongPress,
+    this.onMore,
     super.key,
   });
 
@@ -542,6 +543,7 @@ class IosHomePosterCard extends StatelessWidget {
   final bool selectionMode;
   final bool selected;
   final VoidCallback? onLongPress;
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -615,10 +617,41 @@ class IosHomePosterCard extends StatelessWidget {
                         if (rating != null && rating > 0)
                           Positioned(
                             top: 8,
-                            right: 8,
+                            right: onMore != null && !selectionMode ? 40 : 8,
                             child: _IosImageBadge(
                               label: '★ ${rating.toStringAsFixed(1)}',
                               color: const Color(0xFFF2C36B),
+                            ),
+                          ),
+                        if (onMore != null && !selectionMode)
+                          Positioned(
+                            top: 6,
+                            right: 6,
+                            child: Semantics(
+                              button: true,
+                              label: '${item.title} 更多操作',
+                              child: CupertinoButton(
+                                key: ValueKey(
+                                  'ios-library-more-${item.identity.sourceId}-${item.identity.localId}',
+                                ),
+                                padding: EdgeInsets.zero,
+                                minimumSize: const Size(28, 28),
+                                onPressed: onMore,
+                                child: Container(
+                                  width: 26,
+                                  height: 26,
+                                  alignment: Alignment.center,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0x99000000),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    CupertinoIcons.ellipsis,
+                                    size: 15,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         if (watched && !selectionMode)

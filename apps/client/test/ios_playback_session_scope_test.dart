@@ -9,18 +9,30 @@ import 'package:reelnest/features/playback/data/player_preferences_repository.da
 import 'package:reelnest/features/playback/domain/playback_marker.dart';
 import 'package:reelnest/features/playback/domain/playback_options.dart';
 import 'package:reelnest/features/playback/domain/video_display_settings.dart';
+import 'package:reelnest/features/playback/domain/video_equalizer_settings.dart';
+import 'package:reelnest/features/playback/domain/video_screenshot.dart';
 import 'package:reelnest/features/playback/domain/video_queue.dart';
 import 'package:reelnest/features/playback/domain/video_subtitle_settings.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_display_settings_engine.dart';
+import 'package:reelnest/player/video_equalizer_engine.dart';
 import 'package:reelnest/sources/filesystem/file_source_adapter.dart';
 
 import 'support/fake_video_engine.dart';
 import 'support/test_database.dart';
 
-class _ScopedVideoEngine extends FakeVideoEngine implements VideoDisplayEngine {
+class _ScopedVideoEngine extends FakeVideoEngine
+    implements VideoDisplayEngine, VideoEqualizerEngine {
   @override
   VideoDisplaySettings displaySettings = const VideoDisplaySettings();
+  @override
+  VideoEqualizerSettings equalizerSettings = const VideoEqualizerSettings();
+
+  @override
+  Future<void> setEqualizerSettings(VideoEqualizerSettings value) async {
+    if (failControl) throw StateError('equalizer command failed');
+    equalizerSettings = value;
+  }
 
   @override
   Future<void> setDisplaySettings(VideoDisplaySettings value) async {
@@ -109,11 +121,19 @@ void main() {
       await session.setMarkerSkipBehavior(VideoMarkerSkipBehavior.automatic);
       await session.setLoopCurrentItem(true);
       await session.setEndAction(VideoEndAction.holdLastFrame);
+      await session.updateEqualizerSettings(
+        enabled: true,
+        preset: VideoEqualizerPreset.rock,
+      );
+      await session.setScreenshotMode(VideoScreenshotMode.video);
 
       expect(
         engine.displaySettings.aspectOverride,
         VideoAspectOverride.sixteenByNine,
       );
+      expect(engine.equalizerSettings.enabled, isTrue);
+      expect(engine.equalizerSettings.preset, VideoEqualizerPreset.rock);
+      expect(session.screenshotMode, VideoScreenshotMode.video);
       expect(
         engine.displaySettings.rotationMode,
         VideoRotationMode.clockwise90,
@@ -142,6 +162,11 @@ void main() {
       );
       expect(await preferences.loopCurrentItem, isFalse);
       expect(await preferences.endAction, VideoEndAction.nextEpisode);
+      expect(
+        await preferences.equalizerSettings,
+        const VideoEqualizerSettings(),
+      );
+      expect(await preferences.screenshotMode, VideoScreenshotMode.subtitles);
     },
   );
 
@@ -174,6 +199,13 @@ void main() {
       );
       await preferences.rememberNumber('videoDefaultSubtitleScale', 1.2);
       await preferences.rememberNumber('videoDefaultSubtitlePosition', 90);
+      await preferences.rememberEqualizerSettings(
+        const VideoEqualizerSettings(
+          enabled: true,
+          preset: VideoEqualizerPreset.vocal,
+        ),
+      );
+      await preferences.rememberScreenshotMode(VideoScreenshotMode.window);
 
       final session = createSession(persist: false);
       var sessionDisposed = false;
@@ -196,6 +228,9 @@ void main() {
         engine.displaySettings.aspectOverride,
         VideoAspectOverride.sixteenByNine,
       );
+      expect(engine.equalizerSettings.enabled, isTrue);
+      expect(engine.equalizerSettings.preset, VideoEqualizerPreset.vocal);
+      expect(session.screenshotMode, VideoScreenshotMode.window);
 
       await session.close(discardProgress: true);
       session.dispose();
@@ -212,8 +247,15 @@ void main() {
         (current) => current.copyWith(cropMode: VideoCropMode.fill),
       );
       await desktop.subtitleDelay(.3);
+      await desktop.updateEqualizerSettings(preset: VideoEqualizerPreset.rock);
+      await desktop.setScreenshotMode(VideoScreenshotMode.video);
       expect((await preferences.displaySettings).cropMode, VideoCropMode.fill);
       expect((await preferences.timing).subtitleDelay, .3);
+      expect(
+        (await preferences.equalizerSettings).preset,
+        VideoEqualizerPreset.rock,
+      );
+      expect(await preferences.screenshotMode, VideoScreenshotMode.video);
     },
   );
 }

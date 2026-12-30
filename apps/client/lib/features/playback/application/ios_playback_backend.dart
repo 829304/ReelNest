@@ -16,6 +16,7 @@ import '../../sources/data/emby_cache_repository.dart';
 import '../../sources/data/emby_connection_repository.dart';
 import '../../sources/data/source_repository.dart';
 import '../../home/application/ios_movie_work.dart';
+import '../domain/playback_media_source.dart';
 import '../domain/video_queue.dart';
 import '../data/playback_repository.dart';
 import 'playback_session.dart';
@@ -37,6 +38,7 @@ abstract interface class IosPlaybackCoordinator {
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
     Duration? startAt,
+    PlaybackMediaSourceSelection? source,
   });
 
   Future<PlaybackSession?> close({bool discardProgress = false});
@@ -55,7 +57,9 @@ class IosPlaybackBackend
     this.checkpointInterval = const Duration(seconds: 5),
     this.remoteReportInterval = const Duration(seconds: 15),
     this.audioSession = const PlaybackAudioSession(),
-  });
+  }) {
+    _audioEventsSub = audioSession.events.listen(_handleAudioEvent);
+  }
 
   final SourceRepository sources;
   final PlaybackRepository records;
@@ -74,6 +78,8 @@ class IosPlaybackBackend
   bool _observing = false;
   bool _disposed = false;
   bool _audioActive = false;
+  StreamSubscription<IosPlaybackAudioEvent>? _audioEventsSub;
+  bool _interrupted = false;
 
   /// The active session, or null before the first play / after a clean close.
   @override
@@ -125,6 +131,30 @@ class IosPlaybackBackend
     created.timeline.addListener(_handleSessionChanged);
     _session.value = created;
     return created;
+  }
+
+  void _handleAudioEvent(IosPlaybackAudioEvent event) {
+    final current = _session.value;
+    if (current == null || current.isClosed) return;
+    switch (event) {
+      case IosPlaybackAudioEvent.interruptionBegan:
+        if (current.clock.playing) {
+          _interrupted = true;
+          unawaited(current.pause());
+        }
+      case IosPlaybackAudioEvent.interruptionEndedResume:
+        if (_interrupted) {
+          _interrupted = false;
+          if (!current.clock.playing) unawaited(current.toggle());
+        }
+      case IosPlaybackAudioEvent.interruptionEndedPause:
+        _interrupted = false;
+      case IosPlaybackAudioEvent.routeLost:
+        if (current.clock.playing) unawaited(current.pause());
+      case IosPlaybackAudioEvent.mediaServicesReset:
+        _interrupted = false;
+        if (current.clock.playing) unawaited(current.pause());
+    }
   }
 
   void _handleSessionChanged() => _syncAudioSession();
@@ -180,13 +210,14 @@ class IosPlaybackBackend
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
     Duration? startAt,
+    PlaybackMediaSourceSelection? source,
   }) => _queue.run(() async {
     if (_disposed) throw const SourceFailure('播放器已关闭，请重试。');
-    final source = await sources.source(
+    final mediaSourceRecord = await sources.source(
       identity.sourceId,
       includeCounts: false,
     );
-    if (!source.kind.isRemoteVideoSource) {
+    if (!mediaSourceRecord.kind.isRemoteVideoSource) {
       throw const SourceFailure('iOS 版仅支持播放远程媒体服务器视频。');
     }
     if (await sources.isVaultMedia(identity)) {
@@ -204,7 +235,7 @@ class IosPlaybackBackend
         (await records.read(identity)).watched) {
       at = Duration.zero;
     }
-    await current.open(identity, at: at);
+    await current.open(identity, at: at, source: source);
     return current;
   });
 
@@ -283,6 +314,8 @@ class IosPlaybackBackend
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    await _audioEventsSub?.cancel();
+    _audioEventsSub = null;
     if (_observing) {
       WidgetsBinding.instance.removeObserver(this);
       _observing = false;

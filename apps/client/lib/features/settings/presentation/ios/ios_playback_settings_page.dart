@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../platform/subtitle_font_catalog.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
 import '../../../playback/application/online_subtitle_providers.dart';
@@ -10,7 +11,10 @@ import '../../../playback/data/player_preferences_repository.dart';
 import '../../../playback/domain/online_subtitle.dart';
 import '../../../playback/domain/playback_marker.dart';
 import '../../../playback/domain/playback_options.dart';
+import '../../../playback/domain/video_display_settings.dart';
+import '../../../playback/domain/video_equalizer_settings.dart';
 import '../../../playback/domain/video_queue.dart';
+import '../../../playback/domain/video_screenshot.dart';
 import '../../../playback/domain/video_subtitle_settings.dart';
 import '../../../sources/application/source_providers.dart';
 
@@ -46,6 +50,9 @@ String _markerSkipDetail(VideoMarkerSkipBehavior? behavior) =>
       null => '',
     };
 
+String _delayLabel(double value) =>
+    '${value.abs() < .001 ? '0.0' : '${value > 0 ? '+' : ''}${value.toStringAsFixed(1)}'} 秒';
+
 /// iOS "我的" → 播放设置. Owns long-lived playback defaults that are read when
 /// a new playback session opens, separate from in-player session adjustments.
 class IosPlaybackSettingsPage extends ConsumerStatefulWidget {
@@ -63,8 +70,14 @@ class _IosPlaybackSettingsPageState
   VideoMarkerSkipBehavior? _markerSkip;
   bool? _loopCurrent;
   VideoSubtitleStyle? _style;
+  VideoDisplaySettings? _display;
+  VideoTimingSettings? _timing;
+  VideoEqualizerSettings? _equalizer;
+  VideoScreenshotMode? _screenshotMode;
   String? _language;
   String _onlineKey = '';
+  List<String> _fontFamilies = const [];
+  bool _fontLoading = false;
   bool _busy = false;
   String? _error;
 
@@ -75,6 +88,20 @@ class _IosPlaybackSettingsPageState
   void initState() {
     super.initState();
     unawaited(_load());
+    unawaited(_loadFonts());
+  }
+
+  Future<void> _loadFonts() async {
+    if (_fontLoading) return;
+    setState(() => _fontLoading = true);
+    try {
+      final families = await SubtitleFontCatalog().families();
+      if (mounted) setState(() => _fontFamilies = families);
+    } catch (_) {
+      if (mounted) setState(() => _fontFamilies = const []);
+    } finally {
+      if (mounted) setState(() => _fontLoading = false);
+    }
   }
 
   Future<void> _load() async {
@@ -89,6 +116,10 @@ class _IosPlaybackSettingsPageState
       final markerSkip = await preferences.markerSkipBehavior;
       final loopCurrent = await preferences.loopCurrentItem;
       final style = await preferences.subtitleStyle;
+      final display = await preferences.displaySettings;
+      final timing = await preferences.timing;
+      final equalizer = await preferences.equalizerSettings;
+      final screenshotMode = await preferences.screenshotMode;
       final language = await preferences.subtitleLanguage;
       String onlineKey;
       try {
@@ -105,6 +136,10 @@ class _IosPlaybackSettingsPageState
         _markerSkip = markerSkip;
         _loopCurrent = loopCurrent;
         _style = style.normalized;
+        _display = display;
+        _timing = timing;
+        _equalizer = equalizer;
+        _screenshotMode = screenshotMode;
         _language = language;
         _onlineKey = onlineKey;
       });
@@ -191,6 +226,36 @@ class _IosPlaybackSettingsPageState
     return _save(
       (preferences) => preferences.rememberSubtitleStyle(next),
       () => _style = next,
+    );
+  }
+
+  Future<void> _saveDisplay(
+    VideoDisplaySettings Function(VideoDisplaySettings current) update,
+  ) {
+    final next = update(_display!);
+    return _save(
+      (preferences) => preferences.rememberDisplaySettings(next),
+      () => _display = next,
+    );
+  }
+
+  Future<void> _saveTiming(
+    VideoTimingSettings Function(VideoTimingSettings current) update,
+  ) {
+    final next = update(_timing!).normalized;
+    return _save(
+      (preferences) => preferences.rememberTiming(next),
+      () => _timing = next,
+    );
+  }
+
+  Future<void> _saveEqualizer(
+    VideoEqualizerSettings Function(VideoEqualizerSettings current) update,
+  ) {
+    final next = update(_equalizer!);
+    return _save(
+      (preferences) => preferences.rememberEqualizerSettings(next),
+      () => _equalizer = next,
     );
   }
 
@@ -317,6 +382,24 @@ class _IosPlaybackSettingsPageState
     );
   }
 
+  Future<void> _pickSubtitleFont() async {
+    final style = _style;
+    if (style == null || _fontLoading) return;
+    if (_fontFamilies.isEmpty) unawaited(_loadFonts());
+    await _showPicker<String?>(
+      field: 'subtitle-font',
+      title: '字幕字体',
+      currentId: style.fontName ?? '',
+      options: [
+        (id: '', label: '系统默认', value: null),
+        for (final family in _fontFamilies)
+          (id: family, label: family, value: family),
+      ],
+      onSelected: (value) =>
+          _saveStyle((current) => current.copyWith(fontName: value)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = IosPalette.of(context);
@@ -327,6 +410,10 @@ class _IosPlaybackSettingsPageState
     );
     final options = _options;
     final style = _style;
+    final display = _display;
+    final timing = _timing;
+    final equalizer = _equalizer;
+    final screenshotMode = _screenshotMode;
     return CupertinoPageScaffold(
       backgroundColor: p.background,
       navigationBar: CupertinoNavigationBar(
@@ -355,7 +442,12 @@ class _IosPlaybackSettingsPageState
             parent: AlwaysScrollableScrollPhysics(),
           ),
           slivers: [
-            if (options == null || style == null)
+            if (options == null ||
+                style == null ||
+                display == null ||
+                timing == null ||
+                equalizer == null ||
+                screenshotMode == null)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
@@ -479,6 +571,130 @@ class _IosPlaybackSettingsPageState
                             ),
                           ),
                         ),
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-skip-seconds'),
+                          title: '快进/快退',
+                          value: '${options.skipSeconds.round()}秒',
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<double>(
+                              field: 'skip-seconds',
+                              title: '快进/快退',
+                              currentId: options.skipSeconds.toStringAsFixed(0),
+                              options: [
+                                for (final seconds in const [
+                                  5.0,
+                                  10.0,
+                                  15.0,
+                                  30.0,
+                                ])
+                                  (
+                                    id: seconds.toStringAsFixed(0),
+                                    label: '${seconds.round()}秒',
+                                    value: seconds,
+                                  ),
+                              ],
+                              onSelected: (value) => _saveOptions(
+                                (current) =>
+                                    current.copyWith(skipSeconds: value),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-rewind-seconds'),
+                          title: '恢复回退',
+                          value: options.rewindSeconds == 0
+                              ? '关闭'
+                              : '${options.rewindSeconds.round()}秒',
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<double>(
+                              field: 'rewind-seconds',
+                              title: '恢复回退',
+                              currentId: options.rewindSeconds.toStringAsFixed(
+                                0,
+                              ),
+                              options: [
+                                for (final seconds in const [
+                                  0.0,
+                                  5.0,
+                                  10.0,
+                                  15.0,
+                                  30.0,
+                                ])
+                                  (
+                                    id: seconds.toStringAsFixed(0),
+                                    label: seconds == 0
+                                        ? '关闭'
+                                        : '${seconds.round()}秒',
+                                    value: seconds,
+                                  ),
+                              ],
+                              onSelected: (value) => _saveOptions(
+                                (current) =>
+                                    current.copyWith(rewindSeconds: value),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingSwitchTile(
+                          key: const ValueKey('ios-playback-show-remaining'),
+                          title: '显示剩余时间',
+                          value: options.showRemainingTime,
+                          enabled: !_busy,
+                          onChanged: (value) => unawaited(
+                            _saveOptions(
+                              (current) =>
+                                  current.copyWith(showRemainingTime: value),
+                            ),
+                          ),
+                        ),
+                        _IosSettingSwitchTile(
+                          key: const ValueKey('ios-playback-launch-volume'),
+                          title: '启动音量',
+                          value: options.useLaunchVolume,
+                          enabled: !_busy,
+                          onChanged: (value) => unawaited(
+                            _saveOptions(
+                              (current) =>
+                                  current.copyWith(useLaunchVolume: value),
+                            ),
+                          ),
+                        ),
+                        if (options.useLaunchVolume)
+                          _IosSettingStepperTile(
+                            key: const ValueKey(
+                              'ios-playback-launch-volume-level',
+                            ),
+                            title: '音量设定',
+                            value: '${options.launchVolume.round()}%',
+                            enabled: !_busy,
+                            minusKey: const ValueKey(
+                              'ios-playback-launch-volume-minus',
+                            ),
+                            plusKey: const ValueKey(
+                              'ios-playback-launch-volume-plus',
+                            ),
+                            onMinus: () => unawaited(
+                              _saveOptions(
+                                (current) => current.copyWith(
+                                  launchVolume: (current.launchVolume - 5)
+                                      .clamp(0, 100)
+                                      .toDouble(),
+                                ),
+                              ),
+                            ),
+                            onPlus: () => unawaited(
+                              _saveOptions(
+                                (current) => current.copyWith(
+                                  launchVolume: (current.launchVolume + 5)
+                                      .clamp(0, 100)
+                                      .toDouble(),
+                                ),
+                              ),
+                            ),
+                          ),
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-remember-position'),
                           title: '记住播放进度',
@@ -616,6 +832,14 @@ class _IosPlaybackSettingsPageState
                             ),
                           ),
                         ),
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-subtitle-font'),
+                          title: '字幕字体',
+                          subtitle: _fontLoading ? '正在读取系统字体…' : '',
+                          value: style.fontName ?? '系统默认',
+                          enabled: !_busy,
+                          onTap: () => unawaited(_pickSubtitleFont()),
+                        ),
                         _IosSettingSwitchTile(
                           key: const ValueKey('ios-playback-subtitle-bold'),
                           title: '字幕加粗',
@@ -723,6 +947,333 @@ class _IosPlaybackSettingsPageState
                       backgroundColor: p.background,
                       decoration: sectionDecoration,
                       separatorColor: p.separator.withValues(alpha: .6),
+                      header: Text('音画同步默认', style: IosText.caption(p)),
+                      children: [
+                        _IosSettingStepperTile(
+                          key: const ValueKey('ios-playback-audio-delay'),
+                          title: '音频延迟',
+                          value: _delayLabel(timing.audioDelay),
+                          enabled: !_busy,
+                          minusKey: const ValueKey(
+                            'ios-playback-audio-delay-minus',
+                          ),
+                          plusKey: const ValueKey(
+                            'ios-playback-audio-delay-plus',
+                          ),
+                          onMinus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                audioDelay: current.audioDelay - .1,
+                              ),
+                            ),
+                          ),
+                          onPlus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                audioDelay: current.audioDelay + .1,
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingStepperTile(
+                          key: const ValueKey('ios-playback-subtitle-delay'),
+                          title: '字幕延迟',
+                          value: _delayLabel(timing.subtitleDelay),
+                          enabled: !_busy,
+                          minusKey: const ValueKey(
+                            'ios-playback-subtitle-delay-minus',
+                          ),
+                          plusKey: const ValueKey(
+                            'ios-playback-subtitle-delay-plus',
+                          ),
+                          onMinus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                subtitleDelay: current.subtitleDelay - .1,
+                              ),
+                            ),
+                          ),
+                          onPlus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                subtitleDelay: current.subtitleDelay + .1,
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingStepperTile(
+                          key: const ValueKey('ios-playback-subtitle-scale'),
+                          title: '字幕大小',
+                          value: '${(timing.subtitleScale * 100).round()}%',
+                          enabled: !_busy,
+                          minusKey: const ValueKey(
+                            'ios-playback-subtitle-scale-minus',
+                          ),
+                          plusKey: const ValueKey(
+                            'ios-playback-subtitle-scale-plus',
+                          ),
+                          onMinus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                subtitleScale: current.subtitleScale - .05,
+                              ),
+                            ),
+                          ),
+                          onPlus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                subtitleScale: current.subtitleScale + .05,
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingStepperTile(
+                          key: const ValueKey('ios-playback-subtitle-position'),
+                          title: '字幕位置',
+                          value: '${timing.subtitlePosition.round()}%',
+                          enabled: !_busy,
+                          minusKey: const ValueKey(
+                            'ios-playback-subtitle-position-minus',
+                          ),
+                          plusKey: const ValueKey(
+                            'ios-playback-subtitle-position-plus',
+                          ),
+                          onMinus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                subtitlePosition: current.subtitlePosition - 5,
+                              ),
+                            ),
+                          ),
+                          onPlus: () => unawaited(
+                            _saveTiming(
+                              (current) => current.copyWith(
+                                subtitlePosition: current.subtitlePosition + 5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    CupertinoListSection.insetGrouped(
+                      backgroundColor: p.background,
+                      decoration: sectionDecoration,
+                      separatorColor: p.separator.withValues(alpha: .6),
+                      header: Text('画面显示默认', style: IosText.caption(p)),
+                      children: [
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-display-aspect'),
+                          title: '画面比例',
+                          value: display.aspectOverride.displayName,
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<VideoAspectOverride>(
+                              field: 'display-aspect',
+                              title: '画面比例',
+                              currentId: display.aspectOverride.name,
+                              options: [
+                                for (final value in VideoAspectOverride.values)
+                                  (
+                                    id: value.name,
+                                    label: value.displayName,
+                                    value: value,
+                                  ),
+                              ],
+                              onSelected: (value) => _saveDisplay(
+                                (current) =>
+                                    current.copyWith(aspectOverride: value),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-display-crop'),
+                          title: '黑边裁切',
+                          value: display.cropMode.displayName,
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<VideoCropMode>(
+                              field: 'display-crop',
+                              title: '黑边裁切',
+                              currentId: display.cropMode.name,
+                              options: [
+                                for (final value in VideoCropMode.values)
+                                  (
+                                    id: value.name,
+                                    label: value.displayName,
+                                    value: value,
+                                  ),
+                              ],
+                              onSelected: (value) => _saveDisplay(
+                                (current) => current.copyWith(cropMode: value),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingPickerTile(
+                          key: const ValueKey(
+                            'ios-playback-display-deinterlace',
+                          ),
+                          title: '去隔行',
+                          value: display.deinterlaceMode.displayName,
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<VideoDeinterlaceMode>(
+                              field: 'display-deinterlace',
+                              title: '去隔行',
+                              currentId: display.deinterlaceMode.name,
+                              options: [
+                                for (final value in VideoDeinterlaceMode.values)
+                                  (
+                                    id: value.name,
+                                    label: value.displayName,
+                                    value: value,
+                                  ),
+                              ],
+                              onSelected: (value) => _saveDisplay(
+                                (current) =>
+                                    current.copyWith(deinterlaceMode: value),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-display-rotation'),
+                          title: '画面旋转',
+                          value: display.rotationMode.displayName,
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<VideoRotationMode>(
+                              field: 'display-rotation',
+                              title: '画面旋转',
+                              currentId: display.rotationMode.name,
+                              options: [
+                                for (final value in VideoRotationMode.values)
+                                  (
+                                    id: value.name,
+                                    label: value.displayName,
+                                    value: value,
+                                  ),
+                              ],
+                              onSelected: (value) => _saveDisplay(
+                                (current) =>
+                                    current.copyWith(rotationMode: value),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-display-flip'),
+                          title: '镜像翻转',
+                          value: display.flipMode.displayName,
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<VideoFlipMode>(
+                              field: 'display-flip',
+                              title: '镜像翻转',
+                              currentId: display.flipMode.name,
+                              options: [
+                                for (final value in VideoFlipMode.values)
+                                  (
+                                    id: value.name,
+                                    label: value.displayName,
+                                    value: value,
+                                  ),
+                              ],
+                              onSelected: (value) => _saveDisplay(
+                                (current) => current.copyWith(flipMode: value),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    CupertinoListSection.insetGrouped(
+                      backgroundColor: p.background,
+                      decoration: sectionDecoration,
+                      separatorColor: p.separator.withValues(alpha: .6),
+                      header: Text('音频均衡器', style: IosText.caption(p)),
+                      children: [
+                        _IosSettingSwitchTile(
+                          key: const ValueKey('ios-playback-equalizer-enabled'),
+                          title: '启用均衡器',
+                          subtitle: '仅作用于视频音频',
+                          value: equalizer.enabled,
+                          enabled: !_busy,
+                          onChanged: (value) => unawaited(
+                            _saveEqualizer(
+                              (current) => current.copyWith(enabled: value),
+                            ),
+                          ),
+                        ),
+                        if (equalizer.enabled)
+                          _IosSettingPickerTile(
+                            key: const ValueKey(
+                              'ios-playback-equalizer-preset',
+                            ),
+                            title: '均衡器预设',
+                            value: equalizer.preset.displayName,
+                            enabled: !_busy,
+                            onTap: () => unawaited(
+                              _showPicker<VideoEqualizerPreset>(
+                                field: 'equalizer-preset',
+                                title: '均衡器预设',
+                                currentId: equalizer.preset.name,
+                                options: [
+                                  for (final preset
+                                      in VideoEqualizerPreset.values)
+                                    (
+                                      id: preset.name,
+                                      label: preset.displayName,
+                                      value: preset,
+                                    ),
+                                ],
+                                onSelected: (value) => _saveEqualizer(
+                                  (current) => current.copyWith(preset: value),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    CupertinoListSection.insetGrouped(
+                      backgroundColor: p.background,
+                      decoration: sectionDecoration,
+                      separatorColor: p.separator.withValues(alpha: .6),
+                      header: Text('截图', style: IosText.caption(p)),
+                      children: [
+                        _IosSettingPickerTile(
+                          key: const ValueKey('ios-playback-screenshot-mode'),
+                          title: '截图内容',
+                          value: screenshotMode.label,
+                          enabled: !_busy,
+                          onTap: () => unawaited(
+                            _showPicker<VideoScreenshotMode>(
+                              field: 'screenshot-mode',
+                              title: '截图内容',
+                              currentId: screenshotMode.name,
+                              options: [
+                                for (final mode in VideoScreenshotMode.values)
+                                  (
+                                    id: mode.name,
+                                    label: mode.label,
+                                    value: mode,
+                                  ),
+                              ],
+                              onSelected: (value) => _save(
+                                (preferences) =>
+                                    preferences.rememberScreenshotMode(value),
+                                () => _screenshotMode = value,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    CupertinoListSection.insetGrouped(
+                      backgroundColor: p.background,
+                      decoration: sectionDecoration,
+                      separatorColor: p.separator.withValues(alpha: .6),
                       header: Text('字幕下载', style: IosText.caption(p)),
                       footer: Text(
                         '在线字幕搜索使用默认字幕语言；留空时只使用 Podnapisi。',
@@ -744,7 +1295,7 @@ class _IosPlaybackSettingsPageState
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                       child: Text(
-                        '全局默认用于之后打开的视频；播放器内调整只作用于本次播放。',
+                        '全局默认在打开新视频时生效；播放器内调整只作用于本次播放。',
                         style: IosText.caption(p).copyWith(fontSize: 11.5),
                       ),
                     ),

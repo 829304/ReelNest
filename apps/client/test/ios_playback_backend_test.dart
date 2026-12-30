@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
+import 'package:reelnest/features/playback/domain/playback_media_source.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/sources/data/emby_cache_repository.dart';
 import 'package:reelnest/features/sources/data/emby_connection_repository.dart';
@@ -197,6 +198,55 @@ void main() {
   });
 
   test(
+    'iOS audio interruptions pause playback and resume only when allowed',
+    () async {
+      Future<void> sendAudioEvent(String method, Object? arguments) async {
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              'reelnest/playback_audio',
+              const StandardMethodCodec().encodeMethodCall(
+                MethodCall(method, arguments),
+              ),
+              (_) {},
+            );
+      }
+
+      await backend.open(film());
+      final session = backend.session!;
+      final engine = engines.single;
+      await waitUntil(() => audio.calls.isNotEmpty && audio.calls.last == true);
+      await sendAudioEvent('interruption', {
+        'began': true,
+        'shouldResume': true,
+      });
+      await waitUntil(
+        () => !session.clock.playing && !engine.clock.playing,
+        reason: 'Interruption should pause playback',
+      );
+      expect(session.error, isNull);
+      await sendAudioEvent('interruption', {
+        'began': false,
+        'shouldResume': true,
+      });
+      await waitUntil(
+        () => session.clock.playing && engine.clock.playing,
+        reason: 'Interruption end with shouldResume should resume playback',
+      );
+      await sendAudioEvent('routeChange', {'reason': 'oldDeviceUnavailable'});
+      await waitUntil(
+        () => !session.clock.playing,
+        reason: 'Route loss should pause playback',
+      );
+      await sendAudioEvent('interruption', {
+        'began': false,
+        'shouldResume': false,
+      });
+      expect(session.clock.playing, isFalse);
+      await backend.close();
+    },
+  );
+
+  test(
     'iOS backend restarts watched items at zero and honors explicit startAt',
     () async {
       await records.save(
@@ -232,6 +282,58 @@ void main() {
       expect(engine.openedAt, Duration.zero);
       expect(engine.clock.position, Duration.zero);
       expect(session.clock.position, Duration.zero);
+      expect(await backend.close(), isNull);
+    },
+  );
+
+  test(
+    'changing the selected media source reopens an active session',
+    () async {
+      await backend.open(film());
+      final first = engines.single;
+      await backend.open(
+        film(),
+        source: const PlaybackMediaSourceSelection(
+          mediaSourceId: 'media-film-alt',
+          container: 'mp4',
+        ),
+      );
+      expect(engines, hasLength(2));
+      expect(first.disposals, 1);
+      expect(backend.session!.item!.remote!.mediaSourceId, 'media-film-alt');
+      expect(
+        Uri.parse(engines.last.openedPath!).queryParameters['MediaSourceId'],
+        'media-film-alt',
+      );
+      expect(await backend.close(), isNull);
+    },
+  );
+  test(
+    'selected media source changes the playback resource and item metadata',
+    () async {
+      await backend.open(
+        film(),
+        source: const PlaybackMediaSourceSelection(
+          mediaSourceId: 'media-film-alt',
+          container: 'mp4',
+          resolution: '1920x1080',
+          videoCodec: 'h264',
+          audioCodec: 'aac',
+          bitrate: 5000000,
+        ),
+      );
+      final session = backend.session!;
+      final engine = engines.single;
+      final resource = Uri.parse(engine.openedPath!);
+      expect(resource.path, endsWith('/Videos/film/stream.mp4'));
+      expect(resource.queryParameters['MediaSourceId'], 'media-film-alt');
+      final remote = session.item!.remote!;
+      expect(remote.mediaSourceId, 'media-film-alt');
+      expect(remote.container, 'mp4');
+      expect(remote.resolution, '1920x1080');
+      expect(remote.videoCodec, 'h264');
+      expect(remote.audioCodec, 'aac');
+      expect(remote.bitrate, 5000000);
       expect(await backend.close(), isNull);
     },
   );

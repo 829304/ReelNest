@@ -13,6 +13,19 @@ String? plexText(XmlElement node, String key) {
 int? plexInt(XmlElement node, String key) =>
     int.tryParse(plexText(node, key) ?? '');
 
+/// Clear-logo resource path advertised in metadata. Callers fetch it with a
+/// live token; this value is never persisted in the local index.
+String? plexLogoPath(XmlElement node) {
+  for (final image in node.findElements('Image')) {
+    final type = plexText(image, 'type')?.toLowerCase();
+    if (type == 'clearlogo' || type == 'logo') {
+      final url = plexText(image, 'url');
+      if (url != null) return url;
+    }
+  }
+  return plexText(node, 'clearLogo');
+}
+
 /// Persist only an image identity, never a signed URL or an authentication token.
 String? plexArtworkReference(String? value, Uri server) {
   if (value == null || value.isEmpty) return null;
@@ -79,7 +92,6 @@ String? _plexRatingSource(String? image, {required bool audience}) {
   return audience ? 'audience' : 'critic';
 }
 
-
 EmbyItem plexItem(XmlElement node, Uri server) {
   final id = plexText(node, 'ratingKey');
   final name = plexText(node, 'title');
@@ -98,6 +110,7 @@ EmbyItem plexItem(XmlElement node, Uri server) {
     server,
   );
   final backdrop = plexArtworkReference(plexText(node, 'art'), server);
+  final hasLogo = plexLogoPath(node) != null;
   final duration = plexInt(node, 'duration');
   final position = (plexInt(node, 'viewOffset') ?? 0).clamp(0, 1 << 53);
   final lastViewed = plexInt(node, 'lastViewedAt');
@@ -125,6 +138,7 @@ EmbyItem plexItem(XmlElement node, Uri server) {
     for (final part in media.findElements('Part')) {
       mediaSources.add({
         'Id': plexText(part, 'id'),
+        'Name': plexText(part, 'file') ?? plexText(part, 'title'),
         'Container':
             plexText(part, 'container') ?? plexText(media, 'container'),
         'Size': plexInt(part, 'size'),
@@ -210,7 +224,7 @@ EmbyItem plexItem(XmlElement node, Uri server) {
     ],
     'Album': type == 'Audio' ? plexText(node, 'parentTitle') : null,
     'MediaSources': mediaSources,
-    'ImageTags': {'Primary': ?poster},
+    'ImageTags': {'Primary': ?poster, if (hasLogo) 'Logo': 'logo'},
     'BackdropImageTags': [?backdrop],
     'PosterReference': poster,
     'BackdropReference': backdrop,

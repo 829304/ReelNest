@@ -18,6 +18,7 @@ import 'package:reelnest/features/settings/presentation/external_player_settings
 import 'package:reelnest/features/sources/application/source_providers.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/features/sources/presentation/external_playback_actions.dart';
+import 'package:reelnest/features/playback/domain/playback_media_source.dart';
 
 import 'support/fake_video_engine.dart';
 import 'support/test_database.dart';
@@ -43,7 +44,11 @@ class _FailureSession extends PlaybackSession {
       );
 
   @override
-  Future<void> open(MediaIdentity identity, {Duration? at}) async {
+  Future<void> open(
+    MediaIdentity identity, {
+    Duration? at,
+    PlaybackMediaSourceSelection? source,
+  }) async {
     item = _video(identity.localId);
     loading = false;
     error = '测试播放失败';

@@ -176,6 +176,19 @@ class PlayerPreferencesRepository {
     subtitleScale: await number('videoDefaultSubtitleScale', 1),
     subtitlePosition: await number('videoDefaultSubtitlePosition', 100),
   ).normalized;
+  Future<void> rememberTiming(VideoTimingSettings value) {
+    final timing = value.normalized;
+    return database.transaction(() async {
+      await rememberNumber('videoDefaultAudioDelay', timing.audioDelay);
+      await rememberNumber('videoDefaultSubtitleDelay', timing.subtitleDelay);
+      await rememberNumber('videoDefaultSubtitleScale', timing.subtitleScale);
+      await rememberNumber(
+        'videoDefaultSubtitlePosition',
+        timing.subtitlePosition,
+      );
+    });
+  }
+
   Future<String> get subtitleLanguage async =>
       (await _read('global.subtitleLanguage')) ?? 'zh-CN';
   Future<void> rememberSubtitleLanguage(String language) =>

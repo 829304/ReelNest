@@ -315,6 +315,45 @@ class EmbyClient implements RemoteMediaClient {
   }
 
   @override
+  Future<List<String>> resumeItemIds(
+    EmbySession session, {
+    String? parentId,
+    int limit = 20,
+    ScanCancellation? cancellation,
+  }) async {
+    final value = await _request(
+      session.server,
+      session.kind == MediaSourceKind.jellyfin
+          ? ['Items', 'Resume']
+          : ['Users', session.userId, 'Items', 'Resume'],
+      token: session.token,
+      kind: session.kind,
+      cancellation: cancellation,
+      query: {
+        if (session.kind == MediaSourceKind.jellyfin) 'UserId': session.userId,
+        'ParentId': ?parentId,
+        'Recursive': 'true',
+        'IncludeItemTypes': 'Episode',
+        'MediaTypes': 'Video',
+        'Limit': '$limit',
+        'Fields': 'SeriesId,SeriesName,IndexNumber,ParentIndexNumber,RunTimeTicks,MediaSources,UserData',
+      },
+    );
+    final raw = value['Items'];
+    if (raw is! List) return const [];
+    final ids = <String>[];
+    for (final entry in raw.whereType<Map>()) {
+      try {
+        final item = EmbyItem.fromJson(Map<String, dynamic>.from(entry));
+        if (item.type == 'episode') ids.add(item.id);
+      } catch (_) {
+        // Ignore malformed optional resume entries.
+      }
+    }
+    return List.unmodifiable(ids);
+  }
+
+  @override
   Future<EmbyDetail> detail(
     EmbySession session,
     String itemId, {

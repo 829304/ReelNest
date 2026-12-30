@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../domain/media_source.dart';
 import '../../../../ui/ios/ios_components.dart';
 import '../../../../ui/ios/ios_theme.dart';
+import '../../../home/application/ios_detail_artwork_providers.dart';
 import '../../../home/application/ios_home_providers.dart';
 import '../../../home/domain/home_snapshot.dart';
 import '../../../home/presentation/ios/ios_home_navigation.dart';
@@ -54,6 +57,45 @@ class IosSettingsPage extends ConsumerWidget {
         title: title,
       ),
       extra: IosCollectionArgs(sourceName: source.name),
+    );
+  }
+
+  Future<void> _clearArtworkCache(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (dialogContext) => CupertinoAlertDialog(
+        title: const Text('清除图片缓存？'),
+        content: const Text('将删除本机缓存的远程海报与背景图；不会影响播放记录与媒体库。'),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          CupertinoDialogAction(
+            key: const ValueKey('ios-cache-clear-confirm'),
+            isDestructiveAction: true,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('清除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final removed = await ref.read(iosClearArtworkCacheProvider)();
+    if (!context.mounted) return;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (dialogContext) => CupertinoAlertDialog(
+        title: const Text('图片缓存已清除'),
+        content: Text('已删除 $removed 个缓存文件。'),
+        actions: [
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('好'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -250,6 +292,33 @@ class IosSettingsPage extends ConsumerWidget {
                   ],
                 ),
                 IosRatingsSettingsSection(decoration: sectionDecoration),
+                CupertinoListSection.insetGrouped(
+                  backgroundColor: p.background,
+                  decoration: sectionDecoration,
+                  separatorColor: p.separator.withValues(alpha: .6),
+                  header: Text('存储', style: IosText.caption(p)),
+                  children: [
+                    CupertinoListTile(
+                      key: const ValueKey('ios-settings-clear-artwork-cache'),
+                      leading: Icon(
+                        CupertinoIcons.photo_on_rectangle,
+                        size: 22,
+                        color: p.accent,
+                      ),
+                      title: Text('清除图片缓存', style: IosText.callout(p)),
+                      subtitle: Text(
+                        '删除本机缓存的远程海报与背景图',
+                        style: IosText.footnote(p),
+                      ),
+                      trailing: Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 16,
+                        color: p.tertiaryLabel,
+                      ),
+                      onTap: () => unawaited(_clearArtworkCache(context, ref)),
+                    ),
+                  ],
+                ),
                 CupertinoListSection.insetGrouped(
                   backgroundColor: p.background,
                   decoration: sectionDecoration,

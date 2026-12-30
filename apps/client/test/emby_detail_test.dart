@@ -785,4 +785,38 @@ void main() {
     expect(similar.last.type, 'tvShow');
     expect(server.requests.last.uri.path, '/proxy/emby/Items/film/Similar');
   });
+
+  test('media sources retain selectable technical summaries without paths', () {
+    final detail = EmbyDetail.fromServer(
+      fixtureDetail('film'),
+      'film',
+      mediaSourceId: 'resource',
+    );
+    expect(detail.mediaSources.map((source) => source.id), [
+      'wrong',
+      'resource',
+    ]);
+    final selected = detail.mediaSources.last;
+    expect(selected.name, '神探蒲松龄 (2019) - 1080p.mkv');
+    expect(selected.container, 'mkv');
+    expect(selected.width, 3840);
+    expect(selected.height, 2160);
+    expect(selected.videoCodec, 'hevc');
+    expect(selected.audioCodec, 'aac');
+    expect(selected.size, 987654321);
+    expect(selected.bitrate, 12345678);
+    expect(detail.mediaSources.first.videoCodec, 'h264');
+    expect(detail.toJson().toString(), isNot(contains('SECRET')));
+    final round = EmbyDetail.fromJson(detail.toJson());
+    expect(round.mediaSources.length, 2);
+    expect(round.mediaSources.last.width, 3840);
+    expect(round.mediaSources.last.container, 'mkv');
+    final unsafe = EmbyDetail.fromServer({
+      ...fixtureDetail('film'),
+      'MediaSources': [
+        {'Id': 'unsafe', 'Name': 'http://secret/name.mkv'},
+      ],
+    }, 'film');
+    expect(unsafe.mediaSources.single.name, isNull);
+  });
 }

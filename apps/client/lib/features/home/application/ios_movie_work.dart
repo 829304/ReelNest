@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/media_source.dart';
 import '../../sources/application/source_providers.dart';
+import '../domain/home_snapshot.dart';
 
 /// One playable piece of a movie work. Split movies expose CD1/CD2/Pt1/Pt2 as
 /// ordered parts of the same work instead of separate movie pages.
@@ -275,3 +276,36 @@ final iosMovieGroupProvider = FutureProvider.autoDispose
         return null;
       }
     }, retry: (_, _) => null);
+
+/// Collapses split-movie cards within one list to a single representative card.
+/// Cards are matched per source using the same year/TMDB compatibility rules
+/// as the work detail page; ordinary movies and ambiguous duplicates pass
+/// through untouched.
+List<HomeVideo> dedupeIosMovieWorkCards(Iterable<HomeVideo> videos) {
+  final list = videos.toList(growable: false);
+  if (list.length < 2) return list;
+  final canonical = <MediaIdentity, MediaIdentity>{};
+  for (final video in list) {
+    final item = video.item;
+    if (item.type != 'movie' || item.isSeries) continue;
+    if (parseIosMoviePartTitle(item.title) == null) continue;
+    final siblings = [
+      for (final other in list)
+        if (other.item.identity.sourceId == item.identity.sourceId) other.item,
+    ];
+    final work = buildIosMovieWork(item, siblings);
+    canonical[item.identity] = work?.root.identity ?? item.identity;
+  }
+  final byIdentity = <MediaIdentity, HomeVideo>{};
+  for (final video in list) {
+    byIdentity.putIfAbsent(video.item.identity, () => video);
+  }
+  final emitted = <MediaIdentity>{};
+  final result = <HomeVideo>[];
+  for (final video in list) {
+    final key = canonical[video.item.identity] ?? video.item.identity;
+    if (!emitted.add(key)) continue;
+    result.add(byIdentity[key] ?? video);
+  }
+  return result;
+}

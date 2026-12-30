@@ -9,6 +9,7 @@ import 'package:reelnest/features/playback/data/playback_repository.dart';
 import 'package:reelnest/features/playback/presentation/video_player_page.dart';
 import 'package:reelnest/features/sources/data/source_repository.dart';
 import 'package:reelnest/player/video_engine.dart';
+import 'package:reelnest/features/playback/domain/playback_media_source.dart';
 
 import 'support/fake_video_engine.dart';
 import 'support/test_database.dart';
@@ -33,7 +34,11 @@ class _NetworkPlaybackSession extends PlaybackSession {
   bool get httpStream => temporaryHttp;
 
   @override
-  Future<void> open(MediaIdentity identity, {Duration? at}) async {
+  Future<void> open(
+    MediaIdentity identity, {
+    Duration? at,
+    PlaybackMediaSourceSelection? source,
+  }) async {
     item = IndexedMedia(
       identity: identity,
       title: '远程影片',

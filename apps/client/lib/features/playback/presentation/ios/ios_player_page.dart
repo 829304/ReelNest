@@ -24,6 +24,7 @@ import 'ios_player_popovers.dart';
 import 'ios_player_episode_rail.dart';
 import 'ios_player_markers.dart';
 import 'ios_player_save_dialog.dart';
+import 'ios_screenshot_sheet.dart';
 
 export 'ios_playback_request.dart';
 
@@ -231,6 +232,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
         widget.request.identity,
         waitForSurface: _waitForSurface,
         startAt: widget.request.startAt,
+        source: widget.request.source,
       );
       if (!mounted) return;
       setState(() => _starting = false);
@@ -501,12 +503,30 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     if (_locked || session == null) return;
     _hideTimer?.cancel();
     _showControls(autoHide: false);
-    await showIosSettingsPopover(
+    final action = await showIosSettingsPopover(
       context: context,
       anchorKey: _settingsAnchorKey,
       session: session,
     );
     if (!mounted) return;
+    if (action == IosSettingsPopoverAction.screenshot) {
+      await _openScreenshotSheet();
+      return;
+    }
+    if (!_locked) _showControls();
+  }
+
+  Future<void> _openScreenshotSheet() async {
+    final session = _session;
+    if (_locked || session == null) return;
+    _hideTimer?.cancel();
+    _showControls(autoHide: false);
+    final message = await showIosScreenshotSheet(
+      context: context,
+      session: session,
+    );
+    if (!mounted) return;
+    if (message != null) _showHud(message);
     if (!_locked) _showControls();
   }
 
@@ -852,6 +872,43 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     return next.identity == current.identity ? null : next;
   }
 
+  IndexedMedia? _previousItem(PlaybackSession? session) {
+    final current = session?.item;
+    if (session == null || current == null) return null;
+    final sequence = session.queue.sequence;
+    final index = sequence.indexWhere((i) => i.identity == current.identity);
+    if (index <= 0) return null;
+    final previous = sequence[index - 1];
+    return previous.identity == current.identity ? null : previous;
+  }
+
+  String _previousActionLabel(
+    PlaybackSession? session,
+    IndexedMedia previous,
+  ) => session?.item?.type == 'episode' || previous.type == 'episode'
+      ? '上一集'
+      : '上一部';
+
+  String? _previousActionDetail(IndexedMedia previous) =>
+      previous.type == 'episode'
+      ? previous.episodeLabel
+      : parseIosMoviePartTitle(previous.title)?.label;
+
+  Future<void> _playPrevious() async {
+    final session = _session;
+    if (_locked || _closing || !_ready(session)) return;
+    final previous = _previousItem(session);
+    if (previous == null) return;
+    final label = _previousActionLabel(session, previous);
+    _hideTimer?.cancel();
+    await session!.adjacent(-1);
+    if (!mounted || !identical(_session, session)) return;
+    if (_session?.item?.identity == previous.identity) {
+      _showHud(label, detail: _previousActionDetail(previous));
+    }
+    _showControls();
+  }
+
   String _nextActionLabel(PlaybackSession? session) =>
       session?.item?.type == 'episode' || _nextItem(session)?.type == 'episode'
       ? '下一集'
@@ -925,6 +982,7 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
     final title = _displayTitle(session);
     final subtitle = _displaySubtitle(session);
     final nextItem = _nextItem(session);
+    final previousItem = _previousItem(session);
     final viewPadding = MediaQuery.paddingOf(context);
     final landscape =
         MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
@@ -1100,9 +1158,22 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Keep the play button at the exact screen center when the
-            // optional next-episode button extends the row to the right.
-            if (nextItem != null) const SizedBox(width: 52),
+            // Keep the play button at the exact screen center when only one
+            // of the optional previous/next episode buttons is present.
+            if (nextItem != null && previousItem == null)
+              const SizedBox(width: 52),
+            if (previousItem != null) ...[
+              glassButton(
+                key: const ValueKey('ios-player-previous'),
+                icon: CupertinoIcons.backward_end,
+                label: _previousActionLabel(session, previousItem),
+                size: 42,
+                onPressed: _closing || !_ready(session)
+                    ? null
+                    : () => unawaited(_playPrevious()),
+              ),
+              const SizedBox(width: 10),
+            ],
             glassButton(
               key: const ValueKey('ios-player-back10'),
               icon: CupertinoIcons.gobackward_10,
@@ -1196,6 +1267,8 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                     : () => unawaited(_playNext()),
               ),
             ],
+            if (previousItem != null && nextItem == null)
+              const SizedBox(width: 52),
           ],
         ),
       );
@@ -1208,91 +1281,131 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
       final fraction = durationMs > 0
           ? (position.inMilliseconds / durationMs).clamp(0.0, 1.0).toDouble()
           : 0.0;
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth;
-          return GestureDetector(
-            key: const ValueKey('ios-player-progress'),
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) {
-              if (_locked || !_ready(session)) return;
-              _hideTimer?.cancel();
-              _updateProgressPreview(details.localPosition.dx, width, session);
-              unawaited(_commitProgressSeek(session));
-            },
-            onHorizontalDragStart: (details) {
-              if (_locked || !_ready(session)) return;
-              _hideTimer?.cancel();
-              _progressDragging = true;
-              _updateProgressPreview(details.localPosition.dx, width, session);
-            },
-            onHorizontalDragUpdate: (details) {
-              if (_locked || !_ready(session)) return;
-              _updateProgressPreview(details.localPosition.dx, width, session);
-            },
-            onHorizontalDragEnd: (_) {
-              if (!_progressDragging) return;
-              unawaited(_commitProgressSeek(session));
-            },
-            onHorizontalDragCancel: () {
-              if (!_progressDragging) return;
-              unawaited(_commitProgressSeek(session, cancel: true));
-            },
-            child: SizedBox(
-              height: 32,
-              child: Stack(
-                alignment: Alignment.centerLeft,
-                children: [
-                  Container(
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: .24),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  FractionallySizedBox(
-                    widthFactor: fraction,
-                    child: Container(
-                      key: const ValueKey('ios-player-progress-fill'),
+      final increasedMs = (position + const Duration(seconds: 10))
+          .inMilliseconds
+          .clamp(0, durationMs > 0 ? durationMs : 1 << 53);
+      final decreasedMs = (position - const Duration(seconds: 10))
+          .inMilliseconds
+          .clamp(0, durationMs > 0 ? durationMs : position.inMilliseconds);
+      final increased = Duration(milliseconds: increasedMs);
+      final decreased = Duration(milliseconds: decreasedMs);
+      return Semantics(
+        slider: true,
+        label: '播放进度',
+        value:
+            '${_formatPlayerTime(position)} / ${_formatPlayerTime(duration)}',
+        increasedValue:
+            '${_formatPlayerTime(increased)} / ${_formatPlayerTime(duration)}',
+        decreasedValue:
+            '${_formatPlayerTime(decreased)} / ${_formatPlayerTime(duration)}',
+        onIncrease: _locked || !_ready(session)
+            ? null
+            : () => unawaited(
+                _seekRelative(const Duration(seconds: 10), label: '+10 秒'),
+              ),
+        onDecrease: _locked || !_ready(session)
+            ? null
+            : () => unawaited(
+                _seekRelative(const Duration(seconds: -10), label: '-10 秒'),
+              ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            return GestureDetector(
+              key: const ValueKey('ios-player-progress'),
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) {
+                if (_locked || !_ready(session)) return;
+                _hideTimer?.cancel();
+                _updateProgressPreview(
+                  details.localPosition.dx,
+                  width,
+                  session,
+                );
+                unawaited(_commitProgressSeek(session));
+              },
+              onHorizontalDragStart: (details) {
+                if (_locked || !_ready(session)) return;
+                _hideTimer?.cancel();
+                _progressDragging = true;
+                _updateProgressPreview(
+                  details.localPosition.dx,
+                  width,
+                  session,
+                );
+              },
+              onHorizontalDragUpdate: (details) {
+                if (_locked || !_ready(session)) return;
+                _updateProgressPreview(
+                  details.localPosition.dx,
+                  width,
+                  session,
+                );
+              },
+              onHorizontalDragEnd: (_) {
+                if (!_progressDragging) return;
+                unawaited(_commitProgressSeek(session));
+              },
+              onHorizontalDragCancel: () {
+                if (!_progressDragging) return;
+                unawaited(_commitProgressSeek(session, cancel: true));
+              },
+              child: SizedBox(
+                height: 32,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    Container(
                       height: 4,
                       decoration: BoxDecoration(
-                        color: iosPlayerAccent,
+                        color: Colors.white.withValues(alpha: .24),
                         borderRadius: BorderRadius.circular(2),
-                        boxShadow: const [
-                          BoxShadow(color: Color(0x66E3A84B), blurRadius: 6),
-                        ],
                       ),
                     ),
-                  ),
-                  if (durationMs > 0)
-                    Align(
-                      alignment: Alignment(-1 + fraction * 2, 0),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 120),
-                        width: _progressDragging || _seekPreview != null
-                            ? 18
-                            : 13,
-                        height: _progressDragging || _seekPreview != null
-                            ? 18
-                            : 13,
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Color(0x80000000),
-                              blurRadius: 8,
-                              offset: Offset(0, 2),
-                            ),
+                    FractionallySizedBox(
+                      widthFactor: fraction,
+                      child: Container(
+                        key: const ValueKey('ios-player-progress-fill'),
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: iosPlayerAccent,
+                          borderRadius: BorderRadius.circular(2),
+                          boxShadow: const [
+                            BoxShadow(color: Color(0x66E3A84B), blurRadius: 6),
                           ],
                         ),
                       ),
                     ),
-                ],
+                    if (durationMs > 0)
+                      Align(
+                        alignment: Alignment(-1 + fraction * 2, 0),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 120),
+                          width: _progressDragging || _seekPreview != null
+                              ? 18
+                              : 13,
+                          height: _progressDragging || _seekPreview != null
+                              ? 18
+                              : 13,
+                          decoration: const BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Color(0x80000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       );
     }
 
@@ -1349,7 +1462,9 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                               ),
                               const Spacer(),
                               Text(
-                                _formatPlayerTime(session.clock.duration),
+                                session.options.showRemainingTime
+                                    ? '-${_formatPlayerTime(session.clock.duration > (_seekPreview ?? session.clock.position) ? session.clock.duration - (_seekPreview ?? session.clock.position) : Duration.zero)}'
+                                    : _formatPlayerTime(session.clock.duration),
                                 key: const ValueKey('ios-player-duration'),
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: .62),
@@ -1783,15 +1898,18 @@ class _IosPlayerPageState extends ConsumerState<IosPlayerPage> {
                           bottomBar(session),
                           Align(
                             alignment: Alignment.centerLeft,
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                left: viewPadding.left + 12,
-                              ),
-                              child: glassButton(
-                                key: const ValueKey('ios-player-lock'),
-                                icon: CupertinoIcons.lock_open,
-                                label: '锁定控制栏',
-                                onPressed: _toggleLock,
+                            child: Transform.translate(
+                              offset: Offset(0, previousItem != null ? -74 : 0),
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  left: viewPadding.left + 12,
+                                ),
+                                child: glassButton(
+                                  key: const ValueKey('ios-player-lock'),
+                                  icon: CupertinoIcons.lock_open,
+                                  label: '锁定控制栏',
+                                  onPressed: _toggleLock,
+                                ),
                               ),
                             ),
                           ),

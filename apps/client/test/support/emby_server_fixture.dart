@@ -28,7 +28,8 @@ class EmbyServerFixture {
   final catalog = <String, List<Map<String, dynamic>>>{};
   int itemPageSize = 2;
   bool includeTotal = true;
-  Future<void> Function(HttpRequest)? itemsHandler,
+  Future<void> Function(HttpRequest)? resumeHandler,
+      itemsHandler,
       viewsHandler,
       detailHandler,
       userFlagHandler,
@@ -178,6 +179,15 @@ class EmbyServerFixture {
           request.response.statusCode = 401;
         } else if (similarHandler != null) {
           await similarHandler!(request);
+          return;
+        } else {
+          request.response.write(jsonEncode({'Items': []}));
+        }
+      } else if (route == '/proxy/emby/Users/$userId/Items/Resume') {
+        if (token != validToken) {
+          request.response.statusCode = 401;
+        } else if (resumeHandler != null) {
+          await resumeHandler!(request);
           return;
         } else {
           request.response.write(jsonEncode({'Items': []}));

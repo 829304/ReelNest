@@ -17,6 +17,8 @@ import '../../../../ui/ios/ios_theme.dart';
 import '../../../sources/application/emby_library_providers.dart';
 import '../../../sources/application/ios_server_backend.dart';
 import '../../../sources/application/source_providers.dart';
+import '../../../sources/presentation/ios/ios_source_error.dart';
+import '../../application/ios_movie_work.dart';
 import '../../../sources/presentation/ios/ios_source_actions.dart';
 import '../../../sources/presentation/local_media_artwork.dart';
 import '../../../sources/presentation/media_server_brand_mark.dart';
@@ -301,8 +303,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
 
     final recommendationAsync = ref.watch(iosHomeActiveRecommendationProvider);
     final board = recommendationAsync.value;
-    final heroItems =
-        board?.hero.take(7).toList(growable: false) ?? const <HomeVideo>[];
+    final heroItems = board == null
+        ? const <HomeVideo>[]
+        : dedupeIosMovieWorkCards(board.hero).take(7).toList(growable: false);
     final heroIndex = heroItems.isEmpty
         ? 0
         : _heroPage.clamp(0, heroItems.length - 1);
@@ -344,6 +347,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
           .update(heroItems.isEmpty ? null : heroAmbient);
     });
     final scans = ref.watch(sourceScansProvider);
+    final reachable = activeSource == null
+        ? null
+        : ref.watch(sourceReachabilityProvider).value?[activeSource.id];
     final activeSeed = activeSource == null
         ? null
         : ref.watch(homeSeedProvider(activeSource.id));
@@ -363,14 +369,13 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
       }
       final items = activeSource == null
           ? const <HomeVideo>[]
-          : state.items
-                .where(
-                  (video) =>
-                      video.source.id == activeSource.id &&
-                      video.belongsTo(activeSource),
-                )
-                .take(12)
-                .toList(growable: false);
+          : dedupeIosMovieWorkCards(
+              state.items.where(
+                (video) =>
+                    video.source.id == activeSource.id &&
+                    video.belongsTo(activeSource),
+              ),
+            ).take(12).toList(growable: false);
       rowLoading |= state.loading;
       rows.add(
         _IosHomeRow(
@@ -450,7 +455,9 @@ class _IosHomePageState extends ConsumerState<IosHomePage> {
         loadingMore: loadingMore,
         scanning: scanning,
         syncError: activeScan?.failed == true
-            ? (activeScan?.message ?? '媒体库同步失败，请检查服务器连接。')
+            ? iosNetworkGuidance(activeScan?.message ?? '媒体库同步失败，请检查服务器连接。')
+            : activeSource != null && reachable == false && anyContent
+            ? '${activeSource.name} 当前离线，已显示本机缓存内容。'
             : null,
       );
     }

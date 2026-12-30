@@ -40,6 +40,10 @@ class RuntimeStoragePaths {
 
   Future<Directory> screenshots() async {
     if (portable) return _portableDirectory(['userdata', 'screenshots']);
+    if (Platform.isIOS) {
+      return Directory(p.join((await support()).path, 'screenshots'))
+          .create(recursive: true);
+    }
     final configuredHome = Platform.environment['HOME'];
     final home = configuredHome != null && p.isAbsolute(configuredHome)
         ? configuredHome

@@ -15,11 +15,13 @@ import 'package:reelnest/domain/remote_media_metadata.dart';
 import 'package:reelnest/domain/source_media_type.dart';
 import 'package:reelnest/domain/source_options.dart';
 import 'package:reelnest/domain/video_library.dart';
+import 'package:reelnest/features/home/application/ios_detail_artwork_providers.dart';
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
 import 'package:reelnest/features/metadata/application/tmdb_providers.dart';
 import 'package:reelnest/features/playback/application/ios_playback_backend.dart';
+import 'package:reelnest/features/playback/domain/playback_media_source.dart';
 import 'package:reelnest/features/playback/application/online_subtitle_providers.dart';
 import 'package:reelnest/features/playback/application/playback_session.dart';
 import 'package:reelnest/features/playback/data/playback_repository.dart';
@@ -64,6 +66,7 @@ class _PipCoordinator implements IosPlaybackCoordinator {
     MediaIdentity identity, {
     Future<void> Function()? waitForSurface,
     Duration? startAt,
+    PlaybackMediaSourceSelection? source,
   }) => throw UnimplementedError();
 
   @override
@@ -585,6 +588,37 @@ void main() {
     }
     expect(saved?.name, '书房 Emby');
     expect(sheet, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('iOS settings clears the cached artwork files', (tester) async {
+    var clearCalls = 0;
+    await _pumpIosApp(
+      tester,
+      extraOverrides: [
+        iosClearArtworkCacheProvider.overrideWithValue(() async {
+          clearCalls++;
+          return 5;
+        }),
+      ],
+    );
+    await tester.tap(find.byKey(const ValueKey('ios-tab-settings')));
+    await tester.pumpAndSettle();
+    final tile = find.byKey(const ValueKey('ios-settings-clear-artwork-cache'));
+    final scroll = find.descendant(
+      of: find.byKey(const PageStorageKey<String>('ios-settings-scroll')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(tile, 240, scrollable: scroll.first);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(find.text('清除图片缓存？'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ios-cache-clear-confirm')));
+    await tester.pumpAndSettle();
+    expect(clearCalls, 1);
+    expect(find.text('已删除 5 个缓存文件。'), findsOneWidget);
+    await tester.tap(find.text('好'));
+    await tester.pumpAndSettle();
+    expect(find.text('已删除 5 个缓存文件。'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('iOS settings changes appearance and links to media servers', (

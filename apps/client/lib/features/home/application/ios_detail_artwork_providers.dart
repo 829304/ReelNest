@@ -416,6 +416,74 @@ final iosSeasonLogoProvider = FutureProvider.autoDispose
       );
     }, retry: (_, _) => null);
 
+/// Removes cached remote poster/backdrop files and clears the in-memory LRU.
+Future<int> clearIosRemoteArtworkCache() async {
+  _remoteArtworkMemory.clear();
+  try {
+    final root = RuntimeStoragePaths.current;
+    final cache = await root.managedCache();
+    final directory = Directory(p.join(cache.path, 'ios-remote-artwork'));
+    if (!await directory.exists()) return 0;
+    var removed = 0;
+    await for (final entity in directory.list()) {
+      if (entity is File) {
+        await entity.delete();
+        removed++;
+      }
+    }
+    return removed;
+  } catch (_) {
+    return 0;
+  }
+}
+
+final iosClearArtworkCacheProvider = Provider<Future<int> Function()>(
+  (_) => clearIosRemoteArtworkCache,
+);
+
+Future<void> _pruneRemoteArtworkCache(
+  Directory directory, {
+  required String keepPath,
+}) async {
+  try {
+    final files = <File>[];
+    await for (final entity in directory.list()) {
+      if (entity is File && entity.path.endsWith('.img')) files.add(entity);
+    }
+    if (files.length <= 120) return;
+    final entries = <(File, DateTime, int)>[];
+    for (final file in files) {
+      try {
+        final stat = await file.stat();
+        entries.add((file, stat.modified, stat.size));
+      } catch (_) {
+        // Ignore files removed concurrently by another cache write.
+      }
+    }
+    entries.sort((a, b) => b.$2.compareTo(a.$2));
+    const maxFiles = 120;
+    const maxBytes = 64 * 1024 * 1024;
+    var kept = 0;
+    var bytes = 0;
+    for (final (file, _, size) in entries) {
+      final keep = file.path == keepPath;
+      final withinLimit = kept < maxFiles && bytes + size <= maxBytes;
+      if (keep || withinLimit) {
+        kept++;
+        bytes += size;
+      } else {
+        try {
+          await file.delete();
+        } catch (_) {
+          // Best-effort cache pruning.
+        }
+      }
+    }
+  } catch (_) {
+    // Cache housekeeping must never fail a download.
+  }
+}
+
 const _allowedRemoteArtworkHosts = {
   'image.tmdb.org',
   'image.themoviedb.org',
@@ -491,6 +559,8 @@ Future<Uint8List?> _downloadRemoteImage(String url) async {
         await temp.writeAsBytes(data, flush: true);
         if (await cacheFile.exists()) await cacheFile.delete();
         await temp.rename(cacheFile.path);
+        final directory = cacheFile.parent;
+        await _pruneRemoteArtworkCache(directory, keepPath: cacheFile.path);
       } catch (_) {
         // Best effort cache; memory bytes are still valid for this session.
       }
