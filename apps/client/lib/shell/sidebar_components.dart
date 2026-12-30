@@ -124,7 +124,7 @@ class AppSidebarIconChip extends StatelessWidget {
       child: IconTheme(
         data: IconThemeData(
           size: 16,
-          color: active ? Colors.white : palette.iconGlyph,
+          color: active ? palette.onAccent : palette.iconGlyph,
         ),
         child: Center(child: icon),
       ),
@@ -334,10 +334,10 @@ class _AppSidebarRowState extends State<AppSidebarRow> {
                           gradient: showSelected
                               ? LinearGradient(
                                   colors: [
-                                    DesignTokens.blue.withValues(
+                                    palette.iconGlyph.withValues(
                                       alpha: dark ? .22 : .14,
                                     ),
-                                    DesignTokens.pink.withValues(
+                                    palette.iconGlyph.withValues(
                                       alpha: dark ? .16 : .10,
                                     ),
                                   ],
@@ -348,7 +348,7 @@ class _AppSidebarRowState extends State<AppSidebarRow> {
                           ),
                           border: showSelected
                               ? Border.all(
-                                  color: DesignTokens.blue.withValues(
+                                  color: palette.iconGlyph.withValues(
                                     alpha: dark ? .28 : .18,
                                   ),
                                   width: .8,
@@ -419,7 +419,7 @@ class _AppSidebarRowState extends State<AppSidebarRow> {
                                   DesignTokens.sidebarPillRadius - 1,
                                 ),
                                 border: Border.all(
-                                  color: DesignTokens.blue.withValues(
+                                  color: palette.iconGlyph.withValues(
                                     alpha: .72,
                                   ),
                                   width: 1.2,

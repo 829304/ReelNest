@@ -18,6 +18,7 @@ import '../../sources/application/emby_providers.dart';
 import '../../vault/application/vault_controller.dart';
 import '../application/playback_providers.dart';
 import '../application/playback_session.dart';
+import '../application/external_playback_service.dart';
 import '../application/transient_playback_providers.dart';
 import '../application/external_playback_providers.dart';
 import '../domain/transient_playback_target.dart';
@@ -59,6 +60,16 @@ class PlayerWindowHost {
   Future<void> _park() async {
     await window.hide();
     runApp(const SizedBox.shrink());
+    // Let the old ProviderScope and player page unmount before the reusable
+    // window enters its grace period. This keeps the native player and its
+    // subscriptions from surviving until the eventual window retirement.
+    try {
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(seconds: 1),
+      );
+    } catch (_) {
+      // Window parking must remain best-effort if a frame is unavailable.
+    }
     await window.setWindowMethodHandler(_handleIdle);
     _expiry = Timer(
       const Duration(milliseconds: 5500),
@@ -105,7 +116,8 @@ class PlayerWindowHost {
     } on MissingPluginException {
       // Older runners use the same conservative close path.
     } finally {
-      await windowManager.close();
+      await _unregisterWindowHandler(window);
+      await _closeCommittedWindow();
     }
   }
 }
@@ -134,6 +146,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   late final MediaIdentity _initial;
   TransientPlaybackTarget? _initialTransient;
   bool _destroyed = false;
+  bool _policyCancelled = false;
   bool _forceClose = false;
   bool _sensitive = false;
   final _vaultChannelReady = Completer<void>();
@@ -146,6 +159,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
   MediaIdentity? _windowGeometryIdentity;
   double? _windowGeometryAspect;
   bool _windowConfigured = false;
+  bool _surfaceReady = !Platform.isMacOS;
   @override
   void initState() {
     super.initState();
@@ -163,7 +177,10 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     _session = PlaybackSession(
       sources: ref.read(sourceRepositoryProvider),
       records: ref.read(playbackRepositoryProvider),
-      createEngine: MediaKitVideoEngine.new,
+      warmEmbyEngine: Platform.isMacOS,
+      createEngine: () => Platform.isMacOS && mounted && !_destroyed
+          ? MediaKitVideoEngine.forWindow(View.of(context).physicalSize)
+          : MediaKitVideoEngine(),
       emby: connections,
       cache: ref.read(embyCacheProvider),
       diagnostics: _diagnostics,
@@ -185,7 +202,10 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     _session.timeline.addListener(_onTimelineChanged);
     windowManager.addListener(this);
     unawaited(
-      _configure().catchError((Object error, StackTrace stack) {
+      _configure().whenComplete(_attachSurface).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
         _diagnostics.begin().failure(
           'window_configuration_failed',
           error,
@@ -193,6 +213,14 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         );
       }),
     );
+  }
+
+  // Commit a plain frame at the presented AppKit size before creating the
+  // media_kit texture. The Flutter engine still renders during configuration.
+  Future<void> _attachSurface() async {
+    if (_surfaceReady || _destroyed || !mounted) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && !_destroyed) setState(() => _surfaceReady = true);
   }
 
   void _onPlaybackChanged() {
@@ -219,7 +247,18 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     _syncWindowGeometry();
   }
 
-  void _onTimelineChanged() => _syncWindowGeometry();
+  int _soakUpdates = 0, _soakBufferStarts = 0;
+  bool _soakBuffering = false;
+
+  void _onTimelineChanged() {
+    if (const bool.fromEnvironment('REELNEST_SOAK')) {
+      _soakUpdates++;
+      final buffering = _session.clock.buffering;
+      if (buffering && !_soakBuffering) _soakBufferStarts++;
+      _soakBuffering = buffering;
+    }
+    _syncWindowGeometry();
+  }
 
   double _resolvedVideoAspect() {
     final engine = _session.engine;
@@ -252,7 +291,9 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     _windowGeometryIdentity = identity;
     _windowGeometryAspect = aspect;
     _windowGeometry = _windowGeometry
-        .then((_) => _windowCoordinator.applyMediaAspect(aspect))
+        .then((_) async {
+          if (!_destroyed) await _windowCoordinator.applyMediaAspect(aspect);
+        })
         .catchError((Object error, StackTrace stack) {
           _diagnostics.begin().failure(
             'window_aspect_update_failed',
@@ -296,8 +337,19 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     await _destroy(privacy: true);
   }
 
+  Future<void> _present() async {
+    if (Platform.isMacOS) {
+      await const MethodChannel('reelnest/player_window')
+          .invokeMethod<void>('present');
+    } else {
+      await widget.window.show();
+      if (!_destroyed) await windowManager.focus();
+    }
+  }
+
   Future<void> _configure() async {
     await windowManager.setPreventClose(true);
+    if (_destroyed) return;
     await windowManager.setTitleBarStyle(
       TitleBarStyle.hidden,
       windowButtonVisibility: hasNativePlayerWindowButtons,
@@ -312,9 +364,8 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         }
         // A reused hidden/minimized window must render the surface commit
         // before open() can start playback and return to the caller.
-        await widget.window.show();
+        await _present();
         if (_destroyed) throw vaultLockedFailure;
-        if (!Platform.isMacOS) await windowManager.focus();
         final id = _identity(Map<String, dynamic>.from(call.arguments as Map));
         final rawTarget = (call.arguments as Map)['transient'];
         if (rawTarget is Map) {
@@ -333,9 +384,12 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
           }
           return null;
         }
-        if (_session.item?.identity != id || _session.error != null) {
+        final version = (call.arguments as Map)['mediaVersion'] as String?;
+        if (_session.item?.identity != id ||
+            _session.mediaVersion != version ||
+            _session.error != null) {
           final previousRefresh = _identityRefresh;
-          await _session.open(id);
+          await _session.openResource(id, version);
           // A successful switch already notified the main window through the
           // session listener. Failed opens and same-item retries may not do so.
           final refresh = _identityRefresh;
@@ -344,10 +398,17 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
           } else {
             await refresh;
           }
-          if (_session.item?.identity != id || _session.error != null) {
+          if (!_session.lastOpenSucceeded ||
+              _session.item?.identity != id ||
+              _session.mediaVersion != version ||
+              _session.error != null) {
             throw PlatformException(
               code: 'playback_open_failed',
-              message: _session.saveError ?? _session.error ?? '视频未能打开。',
+              message:
+                  _session.transitionMessage ??
+                  _session.saveError ??
+                  _session.error ??
+                  '视频未能打开。',
             );
           }
         }
@@ -368,7 +429,7 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       }
       if (call.method == 'close') {
         _forceClose |= call.arguments != 'allowReuse';
-        await _page.currentState?.requestClose();
+        await _requestClose();
         if (!_destroyed) _forceClose = false;
         return _destroyed;
       }
@@ -381,19 +442,45 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
         }
         return null;
       }
+      // Memory lifecycle runs use the real player window and native window
+      // manager, while keeping this probe out of normal builds.
+      if (const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE') &&
+          call.method == 'memoryFullscreen') {
+        if (_destroyed) return false;
+        await windowManager.setFullScreen(call.arguments == true);
+        return await windowManager.isFullScreen();
+      }
+      if (const bool.fromEnvironment('REELNEST_SOAK') &&
+          const bool.fromEnvironment('REELNEST_ENGINE_PROBE') &&
+          call.method == 'probePlaying') {
+        if (_destroyed || call.arguments is! bool) return false;
+        if (_session.clock.playing != call.arguments) await _session.toggle();
+        return true;
+      }
       if (call.method == 'status') {
         return {
           'closing': _destroyed || (_page.currentState?.closing ?? false),
-          'loading': _session.loading,
+          'starting': Platform.isMacOS && _page.currentState == null,
+          'loading': _session.loading || !_surfaceReady,
           'error': _session.error,
           'positionMs': _session.clock.position.inMilliseconds,
           'durationMs': _session.clock.duration.inMilliseconds,
           'playing': _session.clock.playing,
+          if (const bool.fromEnvironment('REELNEST_SOAK')) ...{
+            'engineMs': _session.engine?.clock.position.inMilliseconds,
+            'updates': _soakUpdates,
+            'bufferStarts': _soakBufferStarts,
+            'fullscreen': await windowManager.isFullScreen(),
+            'focused': await windowManager.isFocused(),
+            'buffering': _session.clock.buffering,
+            'volume': _session.clock.volume,
+          },
         };
       }
       throw MissingPluginException('Unknown player window method');
     });
     _vaultChannelReady.complete();
+    if (_destroyed) return;
     await windowManager.setTitle('ReelNest');
     var preferredWidth = PlayerWindowCoordinator.defaultPreferredWidth;
     try {
@@ -404,15 +491,15 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     } catch (_) {
       // Opening playback must not depend on a non-essential preference read.
     }
+    if (_destroyed) return;
     await _windowCoordinator.configureNormalWindow(
       aspect: 16 / 9,
       preferredWidth: preferredWidth,
     );
     _windowConfigured = true;
     if (_destroyed) return;
-    await widget.window.show();
+    await _present();
     if (_destroyed) return;
-    if (!Platform.isMacOS) await windowManager.focus();
     _syncWindowGeometry();
   }
 
@@ -490,6 +577,13 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       await _session.close(discardProgress: true);
     }
     await _notifyMain();
+    // The policy stream belongs to this window's connection scope. Cancel it
+    // before closing repositories so a late policy event cannot retain the
+    // session, window state or connection while the native child is draining.
+    if (!_policyCancelled) {
+      _policyCancelled = true;
+      await _policyChanges.cancel();
+    }
     // Finish this engine's cache work while its database and plugins still live.
     // ProviderScope disposal does not await asynchronous onDispose callbacks.
     await ref.read(embyCacheProvider).dispose();
@@ -523,13 +617,29 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
       }
     }
     await windowManager.setPreventClose(false);
-    await windowManager.close();
+    // Only the committed, non-reusable child reaches here. Remove the
+    // closure that owns this State while the messenger is still attached.
+    if (Platform.isMacOS && _vaultChannelReady.isCompleted) {
+      await _unregisterWindowHandler(widget.window);
+    }
+    await _closeCommittedWindow();
+    // The macOS engine remains alive for mpv's delayed destroy. Unmount
+    // the session and ProviderScope without waiting for a hidden vsync.
+    if (Platform.isMacOS && mounted) runApp(const SizedBox.shrink());
+  }
+
+  Future<void> _requestClose() {
+    final page = _page.currentState;
+    if (page != null) return page.requestClose();
+    // No session has opened yet. Never park an uninitialized host.
+    _forceClose = true;
+    return _destroy();
   }
 
   @override
   void onWindowClose() {
     if (!_destroyed) {
-      unawaited(_page.currentState?.requestClose() ?? Future.value());
+      unawaited(_requestClose());
     }
   }
 
@@ -539,45 +649,87 @@ class _PlayerWindowAppState extends ConsumerState<PlayerWindowApp>
     windowManager.removeListener(this);
     _session.removeListener(_onPlaybackChanged);
     _session.timeline.removeListener(_onTimelineChanged);
-    unawaited(_policyChanges.cancel());
+    if (!_policyCancelled) {
+      _policyCancelled = true;
+      unawaited(_policyChanges.cancel());
+    }
     _windowCoordinator.dispose();
     _session.dispose();
     unawaited(_diagnostics.close());
     super.dispose();
   }
 
+  // The first plain frame and the video frame share one theme per window.
+  final _theme = ThemeData.dark(useMaterial3: true);
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: ThemeData.dark(useMaterial3: true),
-    home: TransientMediaDropTarget(
-      openFile: ref.read(transientPlaybackLauncherProvider).openFile,
-      onError: (error) {
-        _session.transitionMessage = error is SourceFailure
-            ? error.message
-            : '视频未能打开，请检查文件或重试。';
-        if (mounted) setState(() {});
+    theme: _theme,
+    home: !_surfaceReady ? const ColoredBox(color: Colors.black) : _player(),
+  );
+
+  Widget _player() => TransientMediaDropTarget(
+    openFile: ref.read(transientPlaybackLauncherProvider).openFile,
+    onError: (error) {
+      _session.transitionMessage = error is SourceFailure
+          ? error.message
+          : '视频未能打开，请检查文件或重试。';
+      if (mounted) setState(() {});
+    },
+    child: VideoPlayerPage(
+      key: _page,
+      identity: _initial,
+      initialTransient: _initialTransient,
+      initialVersion: widget.arguments['mediaVersion'] as String?,
+      session: _session,
+      closeWindow: _destroy,
+      setFullscreen: windowManager.setFullScreen,
+      windowCoordinator: _windowCoordinator,
+      openExternal: () async {
+        final launcher = ref.read(externalPlaybackServiceProvider);
+        final target = _session.transientTarget;
+        if (target != null) {
+          await launcher.openTransient(target);
+        } else if (_session.mediaVersion case final version?) {
+          await launchVersion(
+            launcher,
+            _session.item?.identity ?? _initial,
+            version,
+          );
+        } else if (_session.item != null) {
+          await launcher.openLibrary(_session.item!.identity);
+        } else {
+          await launcher.openLibrary(_initial);
+        }
       },
-      child: VideoPlayerPage(
-        key: _page,
-        identity: _initial,
-        initialTransient: _initialTransient,
-        session: _session,
-        closeWindow: _destroy,
-        setFullscreen: windowManager.setFullScreen,
-        windowCoordinator: _windowCoordinator,
-        openExternal: () async {
-          final launcher = ref.read(externalPlaybackServiceProvider);
-          final target = _session.transientTarget;
-          if (target != null) {
-            await launcher.openTransient(target);
-          } else if (_session.item != null) {
-            await launcher.openLibrary(_session.item!.identity);
-          } else {
-            await launcher.openLibrary(_initial);
-          }
-        },
-      ),
     ),
   );
+}
+
+// Both parked and live windows own an IPC handler. Keep it through reuse,
+// then remove it before the native messenger starts shutting down.
+Future<void> _unregisterWindowHandler(WindowController window) async {
+  try {
+    await window.setWindowMethodHandler(null);
+  } on MissingPluginException {
+    // The native window was already removed.
+  } on WindowChannelException {
+    // A concurrent unregister must not prevent the committed close.
+  } on PlatformException {
+    // The plugin may already have detached.
+  }
+}
+
+Future<void> _closeCommittedWindow() async {
+  if (Platform.isMacOS) {
+    try {
+      await const MethodChannel('reelnest/player_window')
+          .invokeMethod<void>('closeCommitted');
+      return;
+    } on MissingPluginException {
+      // Older runners only expose window_manager.
+    }
+  }
+  await windowManager.close();
 }

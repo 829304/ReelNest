@@ -171,62 +171,35 @@ class _PlayerMarkerPanelState extends State<PlayerMarkerPanel> {
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 10,
               children: [
-                Row(
-                  spacing: 10,
-                  children: [
-                    Icon(
-                      Icons.bookmark_outline,
-                      size: 16,
-                      color: palette.primary,
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '章节与播放标记',
-                            style: TextStyle(
-                              color: palette.primary,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            '仅管理 ReelNest 内部索引',
-                            style: TextStyle(
-                              color: palette.subdued,
-                              fontSize: 10.5,
-                            ),
-                          ),
-                        ],
+                PlayerPanelHeading(
+                  palette: palette,
+                  title: '章节与播放标记',
+                  subtitle: '仅管理 ReelNest 内部索引',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        formatPrecisionTime(current),
+                        style: TextStyle(
+                          color: palette.accent,
+                          fontSize: 12,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    ),
-                    Text(
-                      formatPrecisionTime(current),
-                      style: TextStyle(
-                        color: palette.secondary,
-                        fontSize: 11,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    SizedBox(
-                      width: 26,
-                      height: 26,
-                      child: IconButton(
+                      IconButton(
                         key: const ValueKey('refresh-playback-markers'),
                         tooltip: '刷新章节与标记',
-                        padding: EdgeInsets.zero,
                         onPressed: _canUse
                             ? () => unawaited(session.refreshTimeline())
                             : null,
                         icon: Icon(
                           Icons.refresh_rounded,
-                          size: 14,
+                          size: 17,
                           color: palette.secondary,
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 Row(
                   spacing: 7,
@@ -780,11 +753,13 @@ class _PlayerPrecisionMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screen = MediaQuery.sizeOf(context);
-    const width = 286.0;
+    final width = math.min(312.0, math.max(0.0, screen.width - 24));
     final estimatedHeight = onOpenExternal == null ? 398.0 : 432.0;
-    final maxHeight = math.max(120.0, screen.height - 24);
+    final maxHeight = math.max(0.0, screen.height - 24);
     final visibleHeight = math.min(estimatedHeight, maxHeight);
-    final left = position.dx.clamp(12, screen.width - width - 12).toDouble();
+    final left = position.dx
+        .clamp(12, math.max(12.0, screen.width - width - 12))
+        .toDouble();
     final top = position.dy
         .clamp(12, math.max(12.0, screen.height - visibleHeight - 12))
         .toDouble();
@@ -797,14 +772,12 @@ class _PlayerPrecisionMenu extends StatelessWidget {
             top: top,
             width: width,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxHeight),
+              constraints: BoxConstraints(
+                maxHeight: math.max(0.0, screen.height - top - 12),
+              ),
               child: PlayerPanelEntrance(
                 child: AnimatedBuilder(
-                  animation: Listenable.merge([
-                    session,
-                    session.precision,
-                    session.timeline,
-                  ]),
+                  animation: Listenable.merge([session, session.precision]),
                   builder: (context, _) {
                     final state = session.precision.value;
                     final loop = state.loop;
@@ -813,7 +786,8 @@ class _PlayerPrecisionMenu extends StatelessWidget {
                       child: PlayerPanelSurface(
                         key: const ValueKey('player-precision-menu'),
                         palette: palette,
-                        radius: 15,
+                        radius: 20,
+                        liveMaterial: true,
                         shadowRadius: 18,
                         shadowOffset: const Offset(0, 8),
                         child: SingleChildScrollView(
@@ -961,8 +935,8 @@ class _PlayerPrecisionMenu extends StatelessWidget {
     child: Text(
       title,
       style: TextStyle(
-        color: palette.subdued,
-        fontSize: 10,
+        color: palette.accent,
+        fontSize: 12,
         fontWeight: FontWeight.w700,
       ),
     ),
@@ -980,7 +954,7 @@ class _PlayerPrecisionMenu extends StatelessWidget {
     key: key,
     palette: palette,
     selected: selected,
-    minHeight: 34,
+    minHeight: 36,
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
     onTap: onTap == null ? null : () => unawaited(onTap()),
     fill: Colors.transparent,
@@ -988,13 +962,13 @@ class _PlayerPrecisionMenu extends StatelessWidget {
     child: Row(
       spacing: 8,
       children: [
-        Icon(icon, size: 15, color: palette.primary),
+        Icon(icon, size: 17, color: palette.secondary),
         Expanded(
           child: Text(
             title,
             style: TextStyle(
               color: palette.primary,
-              fontSize: 11.5,
+              fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -1007,9 +981,18 @@ class _PlayerPrecisionMenu extends StatelessWidget {
         if (shortcut != null)
           Padding(
             padding: const EdgeInsets.only(left: 4),
-            child: Text(
-              shortcut,
-              style: TextStyle(color: palette.subdued, fontSize: 9.5),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: palette.choiceFill,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Text(
+                  shortcut,
+                  style: TextStyle(color: palette.secondary, fontSize: 11),
+                ),
+              ),
             ),
           ),
       ],
@@ -1025,7 +1008,7 @@ class _PlayerPrecisionMenu extends StatelessWidget {
   }) => PlayerMenuRowSurface(
     key: key,
     palette: palette,
-    minHeight: 34,
+    minHeight: 36,
     padding: const EdgeInsets.symmetric(horizontal: 8),
     fill: palette.choiceFill,
     stroke: palette.rowStroke,

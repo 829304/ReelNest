@@ -1,16 +1,18 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../platform/file_picker.dart';
+import '../../../player/video_tracks.dart';
 import '../../../ui/widgets/slider_overlay_scope.dart';
-import '../../../domain/media_source.dart';
 
 import '../application/playback_session.dart';
 import '../domain/online_subtitle.dart';
 import 'player_behavior_settings.dart';
+import 'player_episode_rail.dart';
 import 'player_basic_settings.dart';
 import 'player_precision_controls.dart';
 import 'player_visuals.dart';
@@ -19,6 +21,7 @@ enum PlayerPanel {
   subtitles,
   audio,
   volume,
+  speed,
   episodes,
   settings,
   quality,
@@ -28,77 +31,103 @@ enum PlayerPanel {
 Future<void> showPlayerPanel(
   BuildContext context, {
   required Rect anchor,
+  Rect? Function()? measureAnchor,
   required PlayerPanel panel,
   required PlaybackSession session,
   required PlayerPalette palette,
-}) => showGeneralDialog<void>(
-  context: context,
-  barrierDismissible: true,
-  barrierLabel: '关闭播放器面板',
-  barrierColor: Colors.transparent,
-  transitionDuration: Duration.zero,
-  pageBuilder: (context, _, _) {
-    final screen = MediaQuery.sizeOf(context);
-    final width = (switch (panel) {
-      PlayerPanel.subtitles => 360.0,
-      PlayerPanel.audio => 300.0,
-      PlayerPanel.volume => 338.0,
-      PlayerPanel.episodes => 320.0,
-      PlayerPanel.settings => 420.0,
-      PlayerPanel.quality => 300.0,
-      PlayerPanel.markers => 330.0,
-    }).clamp(0, screen.width - 16).toDouble();
-    final bottom = (screen.height - anchor.top + 6)
-        .clamp(8, screen.height - 80)
-        .toDouble();
-    final maxHeight = (screen.height - bottom - 8)
-        .clamp(
-          72,
-          panel == PlayerPanel.subtitles
-              ? 540
-              : panel == PlayerPanel.settings
-              ? 520
-              : panel == PlayerPanel.markers
-              ? 480
-              : 420,
-        )
-        .toDouble();
-    return Theme(
-      data: playerOverlayThemeData(Theme.of(context)),
-      child: Stack(
-        children: [
-          Positioned(
-            left: (anchor.center.dx - width / 2)
-                .clamp(8, screen.width - width - 8)
-                .toDouble(),
-            bottom: bottom,
-            width: width,
-            child: PlayerPanelEntrance(
-              child: CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.escape): () =>
-                      Navigator.pop(context),
-                },
-                child: Focus(
-                  autofocus: true,
-                  child: PlayerTrackPopover(
-                    panel: panel,
-                    session: session,
-                    palette: palette,
-                    maxHeight: maxHeight,
+}) {
+  var anchorSize = MediaQuery.sizeOf(context);
+  var measured = anchor;
+  var lastSize = anchorSize;
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭播放器面板',
+    barrierColor: Colors.transparent,
+    transitionDuration: Duration.zero,
+    pageBuilder: (context, _, _) => StatefulBuilder(
+      builder: (context, update) {
+        final screen = MediaQuery.sizeOf(context);
+        // Re-measure after the dock has wrapped, not while its layout is dirty.
+        if (measureAnchor != null && screen != lastSize) {
+          lastSize = screen;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!context.mounted ||
+                screen != lastSize ||
+                ModalRoute.isCurrentOf(context) != true) {
+              return;
+            }
+            final next = measureAnchor();
+            if (next != null) {
+              update(() {
+                measured = next;
+                anchorSize = screen;
+              });
+            }
+          });
+        }
+        final dockInset = anchorSize.height - measured.top + 10;
+        final rail = panel == PlayerPanel.episodes;
+        final edge = math.min(8.0, screen.shortestSide / 4);
+        final preferred = switch (panel) {
+          PlayerPanel.subtitles => (394.0, 540.0),
+          PlayerPanel.audio => (350.0, 420.0),
+          PlayerPanel.volume => (338.0, 420.0),
+          PlayerPanel.episodes => (screen.width, screen.height),
+          PlayerPanel.speed => (360.0, 420.0),
+          PlayerPanel.settings => (420.0, 520.0),
+          PlayerPanel.quality => (344.0, 420.0),
+          PlayerPanel.markers => (380.0, 480.0),
+        };
+        final width = math.min(preferred.$1, screen.width - edge * 2);
+        // Keep menus attached to the bottom dock when resizing or leaving full screen.
+        final center =
+            measured.center.dx * screen.width / math.max(1.0, anchorSize.width);
+        final left = (center - width / 2)
+            .clamp(edge, math.max(edge, screen.width - width - edge))
+            .toDouble();
+        final bottom = rail
+            ? 0.0
+            : dockInset
+                  .clamp(edge, math.max(edge, screen.height - edge - 128))
+                  .toDouble();
+        final maxHeight = math.min(preferred.$2, screen.height - bottom - edge);
+        return Theme(
+          data: playerOverlayThemeData(Theme.of(context)),
+          child: Stack(
+            children: [
+              Positioned(
+                right: rail ? 0 : null,
+                left: rail ? 0 : left,
+                bottom: bottom,
+                width: rail ? null : width,
+                child: PlayerPanelEntrance(
+                  child: CallbackShortcuts(
+                    bindings: {
+                      const SingleActivator(LogicalKeyboardKey.escape): () =>
+                          Navigator.pop(context),
+                    },
+                    child: Focus(
+                      autofocus: !rail,
+                      child: PlayerTrackPopover(
+                        panel: panel,
+                        session: session,
+                        palette: palette,
+                        maxHeight: maxHeight,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
-    );
-  },
-);
+        );
+      },
+    ),
+  );
+}
 
-/// Dimensions, spacing, headings and rows translated from the original
-/// PlayerView popovers.
+/// Anchored controls and the episode rail share the same session.
 class PlayerTrackPopover extends StatefulWidget {
   const PlayerTrackPopover({
     required this.panel,
@@ -204,7 +233,17 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) {
+    if (widget.panel == PlayerPanel.episodes) {
+      return Material(
+        type: MaterialType.transparency,
+        child: PlayerEpisodeRail(session: session, palette: palette),
+      );
+    }
+    return _popover();
+  }
+
+  Widget _popover() => AnimatedBuilder(
     animation: widget.panel == PlayerPanel.markers
         ? _markerPanelUpdates
         : Listenable.merge([session, session.tracks, session.volumeLevel]),
@@ -214,22 +253,33 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
         constraints: BoxConstraints(maxHeight: widget.maxHeight),
         child: PlayerPanelSurface(
           palette: palette,
+          liveMaterial: true,
           shadowRadius: 18,
           shadowOffset: const Offset(0, 8),
           child: SingleChildScrollView(
             padding: widget.panel == PlayerPanel.volume
-                ? const EdgeInsets.symmetric(horizontal: 13, vertical: 11)
-                : const EdgeInsets.all(12),
+                ? const EdgeInsets.symmetric(horizontal: 16, vertical: 16)
+                : const EdgeInsets.all(15),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: widget.panel == PlayerPanel.volume ? 9 : 10,
+              spacing: widget.panel == PlayerPanel.volume ? 14 : 6,
               children: [
                 ...switch (widget.panel) {
                   PlayerPanel.audio => _audio(),
                   PlayerPanel.subtitles => _subtitles(),
                   PlayerPanel.volume => _volume(),
-                  PlayerPanel.episodes => _episodes(),
+                  PlayerPanel.speed => [
+                    _header(
+                      '播放倍速',
+                      session.options.rememberRate && session.item != null
+                          ? '记忆本片倍速'
+                          : '仅本次播放',
+                      '',
+                    ),
+                    PlayerSpeedControl(session: session, palette: palette),
+                  ],
+                  PlayerPanel.episodes => const <Widget>[],
                   PlayerPanel.settings => _settings(),
                   PlayerPanel.quality => _quality(),
                   PlayerPanel.markers => [
@@ -265,7 +315,7 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
     ),
   );
   List<Widget> _quality() => [
-    _header('清晰度', '根据片源能力切换播放质量', PlayerSymbol.quality, session.quality.label),
+    _header('清晰度', '根据片源能力切换播放质量', session.quality.label),
     for (final option in session.qualityOptions)
       _row(
         option.id,
@@ -278,86 +328,15 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
         },
       ),
   ];
-  List<Widget> _episodes() => [
-    _header(
-      '剧集列表',
-      '选择同系列中的其他剧集',
-      PlayerSymbol.episodes,
-      '${session.queue.items.length} 集',
-    ),
-    SizedBox(
-      height: (session.queue.items.length * 52.0).clamp(
-        0,
-        (widget.maxHeight - 96).clamp(0, 380),
-      ),
-      child: ListView.separated(
-        key: ValueKey(session.item?.identity),
-        itemCount: session.queue.items.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 4),
-        itemBuilder: (_, index) {
-          final episode = session.queue.items[index];
-          return _row(
-            'episode-${episode.identity.sourceId}-${episode.identity.localId}',
-            episode.title,
-            _episodeSubtitle(episode),
-            episode.identity == session.item?.identity,
-            () => session.open(episode.identity),
-          );
-        },
-      ),
-    ),
-  ];
-
-  String? _episodeSubtitle(IndexedMedia episode) {
-    final parts = <String>[];
-    if (episode.episodeNumber != null) {
-      parts.add(
-        episode.seasonNumber != null
-            ? episode.episodeLabel
-            : '第 ${episode.episodeNumber} 集',
-      );
-    }
-    final record = session.queueRecords[episode.identity];
-    if (record != null && record.duration > Duration.zero) {
-      parts.add('${(record.duration.inSeconds / 60).round()} 分钟');
-    }
-    if (episode.identity == session.item?.identity) {
-      parts.add('正在播放');
-    } else if (record?.watched == true) {
-      parts.add('已看');
-    } else if (record != null && record.progress > .02) {
-      parts.add('看到 ${(record.progress * 100).round()}%');
-    }
-    return parts.isEmpty ? null : parts.join(' · ');
-  }
-
   List<Widget> _settings() => [
-    _header('播放器设置', '常用播放与时间轴选项', PlayerSymbol.settings, ''),
-    Text(
-      '播放',
-      style: TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        color: palette.subdued,
-      ),
+    _header(
+      '播放器设置',
+      session.options.rememberRate && session.item != null ? '记忆本片倍速' : '仅本次播放',
+      '',
     ),
-    Row(
-      spacing: 10,
-      children: [
-        Text('倍速', style: TextStyle(fontSize: 12, color: palette.secondary)),
-        Expanded(
-          child: PlayerSpeedControl(session: session, palette: palette),
-        ),
-      ],
-    ),
-    Text(
-      '完整设置',
-      style: TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-        color: palette.subdued,
-      ),
-    ),
+    PlayerSpeedControl(session: session, palette: palette),
+    const SizedBox(height: 4),
+    _divider(),
     InkWell(
       onTap: () {
         final navigatorContext = Navigator.of(context).context;
@@ -367,103 +346,67 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
         );
       },
       borderRadius: BorderRadius.circular(10),
-      child: Container(
-        height: 30,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: palette.choiceFill,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          '打开内置播放器设置',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: palette.primary,
-          ),
-        ),
-      ),
-    ),
-  ];
-  Widget _header(
-    String title,
-    String subtitle,
-    PlayerSymbol symbol,
-    String value,
-  ) => Padding(
-    padding: const EdgeInsets.only(bottom: 2),
-    child: Row(
-      spacing: 10,
-      children: [
-        Container(
-          width: 28,
-          height: 28,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: palette.selectedFill,
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(color: palette.selectedStroke, width: .8),
-          ),
-          child: PlayerSymbolIcon(symbol, size: 13, color: palette.primary),
-        ),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 2,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        child: Row(
+          spacing: 10,
+          children: [
+            Icon(Icons.tune_rounded, size: 19, color: palette.accent),
+            Expanded(
+              child: Text(
+                '打开内置播放器设置',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                   color: palette.primary,
                 ),
               ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: palette.subdued),
-              ),
-            ],
-          ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: palette.secondary,
+              size: 18,
+            ),
+          ],
         ),
-        if (value.isNotEmpty)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 120),
-            child: Container(
-              height: 24,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                color: palette.choiceFill,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: palette.rowStroke, width: .7),
-              ),
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: palette.secondary,
+      ),
+    ),
+  ];
+
+  Widget _header(String title, String subtitle, String value) =>
+      PlayerPanelHeading(
+        palette: palette,
+        title: title,
+        subtitle: subtitle,
+        trailing: value.isEmpty
+            ? null
+            : ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 110),
+                child: Tooltip(
+                  message: value,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.accent,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
-    ),
-  );
+      );
+
   Widget _row(
     String key,
     String title,
     String? subtitle,
     bool selected,
-    Future<void> Function() action,
-  ) => Semantics(
+    Future<void> Function() action, {
+    IconData? icon,
+  }) => Semantics(
     selected: selected,
     button: true,
     child: PlayerMenuRowSurface(
@@ -471,64 +414,103 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
       palette: palette,
       selected: selected,
       onTap: () => unawaited(action()),
+      minHeight: 42,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      fill: Colors.transparent,
+      stroke: Colors.transparent,
       child: Row(
-        spacing: 9,
+        spacing: 12,
         children: [
-          SizedBox(
-            width: 18,
-            child: PlayerSymbolIcon(
-              selected ? PlayerSymbol.check : PlayerSymbol.circle,
-              size: 14,
-              color: selected ? palette.primary : palette.subdued,
+          if (icon != null)
+            Icon(
+              icon,
+              size: 18,
+              color: selected ? palette.accent : palette.secondary,
             ),
-          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 2,
+              spacing: 4,
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: palette.primary,
+                Tooltip(
+                  message: title,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? palette.accent : palette.primary,
+                    ),
                   ),
                 ),
                 if (subtitle?.isNotEmpty == true)
-                  Text(
-                    subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: palette.secondary),
+                  Tooltip(
+                    message: subtitle!,
+                    child: Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: palette.secondary),
+                    ),
                   ),
               ],
             ),
           ),
+          if (selected)
+            Icon(Icons.check_circle_rounded, color: palette.accent, size: 19),
         ],
       ),
     ),
   );
-  Widget _divider() => Container(height: .7, color: palette.divider);
-  Widget _section(String title) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: 10,
-    children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: _divider(),
+
+  Widget _trackRow(
+    VideoTrack track, {
+    required String group,
+    required int? selectedId,
+    required Future<void> Function(int) select,
+  }) {
+    final name = track.title?.trim() ?? '';
+    final language = track.language?.trim().toUpperCase() ?? '';
+    final codec = track.codec?.trim().toUpperCase() ?? '';
+    final title = name.isNotEmpty
+        ? name
+        : language.isNotEmpty
+        ? language
+        : track.displayName;
+    final detail = <String>{
+      if (group == 'secondary') '显示在画面顶部',
+      if (language.isNotEmpty && language != title.toUpperCase()) language,
+      if (codec.isNotEmpty && codec != title.toUpperCase()) codec,
+      if (track.external) group == 'audio' ? '外部音轨' : '外挂字幕',
+      'ID ${track.id}',
+    };
+    return _row(
+      '$group-${track.id}',
+      title,
+      detail.join(' · '),
+      track.id == selectedId,
+      () => select(track.id),
+      icon: switch (group) {
+        'audio' => Icons.graphic_eq_rounded,
+        'secondary' => Icons.translate_rounded,
+        _ => Icons.subtitles_outlined,
+      },
+    );
+  }
+
+  Widget _divider() => Divider(height: 1, color: palette.divider);
+  Widget _section(String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(6, 10, 6, 2),
+    child: Text(
+      title,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: palette.secondary,
       ),
-      Text(
-        title,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: palette.secondary,
-        ),
-      ),
-    ],
+    ),
   );
   List<Widget> _audio() {
     final state = session.tracks.value;
@@ -536,18 +518,14 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
         .where((t) => t.id == state.audioId)
         .firstOrNull;
     return [
-      _header(
-        '音轨',
-        '选择声音轨道与语言',
-        PlayerSymbol.audio,
-        selected?.displayName ?? '自动',
-      ),
+      _header('音轨', '选择声音轨道与语言', selected?.displayName ?? '自动'),
       _row(
         'audio-auto',
         '自动选择',
         '由播放器选择默认音轨',
         selected == null,
         () => session.selectAudio(null),
+        icon: Icons.auto_awesome_outlined,
       ),
       if (state.audio.isEmpty)
         Text(
@@ -555,12 +533,11 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
           style: TextStyle(fontSize: 12, color: palette.secondary),
         ),
       for (final track in state.audio)
-        _row(
-          'audio-${track.id}',
-          track.displayName,
-          'ID ${track.id}',
-          track.id == state.audioId,
-          () => session.selectAudio(track.id),
+        _trackRow(
+          track,
+          group: 'audio',
+          selectedId: state.audioId,
+          select: session.selectAudio,
         ),
     ];
   }
@@ -574,18 +551,14 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
     final external = state.subtitles.where((t) => t.external).toList();
     final delay = state.subtitleDelay;
     return [
-      _header(
-        '字幕',
-        '内嵌、同目录与在线字幕',
-        PlayerSymbol.subtitle,
-        selected?.displayName ?? '关闭',
-      ),
+      _header('字幕', '内嵌、同目录与在线字幕', selected?.displayName ?? '关闭'),
       _row(
         'subtitle-off',
         '关闭字幕',
         null,
         selected == null,
         () => session.selectSubtitle(null),
+        icon: Icons.subtitles_off_outlined,
       ),
       _row(
         'subtitle-auto',
@@ -593,6 +566,7 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
         '扫描同目录字幕文件',
         state.autoSubtitles,
         session.enableAutoSubtitles,
+        icon: Icons.folder_open_rounded,
       ),
       _row(
         'subtitle-file',
@@ -600,28 +574,37 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
         '选择任意位置的字幕文件（srt / ass / vtt 等）',
         false,
         _openSubtitle,
+        icon: Icons.note_add_outlined,
       ),
       _divider(),
-      Row(
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        runSpacing: 6,
         children: [
-          PlayerSymbolIcon(
-            PlayerSymbol.timer,
-            size: 12,
-            color: palette.secondary,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PlayerSymbolIcon(
+                PlayerSymbol.timer,
+                size: 12,
+                color: palette.secondary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '字幕快慢',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: palette.secondary,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 6),
-          Text(
-            '字幕快慢',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: palette.secondary,
-            ),
-          ),
-          const Spacer(),
-          SizedBox(
-            width: 186,
+          FittedBox(
+            fit: BoxFit.scaleDown,
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.end,
               spacing: 6,
               children: [
@@ -632,7 +615,7 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
                 ),
                 Container(
                   width: 76,
-                  height: 26,
+                  height: 32,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: palette.choiceFill,
@@ -664,12 +647,11 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
       ),
       if (embedded.isNotEmpty) _section('内嵌字幕'),
       for (final track in embedded)
-        _row(
-          'subtitle-${track.id}',
-          track.displayName,
-          'ID ${track.id}',
-          track.id == state.subtitleId,
-          () => session.selectSubtitle(track.id),
+        _trackRow(
+          track,
+          group: 'subtitle',
+          selectedId: state.subtitleId,
+          select: session.selectSubtitle,
         ),
       if (session.item?.remote != null) ...[
         _section('服务器字幕'),
@@ -734,12 +716,11 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
                   p.equals(s.path, t.externalFilename!),
             ),
       ))
-        _row(
-          'subtitle-${track.id}',
-          track.displayName,
-          '外挂字幕',
-          track.id == state.subtitleId,
-          () => session.selectSubtitle(track.id),
+        _trackRow(
+          track,
+          group: 'subtitle',
+          selectedId: state.subtitleId,
+          select: session.selectSubtitle,
         ),
       if (state.subtitles.length > 1) ...[
         _section('第二字幕（双语对照）'),
@@ -753,12 +734,11 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
         for (final track in state.subtitles.where(
           (t) => t.id != state.subtitleId,
         ))
-          _row(
-            'secondary-${track.id}',
-            track.displayName,
-            '显示在画面顶部',
-            track.id == state.secondarySubtitleId,
-            () => session.selectSecondarySubtitle(track.id),
+          _trackRow(
+            track,
+            group: 'secondary',
+            selectedId: state.secondarySubtitleId,
+            select: session.selectSecondarySubtitle,
           ),
       ],
       ..._onlineSubtitles(),
@@ -977,9 +957,12 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
 
   List<Widget> _volume() {
     final state = session.tracks.value;
-    final volume = session.volumeLevel.value;
+    final volume = (_draftVolume ?? session.volumeLevel.value).clamp(
+      0.0,
+      100.0,
+    );
     return [
-      _header('音量与输出', '调整响度与播放设备', PlayerSymbol.speaker, '${volume.round()}%'),
+      _header('音量与输出', '调整响度与播放设备', '${volume.round()}%'),
       Row(
         spacing: 10,
         children: [
@@ -997,8 +980,8 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
               height: 26,
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
-                  trackHeight: 3,
-                  activeTrackColor: palette.trackProgress,
+                  trackHeight: 5,
+                  activeTrackColor: palette.accent,
                   inactiveTrackColor: palette.trackBase,
                   thumbColor: palette.primary,
                   thumbShape: const RoundSliderThumbShape(
@@ -1009,7 +992,8 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
                 child: SliderOverlayScope(
                   child: Slider(
                     key: const ValueKey('video-volume'),
-                    value: (_draftVolume ?? volume).clamp(0, 100),
+                    value: volume,
+                    semanticFormatterCallback: (v) => '音量 ${v.round()}%',
                     min: 0,
                     max: 100,
                     onChangeStart: (v) => setState(() => _draftVolume = v),
@@ -1079,7 +1063,7 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
                 onTap: () => unawaited(session.volumeBoost(boost)),
                 borderRadius: BorderRadius.circular(8),
                 child: Container(
-                  height: 26,
+                  height: 32,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: (state.volumeBoost - boost).abs() < .01
@@ -1087,12 +1071,17 @@ class _PlayerTrackPopoverState extends State<PlayerTrackPopover> {
                         : palette.choiceFill,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Text(
-                    boost == 1 ? '关闭' : '${(boost * 100).round()}%',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: palette.primary,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      boost == 1 ? '关闭' : '${(boost * 100).round()}%',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: (state.volumeBoost - boost).abs() < .01
+                            ? palette.accent
+                            : palette.primary,
+                      ),
                     ),
                   ),
                 ),

@@ -7,6 +7,7 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/metadata/data/tmdb_client.dart';
 
 import 'support/tmdb_fixture.dart';
+import 'support/fixture_http_client.dart';
 
 void main() {
   late TmdbFixture fixture;
@@ -64,6 +65,36 @@ void main() {
       expect(fixture.requests.last.hasQuery, isFalse);
     },
   );
+  test('reuses one source client across metadata requests', () async {
+    var created = 0;
+    final client = TmdbClient(
+      apiBase: fixture.base.resolve('3/'),
+      imageBase: fixture.base.resolve('t/p/'),
+      allowInsecureForTesting: true,
+      timeout: const Duration(seconds: 2),
+      createHttpClient: () {
+        created++;
+        return fixtureHttpClient();
+      },
+    );
+    try {
+      await client.search(
+        'film',
+        credential: 'fixture-key',
+        language: 'zh-CN',
+        cancellation: ScanCancellation(),
+      );
+      await client.person(
+        3,
+        credential: 'fixture-key',
+        language: 'zh-CN',
+        cancellation: ScanCancellation(),
+      );
+      expect(created, 1);
+    } finally {
+      client.close();
+    }
+  });
   test(
     'detail merges missing search fields and original cast/crew rules',
     () async {

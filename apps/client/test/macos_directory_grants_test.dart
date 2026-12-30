@@ -272,6 +272,7 @@ class _NativeScopes {
         final data = arguments['bookmark'] as Uint8List?;
         if (call.method == 'restore') {
           restores++;
+          expect(arguments['expectedIdentity'], startsWith('macos:'));
           expect(data, isNotNull);
         } else {
           await beforeCreate?.call();

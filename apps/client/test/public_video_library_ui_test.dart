@@ -1,3 +1,7 @@
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:reelnest/features/home/application/home_providers.dart';
+import 'package:reelnest/features/home/data/home_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +46,14 @@ class _PublicRepository extends SourceRepository {
       RegExp(r'video-(\d+)').firstMatch(identity.localId)!.group(1)!,
     );
     return _entry(identity.sourceId, index).item;
+  }
+}
+
+class _FixtureHome extends HomeRepository {
+  _FixtureHome(super.sources);
+  @override
+  Future<void> ensurePublic(MediaIdentity id) async {
+    await sources.source(id.sourceId);
   }
 }
 
@@ -142,6 +154,23 @@ void main() {
     expect(find.text('电影'), findsNothing);
     expect(find.text('3'), findsOneWidget);
   });
+
+  test(
+    'source refinement separates identical video IDs and remains session only',
+    () {
+      final items = [_entry('files', 1), _entry('urls', 1)];
+      final settings = const VideoLibrarySettings(sourceId: 'urls')
+          .copyWith(sort: VideoLibrarySort.year);
+      expect(
+        filterVideoLibrary(items, settings, .9).single.item.identity.sourceId,
+        'urls',
+      );
+      expect(
+        VideoLibrarySettings.fromJson(settings.toJson()).sourceId,
+        isEmpty,
+      );
+    },
+  );
 
   test('category scans only matching or automatic file sources', () {
     final matching = publicVideoScanSources([
@@ -293,6 +322,7 @@ void main() {
             (ref, query) async => entries,
           ),
           publicVideoDetailAccessProvider.overrideWith((ref, query) async {}),
+          homeRepositoryProvider.overrideWithValue(_FixtureHome(repository)),
           playbackLauncherProvider.overrideWithValue(launcher),
         ],
         child: MaterialApp.router(routerConfig: router),
@@ -300,6 +330,22 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    final first = find.byType(LocalMediaCard).first;
+    await mouse.moveTo(tester.getCenter(first));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('播放').hitTestable());
+    await tester.pumpAndSettle();
+    expect(launcher.opened, tester.widget<LocalMediaCard>(first).item.identity);
+    expect(
+      router.routerDelegate.currentConfiguration.uri.path,
+      '/library/movies',
+    );
+    launcher.opened = null;
+    await mouse.moveTo(Offset.zero);
+    await tester.pumpAndSettle();
     final libraryScroll = tester
         .widget<CustomScrollView>(find.byType(CustomScrollView))
         .controller!;
@@ -307,12 +353,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     final before = libraryScroll.offset;
     final visibleCard = find.byType(LocalMediaCard).hitTestable().first;
-    await tester.tap(
-      find
-          .descendant(of: visibleCard, matching: find.byType(TextButton))
-          .hitTestable()
-          .first,
-    );
+    await tester.tap(visibleCard);
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 

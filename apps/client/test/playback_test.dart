@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -513,6 +514,56 @@ void main() {
           ),
         ),
       );
+      final dock = find.byKey(const ValueKey('player-control-dock'));
+      bool lockBlurEnabled() => tester
+          .widget<BackdropFilter>(
+            find.descendant(
+              of: find.byKey(const ValueKey('player-controls-lock')),
+              matching: find.byType(BackdropFilter),
+            ),
+          )
+          .enabled;
+      List<BoxShadow>? dockShadows() =>
+          (tester
+                      .widget<DecoratedBox>(
+                        find
+                            .descendant(
+                              of: dock,
+                              matching: find.byType(DecoratedBox),
+                            )
+                            .first,
+                      )
+                      .decoration
+                  as BoxDecoration)
+              .boxShadow;
+      List<Shadow>? titleShadow() => tester
+          .widget<Text>(
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey('player-window-chrome')),
+                  matching: find.byType(Text),
+                )
+                .first,
+          )
+          .style
+          ?.shadows;
+      expect(titleShadow(), isNull);
+      expect(lockBlurEnabled(), isFalse);
+      if (defaultTargetPlatform != TargetPlatform.macOS) {
+        expect(dockShadows(), isNull);
+      }
+      expect(
+        find.byKey(const ValueKey('player-window-chrome')),
+        findsOneWidget,
+      );
+      expect(
+        dock,
+        defaultTargetPlatform == TargetPlatform.macOS
+            ? findsNothing
+            : findsOneWidget,
+      );
+      await tester.pump();
+      expect(dock, findsOneWidget);
       await waitUntil(
         () => !session.loading && session.clock.duration > Duration.zero,
       );
@@ -523,38 +574,115 @@ void main() {
       expect(session.error, isNull);
       expect(session.loading, isFalse);
       expect(engines, hasLength(1));
-      expect(
-        tester.getSize(find.byKey(const ValueKey('player-leading-actions'))),
-        const Size(180, 32),
+      expect(lockBlurEnabled(), isTrue);
+      expect(titleShadow(), hasLength(1));
+      expect(dockShadows(), hasLength(2));
+      expect(tester.getSize(dock), const Size(664, 100));
+      final sliderContext = tester.element(
+        find.byKey(const ValueKey('video-timeline')),
       );
-      expect(
-        tester.getSize(find.byKey(const ValueKey('player-trailing-actions'))),
-        const Size(143, 32),
+      expect(SliderTheme.of(sliderContext).activeTrackColor, playerAccent);
+      for (final width in [360.0, 520.0, 656.0, 668.0, 708.0, 1440.0]) {
+        tester.view.physicalSize = Size(width, 640);
+        await tester.pumpAndSettle();
+        final bounds = tester.getRect(dock);
+        expect(bounds.width, width == 1440 ? 990 : width - 36);
+        expect(
+          tester.getCenter(find.byTooltip('播放/暂停')).dx,
+          closeTo(width / 2, .01),
+        );
+        for (final label in [
+          '音量',
+          '播放倍速',
+          '播放器设置',
+          '字幕',
+          '音轨',
+          '前进 10 秒',
+          '后退 10 秒',
+          '全屏',
+        ]) {
+          expect(
+            bounds.contains(
+              tester.getCenter(find.byTooltip(label).hitTestable()),
+            ),
+            isTrue,
+          );
+        }
+      }
+      final beforeSeek = session.clock.position;
+      await tester.tap(find.byTooltip('前进 10 秒'));
+      await waitUntil(
+        () =>
+            session.clock.position == beforeSeek + const Duration(seconds: 10),
       );
+      await tester.tap(find.byTooltip('后退 10 秒'));
+      await waitUntil(() => session.clock.position == beforeSeek);
+      await tester.tap(find.byTooltip('播放倍速'));
+      await tester.pumpAndSettle();
       expect(
-        tester.getSize(find.byKey(const ValueKey('player-control-dock'))),
-        const Size(664, 72),
+        tester
+            .widget<PlayerTrackPopover>(find.byType(PlayerTrackPopover))
+            .panel,
+        PlayerPanel.speed,
       );
-      tester.view.physicalSize = const Size(360, 640);
+      expect(find.text('记忆本片倍速'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.byType(PlayerTrackPopover)).dy,
+        lessThan(tester.getTopLeft(dock).dy),
+      );
+      final originalSize = tester.view.physicalSize;
+      tester.view.physicalSize = const Size(360, 320);
+      await tester.pumpAndSettle();
+      final compactMenu = tester.getRect(find.byType(PlayerTrackPopover));
+      expect(compactMenu.left, greaterThanOrEqualTo(8));
+      expect(compactMenu.right, lessThanOrEqualTo(352));
+      expect(compactMenu.top, greaterThanOrEqualTo(8));
+      expect(compactMenu.bottom, lessThanOrEqualTo(312));
+      tester.view.physicalSize = originalSize;
+      await tester.pumpAndSettle();
+      final rateSlider = tester.widget<Slider>(
+        find.descendant(
+          of: find.byType(PlayerTrackPopover),
+          matching: find.byType(Slider),
+        ),
+      );
+      for (final speed in [1.5, 1.0]) {
+        rateSlider.onChangeStart!(session.clock.rate);
+        rateSlider.onChanged!(speed);
+        rateSlider.onChangeEnd!(speed);
+        await waitUntil(() => session.clock.rate == speed);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: dock,
+            matching: find.text(speed == 1 ? '1×' : '1.5×'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(PlayerTrackPopover),
+            matching: find.text('${speed.toStringAsFixed(2)}×'),
+          ),
+          findsOneWidget,
+        );
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(PlayerTrackPopover), findsNothing);
+      await tester.tap(find.byTooltip('播放信息'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 180));
       expect(
-        tester.getSize(find.byKey(const ValueKey('player-control-dock'))),
-        const Size(324, 72),
+        find.byKey(const ValueKey('player-playback-info')),
+        findsOneWidget,
       );
-      expect(
-        tester.getSize(find.byKey(const ValueKey('player-leading-actions'))),
-        const Size(69, 32),
-      );
-      expect(
-        tester.getSize(find.byKey(const ValueKey('player-trailing-actions'))),
-        const Size(106, 32),
-      );
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       tester.view.physicalSize = const Size(700, 600);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 180));
-      expect(tester.getSize(find.byTooltip('播放/暂停')), const Size(34, 34));
+      expect(tester.getSize(find.byTooltip('播放/暂停')), const Size(44, 44));
       final playerTooltipTheme = tester
           .widget<TooltipTheme>(
             find.byKey(const ValueKey('player-tooltip-theme')),
@@ -564,7 +692,7 @@ void main() {
           playerTooltipTheme.decoration! as BoxDecoration;
       expect(playerTooltipTheme.preferBelow, isFalse);
       expect(playerTooltipTheme.textStyle?.color, const Color(0xF2FFFFFF));
-      expect(playerTooltipDecoration.color, const Color(0xF21A1D22));
+      expect(playerTooltipDecoration.color, const Color(0xF225211E));
       for (final tooltip in [
         '字幕',
         '音轨',
@@ -617,7 +745,7 @@ void main() {
         Theme.of(tester.element(find.byType(PlayerTrackPopover)))
             .popupMenuTheme
             .color,
-        const Color(0xFF15181D),
+        const Color(0xFF24201D),
       );
       Navigator.of(tester.element(find.byType(PlayerTrackPopover))).pop();
       await tester.pumpAndSettle();
@@ -649,6 +777,11 @@ void main() {
       );
       expect(find.byKey(const ValueKey('player-window-chrome')), findsNothing);
       expect(find.byTooltip('还原窗口'), findsOneWidget);
+      final miniProgress = tester.widget<LinearProgressIndicator>(
+        find.byKey(const ValueKey('player-mini-progress')),
+      );
+      expect(miniProgress.value, inInclusiveRange(0.0, 1.0));
+      expect(find.byKey(const ValueKey('video-timeline')), findsNothing);
       expect(windowGateway.alwaysOnTop, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await waitUntil(() => !windowCoordinator.miniMode);
@@ -668,7 +801,7 @@ void main() {
         Theme.of(
           tester.element(find.byKey(const ValueKey('player-precision-menu'))),
         ).popupMenuTheme.color,
-        const Color(0xFF15181D),
+        const Color(0xFF24201D),
       );
       expect(find.text('保存当前画面'), findsOneWidget);
       expect(find.text('图片'), findsOneWidget);
@@ -728,6 +861,12 @@ void main() {
         find.byKey(const ValueKey('player-playback-info')),
         findsOneWidget,
       );
+      expect(
+        find.byKey(const ValueKey('player-realtime-stats')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('媒体信息'));
+      await tester.pump();
       await waitUntil(() => find.text('Test · 本地文件夹').evaluate().isNotEmpty);
       expect(find.text('Film'), findsWidgets);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -832,9 +971,30 @@ void main() {
       await tester.pump(const Duration(milliseconds: 951));
       await tester.pump(const Duration(milliseconds: 181));
       expect(find.byKey(const ValueKey('player-volume-hud')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await waitUntil(
+        () =>
+            find.byKey(const ValueKey('player-rate-hud')).evaluate().isNotEmpty,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('player-rate-hud')),
+          matching: find.text(formatPlayerRate(session.playbackRate.value)),
+        ),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+      await waitUntil(() => session.playbackRate.value == 1);
+      await tester.pump(const Duration(milliseconds: 960));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('player-rate-hud')), findsNothing);
+      tester.view.physicalSize = const Size(1280, 720);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(fullscreen, isTrue);
+      expect(tester.getSize(find.byTooltip('播放/暂停')), const Size.square(52));
+      expect(tester.getSize(find.byTooltip('字幕')), const Size.square(38));
+      expect(tester.getCenter(find.byTooltip('播放/暂停')).dx, closeTo(640, .01));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(fullscreen, isFalse);
@@ -851,6 +1011,11 @@ void main() {
       await finish(sources.close());
       resourcesClosed = true;
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
   );
   testWidgets(
     'A–B shortcut after a failed open does not dereference an empty selection',

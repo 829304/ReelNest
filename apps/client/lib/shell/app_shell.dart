@@ -13,6 +13,7 @@ import '../features/playback/application/transient_playback_providers.dart';
 import '../features/playback/domain/transient_playback_target.dart';
 import '../features/playback/presentation/transient_playback_controls.dart';
 import '../ui/widgets/app_feedback.dart';
+import '../features/home/application/home_source.dart';
 import 'desktop_shell.dart';
 import 'ios_shell.dart';
 import 'mobile_shell.dart';
@@ -34,9 +35,18 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (!usesDesktopInterface) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      listenForOpenedFiles((path, {securityBookmark}) async {
-        if (mounted) await _openFile(path, securityBookmark: securityBookmark);
-      }, onError: _showOpenError);
+      listenForOpenedFiles(
+        (path, {securityBookmark}) async {
+          if (mounted) {
+            await _openFile(path, securityBookmark: securityBookmark);
+          }
+        },
+        onError: (error) async {
+          if (mounted && !await showFinderError(_openMessage(error))) {
+            _showOpenError(error);
+          }
+        },
+      );
     });
   }
 
@@ -64,13 +74,12 @@ class _AppShellState extends ConsumerState<AppShell> {
       .read(transientPlaybackLauncherProvider)
       .openFile(path, securityBookmark: securityBookmark);
 
+  String _openMessage(Object error) =>
+      error is SourceFailure ? error.message : '无法打开视频文件，请重试。';
+
   void _showOpenError(Object error) {
     if (!mounted) return;
-    showAppToast(
-      context,
-      error is SourceFailure ? error.message : '无法打开视频文件，请重试。',
-      kind: AppFeedbackKind.error,
-    );
+    showAppToast(context, _openMessage(error), kind: AppFeedbackKind.error);
   }
 
   void _chooseFile() {
@@ -108,7 +117,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             child: widget.navigationShell,
           );
         }
-        if (!usesDesktopInterface) {
+        if (!usesDesktopShell) {
           return MobileShell(
             selectedIndex: selectedIndex,
             onSelected: select,

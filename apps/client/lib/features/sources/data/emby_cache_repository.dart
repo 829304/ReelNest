@@ -229,6 +229,9 @@ class EmbyCacheRepository {
     priority: priority,
   );
 
+  void promotePoster(String sourceId, String itemId, int revision) =>
+      _artworkCache.promotePoster(sourceId, itemId, revision);
+
   Future<void> prewarm(Iterable<IndexedMedia> items, {int revision = 0}) =>
       _artworkCache.prewarm(items, revision: revision);
 

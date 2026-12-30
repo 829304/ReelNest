@@ -370,7 +370,23 @@ void main() {
         tester.getTopLeft(find.text('缓存 · paused')).dy,
         lessThan(tester.getTopLeft(find.text('缓存 · finished')).dy),
       );
-      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        .25,
+      );
+      await tester.tap(find.text('下载管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('task-filter-paused')));
+      await tester.pumpAndSettle();
+      expect(find.text('缓存 · paused'), findsOneWidget);
+      expect(find.text('缓存 · finished'), findsNothing);
+      expect(find.text('清除记录'), findsNothing);
+      await tester.tap(find.text('全部任务'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('继续缓存'));
       await tester.pump();
       expect(paused.state, VideoCacheTaskState.queued);
@@ -391,6 +407,11 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
   );
   testWidgets('task center remains usable at compact 200 percent scale', (
     tester,

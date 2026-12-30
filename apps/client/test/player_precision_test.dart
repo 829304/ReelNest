@@ -596,6 +596,25 @@ void main() {
       expect(session.precision.value.loop.loopCurrentItem, isFalse);
     });
 
+    test('observed chapters reuse the snapshot and manual refresh reads once', () async {
+      await session.open(id('Film.mkv'));
+      final current = engines.last;
+      final reads = current.chapterReads;
+      current.chapterList = const [
+        VideoChapter(index: 0, title: 'Observed', time: Duration(seconds: 5)),
+      ];
+      current.chapterEvents.add(current.chapterList);
+      // Wait for the serialized event without requesting another chapter read.
+      await session.refreshQueue();
+      expect(current.chapterReads, reads);
+      expect(
+        session.precision.value.chapters.any((m) => m.title == 'Observed'),
+        isTrue,
+      );
+      await session.refreshTimeline();
+      expect(current.chapterReads, reads + 1);
+    });
+
     test(
       'delayed old chapter events do not contaminate a switched film',
       () async {

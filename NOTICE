@@ -1,5 +1,10 @@
 ReelNest
 
+The macOS client uses media-kit/libmpv-darwin-build v0.6.0 video-full.
+Its dynamically linked libavfilter is built from FFmpeg 6.0 (LGPL v3 or later).
+Source: https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz
+The build options and framework linkage are in apps/client/macos/prepare_media.py.
+
 Selected visual constants and sidebar styling in the Flutter client are adapted
 from MediaLib (https://github.com/829304/MediaLib), revision
 64f8ee258d87389414d5e06740a89f59cd857612, licensed under Apache License 2.0.

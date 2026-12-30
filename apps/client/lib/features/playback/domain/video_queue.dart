@@ -10,12 +10,19 @@ enum VideoEndAction {
   final String label;
 }
 
-/// AppState.videoQueueItems and MediaHierarchyPolicy. The visible queue is a
+/// AppState.videoQueueItems and MediaHierarchyPolicy. The autoplay queue is a
 /// suffix, whereas manual adjacency uses all siblings and never wraps.
 class VideoQueue {
-  const VideoQueue({this.sequence = const [], this.items = const []});
+  const VideoQueue({
+    this.sequence = const [],
+    this.items = const [],
+    List<IndexedMedia>? directoryItems,
+  }) : directoryItems = directoryItems ?? items;
   final List<IndexedMedia> sequence;
   final List<IndexedMedia> items;
+
+  /// Manual selection includes earlier siblings, never unrelated root movies.
+  final List<IndexedMedia> directoryItems;
 
   factory VideoQueue.forItem(IndexedMedia current, List<IndexedMedia> library) {
     final parent = current.parentId;
@@ -52,8 +59,10 @@ class VideoQueue {
               ),
             ));
     final index = sequence.indexWhere((i) => i.identity == current.identity);
+    final siblings = List<IndexedMedia>.unmodifiable(sequence);
     return VideoQueue(
-      sequence: List.unmodifiable(sequence),
+      sequence: siblings,
+      directoryItems: hasParent && index >= 0 ? siblings : null,
       items: List.unmodifiable(
         hasParent && index >= 0 ? sequence.sublist(index) : [current],
       ),

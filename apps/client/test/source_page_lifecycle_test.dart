@@ -142,6 +142,37 @@ void main() {
     sources.pending = null;
   }
 
+  testWidgets('retained Emby grid fetches only one next page on return', (
+    tester,
+  ) async {
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    await pump(
+      tester,
+      ValueListenableBuilder<bool>(
+        valueListenable: visible,
+        builder: (_, enabled, child) =>
+            TickerMode(enabled: enabled, child: child!),
+        child: const SourceLibraryPage(sourceId: 's', libraryId: 'movies'),
+      ),
+    );
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    visible.value = false;
+    await tester.pump();
+    final offset = scroll.position.maxScrollExtent - 500;
+    scroll.jumpTo(offset);
+    await tester.pumpAndSettle();
+    expect(pages.starts, [0]);
+    visible.value = true;
+    await tester.pumpAndSettle();
+    expect(pages.starts, [0, 60]);
+    expect(scroll.offset, offset);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
   testWidgets(
     'source refresh preserves Emby element, scroll, selection and real paging cursor',
     (tester) async {

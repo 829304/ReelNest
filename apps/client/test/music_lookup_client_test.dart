@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/domain/media_source.dart';
+import 'package:reelnest/api/http_observability.dart';
 import 'package:reelnest/features/music/data/music_batch_lookup.dart';
 import 'package:reelnest/features/music/data/music_lookup_client.dart';
 import 'package:reelnest/features/music/domain/music_library.dart';
@@ -15,6 +16,7 @@ void main() {
   late Future<void> Function(HttpRequest) respond;
   late MusicLookupClient client;
   final remoteUris = <Uri>[];
+  var clientsCreated = 0;
   const query = MusicLookupQuery(
     title: '  Fixture "Tune" \\ name  ',
     artist: '测试艺术家',
@@ -23,10 +25,14 @@ void main() {
 
   setUp(() async {
     remoteUris.clear();
+    clientsCreated = 0;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) => unawaited(respond(request)));
     client = MusicLookupClient(
-      createHttpClient: () => _FixtureHttpClient(server.port, remoteUris.add),
+      createHttpClient: () {
+        clientsCreated++;
+        return _FixtureHttpClient(server.port, remoteUris.add);
+      },
     );
   });
 
@@ -97,6 +103,37 @@ void main() {
       expect(found.trackNumber, 4);
       expect(found.duration, const Duration(milliseconds: 123400));
       expect(found.lyrics, isNull);
+    },
+  );
+
+  test('reuses one source client across lookup requests', () async {
+    respond = (request) => _json(request, {'results': []});
+    await client.search(MusicLookupProvider.iTunes, query);
+    await client.search(MusicLookupProvider.iTunes, query);
+    expect(clientsCreated, 1);
+  });
+
+  test(
+    'uses ETag conditional GET and reuses a public JSON response on 304',
+    () async {
+      var calls = 0;
+      respond = (request) async {
+        calls++;
+        if (request.headers.value(HttpHeaders.ifNoneMatchHeader) == '"music"') {
+          request.response.statusCode = HttpStatus.notModified;
+          await request.response.close();
+          return;
+        }
+        request.response.headers.set(HttpHeaders.etagHeader, '"music"');
+        await _json(request, _iTunes);
+      };
+      final first = await client.search(MusicLookupProvider.iTunes, query);
+      final second = await client.search(MusicLookupProvider.iTunes, query);
+      expect(first.single.id, second.single.id);
+      expect(calls, 2);
+      final snapshot = (client as HttpTelemetryClient).httpTelemetry.snapshot();
+      expect(snapshot.conditionalRequests, 1);
+      expect(snapshot.notModified, 1);
     },
   );
 

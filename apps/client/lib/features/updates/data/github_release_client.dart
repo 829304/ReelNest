@@ -4,10 +4,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../../application/async_tasks.dart';
+import '../../../api/http_observability.dart';
+import '../../../player/playback_diagnostics.dart';
 import '../../../domain/media_source.dart';
 import '../domain/app_update.dart';
 
-class GitHubReleaseClient {
+class GitHubReleaseClient implements HttpTelemetryClient {
   GitHubReleaseClient({HttpClient? client, Uri? endpoint})
     : _http =
           client ??
@@ -20,6 +22,10 @@ class GitHubReleaseClient {
 
   final HttpClient _http;
   final Uri _endpoint;
+  @override
+  final httpTelemetry = HttpRequestTelemetry();
+  String? _etag, _lastModified;
+  Uint8List? _cachedResponse;
   static const _maxBytes = 2 * 1024 * 1024;
 
   Future<AppRelease?> latest(
@@ -28,7 +34,7 @@ class GitHubReleaseClient {
     required String platform,
   }) async {
     try {
-      final raw = await _read(cancel);
+      final raw = await _readWithRetry(cancel);
       final result = jsonDecode(utf8.decode(raw));
       if (result is! List) {
         throw const FormatException('Expected a release list');
@@ -71,22 +77,57 @@ class GitHubReleaseClient {
       }
       return latest;
     } on ScanCancelled {
+      httpTelemetry.recordFailure(const ScanCancelled());
       rethrow;
     } on SourceFailure {
       rethrow;
+    } on TimeoutException {
+      httpTelemetry.recordFailure(TimeoutException('GitHub request timeout'));
+      throw const SourceFailure('无法连接 GitHub 检查更新，请检查网络后重试。');
     } on FormatException {
+      httpTelemetry.recordFailure(const FormatException());
       throw const SourceFailure('GitHub 返回的版本信息无法识别，请稍后重试。');
     } catch (_) {
       cancel.check();
+      httpTelemetry.recordFailure(
+        const SocketException('GitHub request failed'),
+      );
       throw const SourceFailure('无法连接 GitHub 检查更新，请检查网络后重试。');
+    }
+  }
+
+  Future<Uint8List> _readWithRetry(ScanCancellation cancel) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await _read(cancel);
+      } on ScanCancelled {
+        rethrow;
+      } catch (error) {
+        final retryable =
+            error is _RetryableGitHubFailure ||
+            error is SocketException ||
+            error is TimeoutException;
+        if (!retryable || attempt >= 2) rethrow;
+        final delay = error is _RetryableGitHubFailure
+            ? error.delay(attempt + 1)
+            : Duration(milliseconds: 500 * (attempt + 1));
+        httpTelemetry.recordRetry();
+        await Future<void>.delayed(delay);
+        cancel.check();
+      }
     }
   }
 
   Future<Uint8List> _read(ScanCancellation cancel) async {
     cancel.check();
+    final trace = httpTelemetry.start(
+      _endpoint,
+      conditional: _etag != null || _lastModified != null,
+    );
     final request = await _http
         .getUrl(_endpoint)
         .timeout(const Duration(seconds: 8));
+    trace.requestReady();
     final unlisten = cancel.listen(() => request.abort(const ScanCancelled()));
     try {
       request.followRedirects = false;
@@ -96,11 +137,32 @@ class GitHubReleaseClient {
       );
       request.headers.set(HttpHeaders.userAgentHeader, 'ReelNest');
       request.headers.set('X-GitHub-Api-Version', '2026-03-10');
+      if (_etag case final value?) {
+        request.headers.set(HttpHeaders.ifNoneMatchHeader, value);
+      }
+      if (_lastModified case final value?) {
+        request.headers.set(HttpHeaders.ifModifiedSinceHeader, value);
+      }
       final response = await request.close().timeout(
         const Duration(seconds: 12),
       );
+      trace.response(response);
+      if (response.statusCode == HttpStatus.notModified) {
+        await response.drain<void>();
+        final cached = _cachedResponse;
+        if (cached == null) {
+          throw const SourceFailure('GitHub 返回了无缓存的 304 响应，请稍后重试。');
+        }
+        return cached;
+      }
       if (response.statusCode != HttpStatus.ok) {
         await response.listen((_) {}).cancel();
+        if (response.statusCode == 429 || response.statusCode >= 500) {
+          throw _RetryableGitHubFailure(
+            response.statusCode,
+            response.headers.value(HttpHeaders.retryAfterHeader),
+          );
+        }
         throw SourceFailure(switch (response.statusCode) {
           403 || 429 => 'GitHub 暂时限制了更新请求，请稍后重试。',
           404 => '暂时无法访问 ReelNest 的 GitHub Releases。',
@@ -117,12 +179,19 @@ class GitHubReleaseClient {
           final bytes = BytesBuilder(copy: false);
           while (await chunks.moveNext().timeout(const Duration(seconds: 12))) {
             final block = chunks.current;
+            trace.bytes(block.length);
             if (bytes.length + block.length > _maxBytes) {
               throw const SourceFailure('GitHub 返回的版本信息过大，请稍后重试。');
             }
             bytes.add(block);
           }
-          return bytes.takeBytes();
+          final value = bytes.takeBytes();
+          _cachedResponse = value;
+          _etag = response.headers.value(HttpHeaders.etagHeader);
+          _lastModified = response.headers.value(
+            HttpHeaders.lastModifiedHeader,
+          );
+          return value;
         });
       } finally {
         await chunks.cancel();
@@ -168,5 +237,25 @@ class GitHubReleaseClient {
   static String _limit(String value, int limit) =>
       value.length <= limit ? value : '${value.substring(0, limit)}…';
 
-  void close() => _http.close(force: true);
+  void close() {
+    PlaybackDiagnostics().recordHttpTelemetry(
+      'github_release',
+      httpTelemetry.snapshot(),
+    );
+    _http.close(force: true);
+  }
+}
+
+class _RetryableGitHubFailure implements Exception {
+  const _RetryableGitHubFailure(this.status, this.retryAfter);
+  final int status;
+  final String? retryAfter;
+
+  Duration delay(int attempt) {
+    final seconds = double.tryParse(retryAfter ?? '');
+    final value = seconds != null && seconds.isFinite
+        ? seconds
+        : attempt.toDouble();
+    return Duration(milliseconds: (value.clamp(.5, 4) * 1000).round());
+  }
 }

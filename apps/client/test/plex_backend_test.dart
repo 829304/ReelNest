@@ -395,6 +395,29 @@ void main() {
     await expected.timeout(const Duration(seconds: 1));
   });
   test(
+    'Plex parts are not versions and missing selections cannot fall back',
+    () async {
+      await sync();
+      final film = await sources.media(identity('101'));
+      final selected = film.withPlaybackResource(film.remote!, film.bytes);
+      server.details['101'] = plexMovie().replaceFirst(
+        '</Media>',
+        '<Part id="9002" key="/library/parts/9002/file.avi"/></Media>',
+      );
+      final detail = await connections.detail(film);
+      expect(detail.versions, isEmpty);
+      server.details['101'] = plexMovie().replaceFirst(
+        'id="9001"',
+        'id="9003"',
+      );
+      await expectLater(
+        connections.preparePlayback(selected),
+        throwsA(isA<SourceFailure>()),
+      );
+      expect((await connections.preparePlayback(film)).mediaSourceId, '9003');
+    },
+  );
+  test(
     'cross-origin Part.key and redirects never receive the Plex token',
     () async {
       await sync();

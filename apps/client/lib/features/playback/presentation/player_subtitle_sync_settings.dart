@@ -330,9 +330,9 @@ class _SettingsSection extends StatelessWidget {
       Text(
         title,
         style: TextStyle(
-          fontSize: 11,
+          fontSize: 15,
           fontWeight: FontWeight.w700,
-          color: palette.subdued,
+          color: palette.primary,
         ),
       ),
       ...children,
@@ -354,40 +354,8 @@ class _SettingsRow extends StatelessWidget {
   final Widget control;
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 32),
-    child: Row(
-      spacing: 10,
-      children: [
-        SizedBox(
-          width: 112,
-          child: Row(
-            spacing: 7,
-            children: [
-              SizedBox(
-                width: 20,
-                child: Icon(icon, size: 13, color: palette.secondary),
-              ),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: palette.secondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: Align(alignment: Alignment.centerRight, child: control),
-        ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) =>
+      PlayerSettingControls(palette).row(title, icon, control);
 }
 
 class _ChoiceGroup<T> extends StatelessWidget {
@@ -408,48 +376,9 @@ class _ChoiceGroup<T> extends StatelessWidget {
   final ValueChanged<T> onSelected;
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    spacing: 5,
-    children: [
-      for (final value in values)
-        Semantics(
-          selected: selected == value,
-          button: true,
-          child: InkWell(
-            key: keyFor(value),
-            onTap: () => onSelected(value),
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
-              height: 24,
-              constraints: const BoxConstraints(minWidth: 42),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: selected == value
-                    ? palette.selectedFill
-                    : palette.choiceFill,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: selected == value
-                      ? palette.selectedStroke
-                      : palette.rowStroke,
-                  width: .8,
-                ),
-              ),
-              child: Text(
-                label(value),
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: palette.primary,
-                ),
-              ),
-            ),
-          ),
-        ),
-    ],
-  );
+  Widget build(BuildContext context) =>
+      PlayerSettingControls(palette)
+          .choices(values, selected, label, onSelected, keyFor: keyFor);
 }
 
 class _SettingToggle extends StatelessWidget {

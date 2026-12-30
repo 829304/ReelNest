@@ -5,6 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../sources/application/source_providers.dart';
 import '../data/home_layout_repository.dart';
 import '../domain/home_layout.dart';
+import 'home_source.dart';
+
+HomeLayout _platformLayout(HomeLayout layout) =>
+    usesDesktopShell ? layout.forDesktop() : layout;
 
 final homeLayoutRepositoryProvider = Provider<HomeLayoutRepository>(
   (ref) => HomeLayoutRepository(ref.watch(sourceRepositoryProvider).database),
@@ -18,7 +22,7 @@ class HomeLayoutState {
     this.saving = false,
     this.finishing = false,
     this.error,
-  }) : layout = layout ?? HomeLayout();
+  }) : layout = layout ?? _platformLayout(HomeLayout());
   final HomeLayout layout;
   final bool ready, editing, saving, finishing;
   final String? error;
@@ -66,7 +70,7 @@ class HomeLayoutController extends Notifier<HomeLayoutState> {
     try {
       final layout = await _repository.load();
       if (_current(generation)) {
-        state = HomeLayoutState(layout: layout, ready: true);
+        state = HomeLayoutState(layout: _platformLayout(layout), ready: true);
       }
     } catch (_) {
       if (_current(generation)) state = HomeLayoutState(error: '首页布局读取失败，请重试。');
@@ -87,7 +91,7 @@ class HomeLayoutController extends Notifier<HomeLayoutState> {
       _apply(state.layout.move(module, destination));
   void hide(HomeModule module) => _apply(state.layout.hide(module));
   void restore(HomeModule module) => _apply(state.layout.restore(module));
-  void reset() => _apply(HomeLayout());
+  void reset() => _apply(_platformLayout(HomeLayout()));
   void _apply(HomeLayout layout) {
     if (!state.ready ||
         !state.editing ||

@@ -32,8 +32,7 @@ Future<VideoLoadSnapshot> readVideoLoadSnapshot({
   }
   final video = await property('video-params');
   checkAlive();
-  final audio = await property('audio-params');
-  checkAlive();
+
   Map? decode(String raw) {
     if (raw.isEmpty) return null;
     final value = jsonDecode(raw);
@@ -41,20 +40,33 @@ Future<VideoLoadSnapshot> readVideoLoadSnapshot({
   }
 
   final v = decode(video);
+  // Video alone satisfies readiness. Don't block on a missing audio track.
+  if (v?['w'] is num && v?['h'] is num && v!['w'] > 0 && v['h'] > 0) {
+    return VideoLoadSnapshot(idle: false, duration: length, hasVideo: true);
+  }
+  final audio = await property('audio-params');
+  checkAlive();
   final a = decode(audio);
   return VideoLoadSnapshot(
     idle: false,
     duration: length,
-    hasVideo: v?['w'] is num && v?['h'] is num && v!['w'] > 0 && v['h'] > 0,
     hasAudio: a?['samplerate'] is num && a!['samplerate'] > 0,
   );
 }
+
+enum VideoLoadWait { propertyRead, idle, mediaParameters }
 
 /// A single opening budget and explicit cancellation, including property reads.
 /// Does not assume every valid stream advertises a total duration.
 class VideoLoadMonitor {
   VideoLoadMonitor({this.timeout = const Duration(seconds: 20)});
   final Duration timeout;
+  VideoLoadWait? timedOutAt;
+  void Function()? _wake;
+
+  // Parameter events may arrive just after an unsuccessful readiness probe.
+  // Interrupt only the pending delay, never start a concurrent property read.
+  void parametersAvailable() => _wake?.call();
   final _cancelled = Completer<void>();
   bool get cancelled => _cancelled.isCompleted;
   void cancel() {
@@ -66,34 +78,58 @@ class VideoLoadMonitor {
     required PlaybackIssue? Function() backendIssue,
     Duration interval = const Duration(milliseconds: 100),
   }) async {
-    final expired = Completer<void>();
-    final timer = Timer(timeout, () => expired.complete());
-    Future<T> guarded<T>(Future<T> work) async {
-      if (cancelled) throw const PlaybackIssue('cancelled');
-      final result = await Future.any<T>([
-        work,
-        _cancelled.future.then<T>(
-          (_) => throw const PlaybackIssue('cancelled'),
-        ),
-        expired.future.then<T>((_) => throw const PlaybackIssue('timeout')),
-      ]);
-      if (cancelled) throw const PlaybackIssue('cancelled');
-      return result;
+    var phase = VideoLoadWait.propertyRead;
+    final done = Completer<void>();
+    Timer? nextRead;
+    void fail(Object error, [StackTrace? stack]) {
+      if (!done.isCompleted) done.completeError(error, stack);
+    }
+
+    // One cancellation listener per opening, not one per probe and delay.
+    if (cancelled) throw const PlaybackIssue('cancelled');
+    unawaited(
+      _cancelled.future.then((_) => fail(const PlaybackIssue('cancelled'))),
+    );
+    final deadline = Timer(timeout, () {
+      if (done.isCompleted) return;
+      timedOutAt = phase;
+      fail(const PlaybackIssue('timeout'));
+    });
+    Future<void> probe() async {
+      if (done.isCompleted || cancelled) return;
+      phase = VideoLoadWait.propertyRead;
+      try {
+        final snapshot = await read();
+        if (done.isCompleted || cancelled) return;
+        if (snapshot.ready) {
+          done.complete();
+          return;
+        }
+        final issue = backendIssue();
+        if (snapshot.idle && issue != null) throw issue;
+        phase = snapshot.idle
+            ? VideoLoadWait.idle
+            : VideoLoadWait.mediaParameters;
+        void resume() {
+          _wake = null;
+          nextRead?.cancel();
+          unawaited(probe());
+        }
+
+        _wake = resume;
+        nextRead = Timer(interval, resume);
+      } catch (error, stack) {
+        fail(error, stack);
+      }
     }
 
     try {
-      while (true) {
-        if (cancelled) throw const PlaybackIssue('cancelled');
-        final snapshot = await guarded(read());
-        // A decoder can log an error while falling back to another decoder.
-        // A valid active stream wins; an error alone is not a terminal event.
-        if (snapshot.ready) return;
-        final issue = backendIssue();
-        if (snapshot.idle && issue != null) throw issue;
-        await guarded(Future<void>.delayed(interval));
-      }
+      unawaited(probe());
+      await done.future;
     } finally {
-      timer.cancel();
+      _wake = null;
+      deadline.cancel();
+      nextRead?.cancel();
     }
   }
 }

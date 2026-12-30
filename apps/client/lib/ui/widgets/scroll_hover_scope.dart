@@ -32,11 +32,19 @@ class _ScrollHoverScopeState extends State<ScrollHoverScope> {
 
   bool _handle(ScrollNotification notification) {
     if (notification.depth != 0) return false;
-    _releaseTimer?.cancel();
-    if (!_suppressed) setState(() => _suppressed = true);
-    _releaseTimer = Timer(_quietPeriod, () {
-      if (mounted && _suppressed) setState(() => _suppressed = false);
-    });
+    // A fling can emit hundreds of updates. Arm one quiet-period timer
+    // at the end instead of allocating a replacement on every scroll tick.
+    if (notification is ScrollStartNotification) {
+      _releaseTimer?.cancel();
+      _releaseTimer = null;
+      if (!_suppressed) setState(() => _suppressed = true);
+    } else if (notification is ScrollEndNotification && _suppressed) {
+      _releaseTimer?.cancel();
+      _releaseTimer = Timer(_quietPeriod, () {
+        _releaseTimer = null;
+        if (mounted) setState(() => _suppressed = false);
+      });
+    }
     return false;
   }
 

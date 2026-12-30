@@ -44,9 +44,9 @@ class PlayerVideoDisplaySettings extends StatelessWidget {
           Text(
             '画面显示',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: palette.subdued,
+              color: palette.primary,
             ),
           ),
           _controls.row(
@@ -128,9 +128,9 @@ class PlayerVideoDisplaySettings extends StatelessWidget {
           Text(
             '画面调整',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: palette.subdued,
+              color: palette.primary,
             ),
           ),
           _colorRow(
@@ -199,9 +199,9 @@ class PlayerVideoDisplaySettings extends StatelessWidget {
           Text(
             '播放性能',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: palette.subdued,
+              color: palette.primary,
             ),
           ),
           _controls.row(

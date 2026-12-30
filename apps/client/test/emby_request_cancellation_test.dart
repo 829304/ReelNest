@@ -35,6 +35,47 @@ class _LateRequest implements HttpClientRequest {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Injects transport failures before delegating to a real loopback client.
+/// This keeps TLS and timeout failure tests deterministic without weakening
+/// certificate validation or requiring an external server.
+class _InjectingHttp implements HttpClient {
+  _InjectingHttp(
+    this.delegate, {
+    this.timeoutFailures = 0,
+    this.tlsFailures = 0,
+  });
+
+  final HttpClient delegate;
+  int timeoutFailures;
+  int tlsFailures;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) {
+    if (timeoutFailures > 0) {
+      timeoutFailures--;
+      return Future<HttpClientRequest>.error(
+        TimeoutException('injected connection timeout'),
+      );
+    }
+    if (tlsFailures > 0) {
+      tlsFailures--;
+      return Future<HttpClientRequest>.error(
+        HandshakeException('injected TLS handshake failure'),
+      );
+    }
+    return delegate.openUrl(method, url);
+  }
+
+  @override
+  set connectionTimeout(Duration? value) => delegate.connectionTimeout = value;
+
+  @override
+  void close({bool force = false}) => delegate.close(force: force);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   const credential = 'fixture-only';
   EmbySession session(Uri server) => EmbySession(
@@ -89,6 +130,11 @@ void main() {
     http.opened.complete(request);
     await Future<void>.delayed(const Duration(milliseconds: 10));
     expect(request.aborted, isTrue);
+    final telemetry = client.httpTelemetry.snapshot();
+    expect(telemetry.requests, 1);
+    expect(telemetry.responses, 0);
+    expect(telemetry.retries, 0);
+    expect(telemetry.cancelled, 1);
     client.close();
   });
   test('deadline also aborts connection setup that finishes after the caller returned', () async {
@@ -106,6 +152,11 @@ void main() {
     http.opened.complete(request);
     await Future<void>.delayed(const Duration(milliseconds: 10));
     expect(request.aborted, isTrue);
+    final telemetry = client.httpTelemetry.snapshot();
+    expect(telemetry.requests, 1);
+    expect(telemetry.responses, 0);
+    expect(telemetry.retries, 0);
+    expect(telemetry.timeouts, 1);
     client.close();
   });
   test('cancellation while reading an idle chunked body returns without the next chunk', () async {
@@ -141,4 +192,215 @@ void main() {
       await server.close(force: true);
     }
   });
+
+  test('injects a dropped GET connection and retries exactly once', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var attempts = 0;
+    server.listen((request) async {
+      attempts++;
+      if (attempts == 1) {
+        (await request.response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
+      request.response
+        ..headers.contentType = ContentType.json
+        ..write('{"Items":[]}');
+      await request.response.close();
+    });
+    final client = EmbyClient(deviceId: 'fixture', http: fixtureHttpClient());
+    addTearDown(() {
+      client.close();
+      return server.close(force: true);
+    });
+    final result = await client.libraries(
+      session(Uri.parse('http://127.0.0.1:${server.port}')),
+    );
+    expect(result, isEmpty);
+    expect(attempts, 2);
+    final telemetry = client.httpTelemetry.snapshot();
+    expect(telemetry.requests, 2);
+    expect(telemetry.responses, 1);
+    expect(telemetry.retries, 1);
+    expect(telemetry.socketFailures, 1);
+  });
+
+  test(
+    'retries a GET after an injected connection timeout and recovers',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      var attempts = 0;
+      server.listen((request) async {
+        attempts++;
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write('{"Items":[]}');
+        await request.response.close();
+      });
+      final http = _InjectingHttp(fixtureHttpClient(), timeoutFailures: 1);
+      final client = EmbyClient(deviceId: 'fixture', http: http);
+      addTearDown(() {
+        client.close();
+        return server.close(force: true);
+      });
+      final result = await client.libraries(
+        session(Uri.parse('http://127.0.0.1:${server.port}')),
+      );
+      expect(result, isEmpty);
+      expect(attempts, 1);
+      final telemetry = client.httpTelemetry.snapshot();
+      expect(telemetry.requests, 2);
+      expect(telemetry.responses, 1);
+      expect(telemetry.retries, 1);
+      expect(telemetry.timeouts, 1);
+    },
+  );
+
+  test('retries a GET after an injected TLS failure and recovers', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var attempts = 0;
+    server.listen((request) async {
+      attempts++;
+      request.response
+        ..headers.contentType = ContentType.json
+        ..write('{"Items":[]}');
+      await request.response.close();
+    });
+    final http = _InjectingHttp(fixtureHttpClient(), tlsFailures: 1);
+    final client = EmbyClient(deviceId: 'fixture', http: http);
+    addTearDown(() {
+      client.close();
+      return server.close(force: true);
+    });
+    final result = await client.libraries(
+      session(Uri.parse('http://127.0.0.1:${server.port}')),
+    );
+    expect(result, isEmpty);
+    expect(attempts, 1);
+    final telemetry = client.httpTelemetry.snapshot();
+    expect(telemetry.requests, 2);
+    expect(telemetry.responses, 1);
+    expect(telemetry.retries, 1);
+    // TLS is kept in the transport-failure aggregate for privacy-safe output.
+    expect(telemetry.socketFailures, 1);
+  });
+
+  test('does not retry an Emby GET after a server 5xx response', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var attempts = 0;
+    server.listen((request) async {
+      attempts++;
+      request.response
+        ..statusCode = HttpStatus.serviceUnavailable
+        ..headers.contentType = ContentType.json
+        ..write('{"error":"temporarily unavailable"}');
+      await request.response.close();
+    });
+    final client = EmbyClient(deviceId: 'fixture', http: fixtureHttpClient());
+    addTearDown(() {
+      client.close();
+      return server.close(force: true);
+    });
+    await expectLater(
+      client.libraries(session(Uri.parse('http://127.0.0.1:${server.port}'))),
+      throwsA(
+        isA<EmbyFailure>()
+            .having((error) => error.kind, 'kind', EmbyError.response)
+            .having(
+              (error) => error.status,
+              'status',
+              HttpStatus.serviceUnavailable,
+            ),
+      ),
+    );
+    expect(attempts, 1);
+    final telemetry = client.httpTelemetry.snapshot();
+    expect(telemetry.requests, 1);
+    expect(telemetry.responses, 1);
+    expect(telemetry.retries, 0);
+    expect(telemetry.http5xxFailures, 1);
+    expect(telemetry.statusCodes[HttpStatus.serviceUnavailable], 1);
+  });
+
+  test('cancellation during retry backoff prevents a second GET', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var attempts = 0;
+    server.listen((request) async {
+      attempts++;
+      (await request.response.detachSocket(writeHeaders: false)).destroy();
+    });
+    final client = EmbyClient(deviceId: 'fixture', http: fixtureHttpClient());
+    final token = ScanCancellation();
+    addTearDown(() {
+      client.close();
+      return server.close(force: true);
+    });
+    final pending = client.libraries(
+      session(Uri.parse('http://127.0.0.1:${server.port}')),
+      cancellation: token,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    token.cancel();
+    await expectLater(pending, throwsA(isA<ScanCancelled>()));
+    expect(attempts, 1);
+    final telemetry = client.httpTelemetry.snapshot();
+    expect(telemetry.requests, 1);
+    expect(telemetry.responses, 0);
+    expect(telemetry.retries, 1);
+    expect(telemetry.cancelled, 1);
+    expect(telemetry.socketFailures, 1);
+  });
+
+  test(
+    'stops after two GET retries when every injected connection drops',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      var attempts = 0;
+      server.listen((request) async {
+        attempts++;
+        (await request.response.detachSocket(writeHeaders: false)).destroy();
+      });
+      final client = EmbyClient(deviceId: 'fixture', http: fixtureHttpClient());
+      addTearDown(() {
+        client.close();
+        return server.close(force: true);
+      });
+      await expectLater(
+        client.libraries(session(Uri.parse('http://127.0.0.1:${server.port}'))),
+        throwsA(isA<EmbyFailure>()),
+      );
+      expect(attempts, 3);
+      final telemetry = client.httpTelemetry.snapshot();
+      expect(telemetry.requests, 3);
+      expect(telemetry.responses, 0);
+      expect(telemetry.retries, 2);
+      expect(telemetry.socketFailures, 3);
+    },
+  );
+
+  test(
+    'POST authentication does not retry after an injected disconnect',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      var attempts = 0;
+      server.listen((request) async {
+        attempts++;
+        (await request.response.detachSocket(writeHeaders: false)).destroy();
+      });
+      final client = EmbyClient(deviceId: 'fixture', http: fixtureHttpClient());
+      addTearDown(() {
+        client.close();
+        return server.close(force: true);
+      });
+      await expectLater(
+        client.authenticate('http://127.0.0.1:${server.port}', 'user', 'pass'),
+        throwsA(isA<EmbyFailure>()),
+      );
+      expect(attempts, 1);
+      final telemetry = client.httpTelemetry.snapshot();
+      expect(telemetry.requests, 1);
+      expect(telemetry.responses, 0);
+      expect(telemetry.retries, 0);
+      expect(telemetry.socketFailures, 1);
+    },
+  );
 }

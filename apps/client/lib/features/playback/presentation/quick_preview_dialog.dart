@@ -10,6 +10,7 @@ import '../../../ui/widgets/source_sheet_button.dart';
 import '../../sources/application/emby_providers.dart';
 import '../../sources/application/source_providers.dart';
 import '../application/playback_providers.dart';
+import '../application/external_playback_service.dart';
 import '../application/quick_preview_provider.dart';
 
 Future<IndexedMedia> resolveQuickPreviewTarget(
@@ -33,8 +34,9 @@ Future<IndexedMedia> resolveQuickPreviewTarget(
 Future<void> openQuickPreview(
   BuildContext context,
   WidgetRef ref,
-  IndexedMedia item,
-) async {
+  IndexedMedia item, {
+  String? version,
+}) async {
   try {
     final target = await resolveQuickPreviewTarget(ref, item);
     if (!context.mounted) return;
@@ -42,7 +44,7 @@ Future<void> openQuickPreview(
       context: context,
       barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: .74),
-      builder: (_) => QuickPreviewDialog(item: target),
+      builder: (_) => QuickPreviewDialog(item: target, version: version),
     );
   } catch (error) {
     if (context.mounted) {
@@ -58,11 +60,13 @@ Future<void> openQuickPreview(
 class QuickPreviewButton extends ConsumerStatefulWidget {
   const QuickPreviewButton({
     required this.item,
+    this.version,
     this.enabled = true,
     super.key,
   });
 
   final IndexedMedia item;
+  final String? version;
   final bool enabled;
 
   @override
@@ -76,7 +80,12 @@ class _QuickPreviewButtonState extends ConsumerState<QuickPreviewButton> {
     if (_opening || !widget.enabled) return;
     setState(() => _opening = true);
     try {
-      await openQuickPreview(context, ref, widget.item);
+      await openQuickPreview(
+        context,
+        ref,
+        widget.item,
+        version: widget.version,
+      );
     } finally {
       if (mounted) setState(() => _opening = false);
     }
@@ -109,7 +118,8 @@ class QuickPreviewMenuItem extends StatelessWidget {
 }
 
 class QuickPreviewDialog extends ConsumerStatefulWidget {
-  const QuickPreviewDialog({required this.item, super.key});
+  const QuickPreviewDialog({required this.item, this.version, super.key});
+  final String? version;
 
   final IndexedMedia item;
 
@@ -118,6 +128,9 @@ class QuickPreviewDialog extends ConsumerStatefulWidget {
 }
 
 class _QuickPreviewDialogState extends ConsumerState<QuickPreviewDialog> {
+  Provider<QuickPreviewSession> get _provider => widget.version == null
+      ? quickPreviewProvider(widget.item.identity)
+      : versionPreviewProvider((widget.item.identity, widget.version!));
   bool _continuing = false;
   String? _actionError;
 
@@ -134,7 +147,13 @@ class _QuickPreviewDialogState extends ConsumerState<QuickPreviewDialog> {
     });
     try {
       await session.close();
-      await ref.read(playbackLauncherProvider).open(widget.item.identity);
+      if (!mounted) return;
+      final launcher = ref.read(playbackLauncherProvider);
+      if (widget.version case final version?) {
+        await launchVersion(launcher, widget.item.identity, version);
+      } else {
+        await launcher.open(widget.item.identity);
+      }
       if (mounted) Navigator.of(context).pop();
     } catch (error) {
       if (mounted) {
@@ -148,7 +167,7 @@ class _QuickPreviewDialogState extends ConsumerState<QuickPreviewDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.watch(quickPreviewProvider(widget.item.identity));
+    final session = ref.watch(_provider);
     final reduced = MediaQuery.disableAnimationsOf(context);
     return CallbackShortcuts(
       bindings: {
@@ -275,8 +294,7 @@ class _QuickPreviewDialogState extends ConsumerState<QuickPreviewDialog> {
                 key: const ValueKey('quick-preview-retry'),
                 label: '重试',
                 prominent: true,
-                onPressed: () =>
-                    ref.invalidate(quickPreviewProvider(widget.item.identity)),
+                onPressed: () => ref.invalidate(_provider),
               ),
             ],
           ),

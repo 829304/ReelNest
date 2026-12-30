@@ -78,7 +78,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.text('清晰度'), findsOneWidget);
             expect(find.text('根据片源能力切换播放质量'), findsOneWidget);
-            expect(tester.getSize(find.byType(PlayerTrackPopover)).width, 300);
+            expect(tester.getSize(find.byType(PlayerTrackPopover)).width, 344);
             expect(find.text('1920x1080 · 5.8 Mbps'), findsOneWidget);
             await tester.tap(find.byKey(const ValueKey('1080-5800000')));
             await tester.pumpAndSettle();

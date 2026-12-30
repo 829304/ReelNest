@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/design_tokens.dart';
 import '../theme/source_sheet_palette.dart';
 
 /// AppColors.AppSwitchToggleStyle: 44x26 track, 20px thumb, 3px inset.
@@ -30,17 +31,22 @@ class SourcePolicySwitch extends StatelessWidget {
         opacity: enabled ? 1 : .48,
         child: TextButton(
           onPressed: onChanged == null ? null : () => onChanged!(!value),
-          style: TextButton.styleFrom(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(0, 26),
+          style: ButtonStyle(
+            padding: const WidgetStatePropertyAll(EdgeInsets.all(3)),
+            minimumSize: const WidgetStatePropertyAll(Size(0, 26)),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            backgroundColor: Colors.transparent,
-            side: BorderSide.none,
-            foregroundColor: palette.text,
-            disabledForegroundColor: palette.text,
-            textStyle: TextStyle(
-              fontSize: 13,
-              fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
+            backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+            foregroundColor: WidgetStatePropertyAll(palette.text),
+            textStyle: WidgetStatePropertyAll(
+              Theme.of(context).textTheme.bodyMedium,
+            ),
+            side: WidgetStateProperty.resolveWith(
+              (states) => BorderSide(
+                width: DesignTokens.focusWidth,
+                color: states.contains(WidgetState.focused)
+                    ? palette.accent
+                    : Colors.transparent,
+              ),
             ),
           ),
           child: Row(
@@ -51,47 +57,13 @@ class SourcePolicySwitch extends StatelessWidget {
               Container(
                 width: 44,
                 height: 26,
-                padding: const EdgeInsets.all(3),
+                padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(13),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: value
-                        ? const [Color(0xFF2E90FA), Color(0xFF36BFFA)]
-                        : [
-                            palette.cleanPanelFill.withValues(
-                              alpha:
-                                  palette.cleanPanelFill.a *
-                                  (palette.dark ? .40 : .86),
-                            ),
-                            palette.solar.withValues(
-                              alpha: palette.dark ? .14 : .22,
-                            ),
-                          ],
-                  ),
-                  boxShadow: value
-                      ? [
-                          BoxShadow(
-                            color: const Color(0xFF2E90FA)
-                                .withValues(alpha: .16),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ]
-                      : [],
-                ),
-                foregroundDecoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(13),
+                  color: value ? palette.accent : palette.control,
                   border: Border.all(
-                    width: value ? .75 : .65,
-                    color: value
-                        ? Colors.white.withValues(alpha: .42)
-                        : palette.panelBorder.withValues(
-                            alpha:
-                                palette.panelBorder.a *
-                                (palette.dark ? .50 : .38),
-                          ),
+                    color: value ? palette.accent : palette.secondary,
+                    width: 1,
                   ),
                 ),
                 child: AnimatedAlign(
@@ -104,22 +76,7 @@ class SourcePolicySwitch extends StatelessWidget {
                     height: 20,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Colors.white.withValues(
-                        alpha: palette.dark ? .94 : .98,
-                      ),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: .76),
-                        width: .7,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: palette.dark ? .30 : .15,
-                          ),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1.5),
-                        ),
-                      ],
+                      color: value ? palette.onAccent : palette.secondary,
                     ),
                   ),
                 ),

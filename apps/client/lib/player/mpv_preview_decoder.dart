@@ -141,6 +141,7 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
       return unavailable('decoder_load');
     }
     var restarted = false;
+    var awaitingSeek = false;
     var sampleSeconds = args.position.inMicroseconds / 1000000;
     var ratioApplied = args.sampleRatio == null;
     while (!cancelled && DateTime.now().isBefore(deadline)) {
@@ -148,7 +149,7 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
       // thread, output pipes, or synchronous wait on the UI isolate.
       final event = api.mpv_wait_event(context, .02);
       if (!ratioApplied &&
-          event.ref.event_id == mpv.mpv_event_id.MPV_EVENT_FILE_LOADED) {
+          event.ref.event_id == mpv.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART) {
         ratioApplied = true;
         final duration = property('duration');
         if (duration != null && duration.isFinite && duration > 0) {
@@ -165,9 +166,18 @@ Future<MpvPreviewPixels?> _decode(MpvPreviewArguments args) async {
           if (command(['seek', '$sampleSeconds', 'absolute+exact']) < 0) {
             return unavailable('decoder_seek');
           }
+          // Seek only after initial playback restart. During loading mpv can
+          // update time-pos before screenshot-raw has left frame zero.
+          awaitingSeek = true;
+          restarted = false;
         }
       }
-      if (event.ref.event_id == mpv.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART) {
+      if (event.ref.event_id == mpv.mpv_event_id.MPV_EVENT_SEEK) {
+        awaitingSeek = false;
+        restarted = false;
+      }
+      if (!awaitingSeek &&
+          event.ref.event_id == mpv.mpv_event_id.MPV_EVENT_PLAYBACK_RESTART) {
         if (args.aspectOnly) {
           final width = property('dwidth');
           final height = property('dheight');

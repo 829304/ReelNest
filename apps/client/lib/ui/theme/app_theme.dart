@@ -1,3 +1,5 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'app_palette.dart';
@@ -14,11 +16,21 @@ abstract final class AppTheme {
         : const AppPalette.dark();
     final colors =
         ColorScheme.fromSeed(
-          seedColor: DesignTokens.blue,
+          seedColor: palette.accent,
           brightness: brightness,
         ).copyWith(
           primary: palette.iconGlyph,
-          onPrimary: Colors.white,
+          onPrimary: palette.onAccent,
+          primaryContainer: palette.selected,
+          onPrimaryContainer: palette.accent,
+          secondary: palette.accent,
+          onSecondary: palette.onAccent,
+          secondaryContainer: palette.selected,
+          onSecondaryContainer: palette.accent,
+          error: Color(isLight ? 0xFFC43C3C : 0xFFFF6B62),
+          onError: Color(isLight ? 0xFFFFFFFF : 0xFF290400),
+          surfaceTint: Colors.transparent,
+          surfaceContainerHighest: palette.control,
           surface: palette.surface,
           onSurface: palette.title,
           onSurfaceVariant: palette.secondary,
@@ -30,6 +42,12 @@ abstract final class AppTheme {
           surfaceContainerHigh: palette.surface,
         );
     final baseText = TextTheme(
+      displayLarge: TextStyle(
+        fontSize: DesignTokens.heroTitle,
+        fontWeight: FontWeight.w700,
+        color: palette.title,
+        height: 1.15,
+      ),
       headlineLarge: TextStyle(
         fontSize: DesignTokens.largeTitle,
         height: 1.16,
@@ -76,6 +94,7 @@ abstract final class AppTheme {
         color: palette.secondary,
       ),
       labelSmall: TextStyle(
+        fontFeatures: const [FontFeature.tabularFigures()],
         fontSize: DesignTokens.caption,
         height: 1.18,
         fontWeight: FontWeight.w600,
@@ -117,11 +136,14 @@ abstract final class AppTheme {
 
     BorderSide standardSide(Set<WidgetState> states, {bool prominent = false}) {
       if (states.contains(WidgetState.focused)) {
-        return BorderSide(color: palette.iconGlyph, width: 1.35);
+        return BorderSide(
+          color: prominent ? palette.onAccent : palette.accent,
+          width: DesignTokens.focusWidth,
+        );
       }
       if (prominent) {
         return BorderSide(
-          color: Colors.white.withValues(
+          color: palette.onAccent.withValues(
             alpha:
                 states.contains(WidgetState.hovered) ||
                     states.contains(WidgetState.pressed)
@@ -134,7 +156,21 @@ abstract final class AppTheme {
     }
 
     final standardTextStyle = WidgetStatePropertyAll(baseText.labelLarge);
+    final desktop = switch (defaultTargetPlatform) {
+      TargetPlatform.windows ||
+      TargetPlatform.linux ||
+      TargetPlatform.macOS => true,
+      _ => false,
+    };
     return ThemeData(
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: {
+          ...const PageTransitionsTheme().builders,
+          TargetPlatform.windows: const _DesktopFade(),
+          TargetPlatform.linux: const _DesktopFade(),
+          TargetPlatform.macOS: const _MacTransition(),
+        },
+      ),
       useMaterial3: true,
       brightness: brightness,
       colorScheme: colors,
@@ -143,6 +179,7 @@ abstract final class AppTheme {
       canvasColor: palette.page,
       hoverColor: palette.hoverFill.withValues(alpha: isLight ? .82 : .92),
       focusColor: palette.iconGlyph.withValues(alpha: isLight ? .14 : .22),
+      splashFactory: NoSplash.splashFactory,
       splashColor: palette.iconGlyph.withValues(alpha: .08),
       highlightColor: palette.iconGlyph.withValues(alpha: .06),
       textTheme: baseText,
@@ -174,7 +211,7 @@ abstract final class AppTheme {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           textStyle: standardTextStyle,
           foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => Colors.white.withValues(
+            (states) => palette.onAccent.withValues(
               alpha: states.contains(WidgetState.disabled)
                   ? DesignTokens.disabledControlOpacity
                   : 1,
@@ -199,7 +236,7 @@ abstract final class AppTheme {
           side: WidgetStateProperty.resolveWith(
             (states) => standardSide(states, prominent: true),
           ),
-          shape: WidgetStatePropertyAll(controlShape),
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -264,7 +301,10 @@ abstract final class AppTheme {
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           side: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.focused)
-                ? BorderSide(color: palette.iconGlyph, width: 1.25)
+                ? BorderSide(
+                    color: palette.iconGlyph,
+                    width: DesignTokens.focusWidth,
+                  )
                 : BorderSide.none,
           ),
           shape: WidgetStatePropertyAll(
@@ -312,7 +352,9 @@ abstract final class AppTheme {
               color: states.contains(WidgetState.focused)
                   ? palette.iconGlyph
                   : palette.border,
-              width: states.contains(WidgetState.focused) ? 1.25 : 1,
+              width: states.contains(WidgetState.focused)
+                  ? DesignTokens.focusWidth
+                  : 1,
             ),
           ),
           textStyle: standardTextStyle,
@@ -370,7 +412,10 @@ abstract final class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
-          borderSide: BorderSide(color: palette.iconGlyph, width: 1.2),
+          borderSide: BorderSide(
+            color: palette.iconGlyph,
+            width: DesignTokens.focusWidth,
+          ),
         ),
         disabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
@@ -386,7 +431,10 @@ abstract final class AppTheme {
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
-          borderSide: BorderSide(color: colors.error, width: 1.2),
+          borderSide: BorderSide(
+            color: colors.error,
+            width: DesignTokens.focusWidth,
+          ),
         ),
         prefixIconColor: palette.secondary,
         suffixIconColor: palette.secondary,
@@ -407,7 +455,9 @@ abstract final class AppTheme {
             color: states.contains(WidgetState.focused)
                 ? palette.iconGlyph
                 : palette.secondary.withValues(alpha: .64),
-            width: states.contains(WidgetState.focused) ? 1.4 : 1,
+            width: states.contains(WidgetState.focused)
+                ? DesignTokens.focusWidth
+                : 1,
           ),
         ),
         fillColor: WidgetStateProperty.resolveWith((states) {
@@ -420,7 +470,7 @@ abstract final class AppTheme {
           if (states.contains(WidgetState.hovered)) return palette.hoverFill;
           return Colors.transparent;
         }),
-        checkColor: const WidgetStatePropertyAll(Colors.white),
+        checkColor: WidgetStatePropertyAll(palette.onAccent),
         overlayColor: WidgetStatePropertyAll(
           palette.iconGlyph.withValues(alpha: .08),
         ),
@@ -451,7 +501,7 @@ abstract final class AppTheme {
             );
           }
           return states.contains(WidgetState.selected)
-              ? Colors.white
+              ? palette.onAccent
               : palette.secondary;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
@@ -556,7 +606,7 @@ abstract final class AppTheme {
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: palette.page,
+        backgroundColor: palette.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleTextStyle: baseText.titleLarge?.copyWith(
@@ -588,25 +638,96 @@ abstract final class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: isLight
-            ? const Color(0xF02B3442)
-            : const Color(0xF0EDF2F8),
-        contentTextStyle: baseText.bodyMedium?.copyWith(
-          color: isLight ? Colors.white : const Color(0xFF15202E),
-        ),
+        backgroundColor: palette.title,
+        contentTextStyle: baseText.bodyMedium?.copyWith(color: palette.page),
+        actionTextColor: palette.page,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
         ),
       ),
-      scrollbarTheme: ScrollbarThemeData(
-        thickness: const WidgetStatePropertyAll(6),
-        radius: const Radius.circular(4),
-        thumbColor: WidgetStateProperty.resolveWith(
-          (states) => palette.subtle.withValues(
-            alpha: states.contains(WidgetState.hovered) ? .58 : .34,
-          ),
+      scrollbarTheme: desktop
+          ? desktopScrollbar(palette)
+          : ScrollbarThemeData(
+              thickness: const WidgetStatePropertyAll(6),
+              radius: const Radius.circular(4),
+              thumbColor: WidgetStateProperty.resolveWith(
+                (states) => palette.subtle.withValues(
+                  alpha: states.contains(WidgetState.hovered) ? .58 : .34,
+                ),
+              ),
+            ),
+    );
+  }
+
+  static ScrollbarThemeData desktopScrollbar(AppPalette palette) =>
+      ScrollbarThemeData(
+        thickness: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.dragged)
+              ? 9
+              : states.contains(WidgetState.hovered)
+              ? 7
+              : 5,
         ),
-      ),
+        radius: const Radius.circular(6),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.dragged)
+              ? palette.accent
+              : palette.secondary.withValues(
+                  alpha: states.contains(WidgetState.hovered) ? .68 : .38,
+                ),
+        ),
+        trackColor: WidgetStatePropertyAll(
+          palette.subtle.withValues(alpha: .08),
+        ),
+        trackBorderColor: const WidgetStatePropertyAll(Colors.transparent),
+      );
+}
+
+class _DesktopFade extends PageTransitionsBuilder {
+  const _DesktopFade();
+
+  @override
+  Duration get transitionDuration => DesignTokens.contentCrossfadeMotion;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (route.isFirst || MediaQuery.disableAnimationsOf(context)) return child;
+    return FadeTransition(
+      opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+      child: child,
+    );
+  }
+}
+
+// Keep Cupertino's edge gesture detector mounted even with reduced motion.
+class _MacTransition extends CupertinoPageTransitionsBuilder {
+  const _MacTransition();
+
+  @override
+  Duration get transitionDuration => DesignTokens.contentCrossfadeMotion;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final reduce =
+        MediaQuery.disableAnimationsOf(context) && !route.popGestureInProgress;
+    return super.buildTransitions<T>(
+      route,
+      context,
+      reduce ? kAlwaysCompleteAnimation : animation,
+      reduce ? kAlwaysDismissedAnimation : secondaryAnimation,
+      child,
     );
   }
 }

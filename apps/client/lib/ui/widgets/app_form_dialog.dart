@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/design_tokens.dart';
 import '../theme/source_sheet_palette.dart';
+import 'app_dialog_frame.dart';
 import 'source_sheet_button.dart';
 
 /// Shared editor/dialog surface used by desktop secondary flows.
@@ -40,150 +42,50 @@ class AppFormDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = SourceSheetPalette.of(context);
     final primary = primaryEnabled && !busy ? onPrimary : null;
-    return Dialog(
-      backgroundColor: palette.page,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      insetPadding: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: BorderSide(color: palette.border),
-      ),
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            if (!busy) Navigator.of(context).maybePop();
-          },
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (!busy) Navigator.of(context).maybePop();
         },
-        child: ConstrainedBox(
-          key: const ValueKey('app-form-dialog'),
-          constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: 620),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 19, 20, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _AppDialogHeader(
-                  title: title,
-                  subtitle: subtitle,
-                  leading: leading,
-                ),
-                const SizedBox(height: 16),
-                Flexible(child: SingleChildScrollView(child: content)),
-                const SizedBox(height: 17),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: [
-                    SourceSheetButton(
-                      key: const ValueKey('app-form-cancel'),
-                      label: cancelLabel,
-                      outlined: true,
-                      autofocus: false,
-                      height: 36,
-                      horizontalPadding: 15,
-                      onPressed: busy
-                          ? null
-                          : () => Navigator.of(context).maybePop(),
-                    ),
-                    SourceSheetButton(
-                      key: primaryKey,
-                      label: busy ? '正在处理…' : primaryLabel,
-                      prominent: true,
-                      height: 36,
-                      horizontalPadding: 15,
-                      icon: busy
-                          ? const SizedBox.square(
-                              dimension: 13,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.6,
-                                color: Colors.white,
-                              ),
-                            )
-                          : null,
-                      onPressed: primary,
-                    ),
-                  ],
-                ),
-              ],
-            ),
+      },
+      child: AppDialogFrame(
+        frameKey: const ValueKey('app-form-dialog'),
+        maxWidth: maxWidth,
+        maxHeight: 620,
+        title: title,
+        subtitle: subtitle,
+        leading: leading ?? const Icon(Icons.edit_outlined),
+        tint: palette.selectedTint,
+        content: content,
+        actions: [
+          SourceSheetButton(
+            key: const ValueKey('app-form-cancel'),
+            label: cancelLabel,
+            outlined: true,
+            autofocus: false,
+            height: 36,
+            horizontalPadding: 15,
+            onPressed: busy ? null : () => Navigator.of(context).maybePop(),
           ),
-        ),
+          SourceSheetButton(
+            key: primaryKey,
+            label: busy ? '正在处理…' : primaryLabel,
+            prominent: true,
+            height: 36,
+            horizontalPadding: 15,
+            icon: busy
+                ? SizedBox.square(
+                    dimension: 13,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.6,
+                      color: palette.onAccent,
+                    ),
+                  )
+                : null,
+            onPressed: primary,
+          ),
+        ],
       ),
-    );
-  }
-}
-
-class _AppDialogHeader extends StatelessWidget {
-  const _AppDialogHeader({
-    required this.title,
-    required this.subtitle,
-    required this.leading,
-  });
-
-  final String title;
-  final String? subtitle;
-  final Widget? leading;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = SourceSheetPalette.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Container(
-          width: 38,
-          height: 38,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: palette.selectedTint.withValues(alpha: .10),
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: palette.selectedTint.withValues(alpha: .18),
-            ),
-          ),
-          child: IconTheme(
-            data: IconThemeData(color: palette.selectedTint, size: 20),
-            child: leading ?? const Icon(Icons.edit_outlined),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.text,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              if (subtitle != null) ...[
-                const SizedBox(height: 3),
-                Text(
-                  subtitle!,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.secondary,
-                    fontSize: 12,
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
     );
   }
 }
@@ -223,13 +125,13 @@ class AppDialogTextField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final palette = SourceSheetPalette(theme.brightness == Brightness.dark);
+    final palette = SourceSheetPalette.of(context);
     final tint = error ? theme.colorScheme.error : palette.selectedTint;
     final idleBorder = error
         ? theme.colorScheme.error.withValues(alpha: .72)
         : palette.border;
     final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
       borderSide: BorderSide(color: idleBorder),
     );
     return Semantics(
@@ -268,7 +170,7 @@ class AppDialogTextField extends StatelessWidget {
             ),
           ),
           focusedBorder: border.copyWith(
-            borderSide: BorderSide(color: tint, width: 1.25),
+            borderSide: BorderSide(color: tint, width: DesignTokens.focusWidth),
           ),
         ),
       ),

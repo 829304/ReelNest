@@ -27,6 +27,142 @@ mixin VideoLibraryPageState<T extends ConsumerStatefulWidget>
 
   void changeSettings(VideoLibrarySettings value, {bool persist = true});
 
+  bool listView = false;
+  double posterWidth = 170;
+
+  SliverGridDelegateWithFixedCrossAxisCount libraryGrid(
+    BuildContext context,
+    double width,
+  ) {
+    final scaled = MediaQuery.textScalerOf(context);
+    final minStride = (scaled.scale(15) * 6 + 44).clamp(
+      posterWidth,
+      double.infinity,
+    );
+    final columns = listView
+        ? 1
+        : ((width + 18) / minStride).floor().clamp(1, 100);
+    final caption = scaled.scale(15) * 1.3 + scaled.scale(13) * 1.3 + 20;
+    return SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns,
+      crossAxisSpacing: 18,
+      mainAxisSpacing: listView ? 8 : 16,
+      mainAxisExtent: listView
+          ? (caption + 46).clamp(106, double.infinity)
+          : (width - 18 * (columns - 1)) / columns * 1.5 + caption,
+    );
+  }
+
+  Widget libraryViewControls() => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        key: const ValueKey('library-view-toggle'),
+        tooltip: listView ? '切换到海报墙' : '切换到列表',
+        icon: Icon(
+          listView ? Icons.grid_view_rounded : Icons.view_list_rounded,
+          size: 20,
+        ),
+        onPressed: () => setState(() => listView = !listView),
+      ),
+      if (!listView)
+        SizedBox(
+          width: 122,
+          child: Tooltip(
+            message: '海报尺寸',
+            child: Slider(
+              key: const ValueKey('library-poster-size'),
+              min: 134,
+              max: 242,
+              divisions: 9,
+              value: posterWidth,
+              semanticFormatterCallback: (value) => '海报尺寸 ${value.round()}',
+              onChanged: (value) => setState(() => posterWidth = value),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  Widget libraryRefinements(
+    VideoLibrarySettings settings,
+    Iterable<VideoLibraryEntry> entries, {
+    Map<String, MediaSource> sources = const {},
+  }) {
+    final active = [
+      if (settings.year != 0) '${settings.year}',
+      if (settings.minimumScore != 0) '★ ${settings.minimumScore}+',
+      if (settings.sourceId.isNotEmpty)
+        sources[settings.sourceId]?.name ?? '来源',
+    ];
+    return PopupMenuButton<VideoLibrarySettings>(
+      key: const ValueKey('library-refinements'),
+      tooltip: active.isEmpty ? '更多筛选' : active.join(' · '),
+      icon: Icon(
+        Icons.tune_rounded,
+        color: active.isEmpty ? null : Theme.of(context).colorScheme.primary,
+      ),
+      onSelected: (value) => changeSettings(value, persist: false),
+      itemBuilder: (_) {
+        final years = <int>{
+          for (final entry in entries) ?entry.item.year,
+        }.toList()..sort((a, b) => b.compareTo(a));
+        final ids = {for (final entry in entries) entry.item.identity.sourceId}
+            .where(sources.containsKey)
+            .toList();
+        PopupMenuEntry<VideoLibrarySettings> option(
+          String title,
+          bool checked,
+          VideoLibrarySettings value,
+        ) => CheckedPopupMenuItem(
+          checked: checked,
+          value: value,
+          child: Text(title),
+        );
+        return [
+          if (active.isNotEmpty)
+            PopupMenuItem(
+              value: settings.copyWith(year: 0, minimumScore: 0, sourceId: ''),
+              child: const Text('清除附加筛选'),
+            ),
+          if (ids.length > 1 || settings.sourceId.isNotEmpty) ...[
+            option(
+              '全部来源',
+              settings.sourceId.isEmpty,
+              settings.copyWith(sourceId: ''),
+            ),
+            for (final id in ids)
+              option(
+                sources[id]!.name,
+                settings.sourceId == id,
+                settings.copyWith(sourceId: id),
+              ),
+            const PopupMenuDivider(),
+          ],
+          option(
+            '全部评分',
+            settings.minimumScore == 0,
+            settings.copyWith(minimumScore: 0),
+          ),
+          for (final score in [9, 8, 7, 6])
+            option(
+              '★ $score 分及以上',
+              settings.minimumScore == score,
+              settings.copyWith(minimumScore: score),
+            ),
+          const PopupMenuDivider(),
+          option('全部年份', settings.year == 0, settings.copyWith(year: 0)),
+          for (final year in years)
+            option(
+              '$year 年',
+              settings.year == year,
+              settings.copyWith(year: year),
+            ),
+        ];
+      },
+    );
+  }
+
   void resetSearch() {
     _searchDebounce?.cancel();
     searchController.clear();

@@ -54,13 +54,20 @@ final embyVideoResultsProvider = FutureProvider.autoDispose
     .family<List<VideoLibraryEntry>, VideoLibraryQuery>((ref, query) async {
       final cancellation = ScanCancellation();
       ref.onDispose(cancellation.cancel);
-      final snapshot = await ref.watch(
-        embyVideoSnapshotProvider(query.destination.sourceId).future,
-      );
-      cancellation.check();
-      final threshold = await PlayerPreferencesRepository(
-        ref.watch(sourceRepositoryProvider).database,
-      ).watchedThreshold;
+      late EmbyVideoSnapshot snapshot;
+      late double threshold;
+      await Future.wait<void>([
+        ref
+            .watch(embyVideoSnapshotProvider(query.destination.sourceId).future)
+            .then((v) {
+              snapshot = v;
+            }),
+        PlayerPreferencesRepository(
+          ref.watch(sourceRepositoryProvider).database,
+        ).watchedThreshold.then((v) {
+          threshold = v;
+        }),
+      ], eagerError: true);
       cancellation.check();
       var scoped = snapshot.scope(query.destination);
       if (query.settings.cachedOnly) {

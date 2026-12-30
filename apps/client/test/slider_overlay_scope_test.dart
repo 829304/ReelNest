@@ -140,6 +140,21 @@ void main() {
         );
         expect(loadingOverlay, findsOneWidget);
         expect(find.text('正在打开视频'), findsOneWidget);
+        final spinnerLayer = find.descendant(
+          of: loadingOverlay,
+          matching: find.byType(RepaintBoundary),
+        );
+        expect(
+          find.descendant(
+            of: spinnerLayer,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: spinnerLayer, matching: find.text('正在打开视频')),
+          findsNothing,
+        );
         expect(
           find.ancestor(
             of: loadingOverlay,
@@ -160,6 +175,15 @@ void main() {
           ),
           findsNothing,
         );
+        final longError = List.filled(24, '视频无法打开或加载超时，请检查文件后重试。').join();
+        session.fail(longError);
+        await tester.pump();
+        expect(tester.widget<Text>(find.text(longError)).maxLines, isNull);
+        expect(
+          find.byKey(const ValueKey('retry-built-in-playback')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
         session.ready();
         await tester.pump();
         final mouse = await tester.createGesture(

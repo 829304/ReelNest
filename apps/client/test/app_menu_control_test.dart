@@ -6,8 +6,44 @@ import 'package:reelnest/ui/theme/app_theme.dart';
 import 'package:reelnest/ui/theme/design_tokens.dart';
 import 'package:reelnest/ui/theme/source_sheet_palette.dart';
 import 'package:reelnest/ui/widgets/app_menu_control.dart';
+import 'package:reelnest/ui/widgets/context_menu_shortcut.dart';
 
 void main() {
+  testWidgets('context menu uses distances to the nested navigator edges', (
+    tester,
+  ) async {
+    late BuildContext target;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 320,
+            height: 240,
+            child: Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (context) {
+                  target = context;
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final overlay =
+        Navigator.of(target).overlay!.context.findRenderObject()! as RenderBox;
+    final position = contextMenuPosition(
+      target,
+      overlay.localToGlobal(const Offset(300, 210)),
+    );
+    expect(position, const RelativeRect.fromLTRB(300, 210, 20, 30));
+    expect(
+      contextMenuPosition(target, overlay.localToGlobal(const Offset(-3, 250))),
+      const RelativeRect.fromLTRB(0, 240, 320, 0),
+    );
+  });
+
   testWidgets('desktop menu control exposes original geometry and selection', (
     tester,
   ) async {

@@ -13,6 +13,7 @@ import '../../collections/domain/manual_video_collection.dart';
 import '../../playback/application/playback_providers.dart';
 import '../../playback/presentation/quick_preview_dialog.dart';
 import '../../playback/application/external_playback_providers.dart';
+import '../../playback/application/external_playback_service.dart';
 import '../application/emby_providers.dart';
 import '../application/source_providers.dart';
 import '../application/url_video_providers.dart';
@@ -44,7 +45,8 @@ Future<void> openLibraryExternally(WidgetRef ref, IndexedMedia item) async {
 }
 
 class ExternalPlaybackButton extends ConsumerStatefulWidget {
-  const ExternalPlaybackButton({required this.item, super.key});
+  const ExternalPlaybackButton({required this.item, this.version, super.key});
+  final String? version;
 
   final IndexedMedia item;
 
@@ -61,7 +63,15 @@ class _ExternalPlaybackButtonState
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await openLibraryExternally(ref, widget.item);
+      if (widget.version case final id?) {
+        await launchVersion(
+          ref.read(externalPlaybackServiceProvider),
+          widget.item.identity,
+          id,
+        );
+      } else {
+        await openLibraryExternally(ref, widget.item);
+      }
     } catch (error) {
       if (mounted) {
         showAppToast(

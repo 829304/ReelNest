@@ -4,20 +4,45 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
 
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+from size_manifest import manifest
+from macos_player_engine import stage, verify_player_engine
 
-ROOT = Path(__file__).resolve().parents[1]
+
+ROOT = SCRIPTS.parent
 CLIENT = ROOT / "apps/client"
-FLUTTER = ROOT / ".fvm/flutter_sdk/bin/flutter"
+FLUTTER_SDK = Path(os.environ.get("FLUTTER_ROOT", ROOT / ".fvm/macos"))
+FLUTTER = FLUTTER_SDK / "bin/flutter"
 APP = CLIENT / "build/macos/Build/Products/Release/ReelNest.app"
 FRAMEWORK = Path("Contents/Frameworks/App.framework")
 BUNDLE = "io.github.user829304.reelnest"
+FORBIDDEN_SEGMENTS = {
+    "userdata",
+    "credentials",
+    "cache",
+    "temp",
+    "log",
+    ".dart_tool",
+    "pods",
+    "ephemeral",
+    "deriveddata",
+    "xcuserdata",
+}
+FORBIDDEN_SUFFIXES = {
+    ".pdb", ".sqlite", ".sqlite3", ".wal", ".shm", ".journal",
+    ".sqlite-wal", ".sqlite-shm", ".sqlite-journal",
+}
 
 
 def run(*args, **options):
@@ -32,6 +57,30 @@ def permissions(app):
     data = run("codesign", "-d", "--entitlements", "-", "--xml", app, stdout=subprocess.PIPE)
     # Use the raw plist rather than codesign's human-readable dump.
     return plistlib.loads(data.stdout)
+
+
+def validate_payload(app):
+    """Reject user data, build intermediates, and escaping links in a bundle."""
+    if not app.is_dir() or not (app / "Contents").is_dir():
+        raise SystemExit(f"Invalid macOS app bundle: {app}")
+    violations = []
+    app_root = app.resolve()
+    for path in app.rglob("*"):
+        relative = path.relative_to(app)
+        segments = {part.lower() for part in relative.parts}
+        if segments & FORBIDDEN_SEGMENTS or path.suffix.lower() in FORBIDDEN_SUFFIXES:
+            violations.append(str(relative))
+        if path.is_symlink():
+            target = path.resolve(strict=False)
+            try:
+                target.relative_to(app_root)
+            except ValueError:
+                violations.append(f"{relative} -> {target}")
+    if violations:
+        raise SystemExit(
+            "macOS Release contains forbidden user data or escaping links:\n"
+            + "\n".join(sorted(violations))
+        )
 
 
 def check_signature(app, repair):
@@ -94,6 +143,7 @@ def package(arch, grants, launch):
         run("ditto", "--arch", arch, "-c", "-k", "--keepParent", APP, archive)
         extracted = Path(tmp) / APP.name
         run("ditto", "-x", "-k", archive, tmp)
+        validate_payload(extracted)
         if check_signature(extracted, False) != grants:
             raise SystemExit("Package has different entitlements.")
         size = 0
@@ -110,7 +160,72 @@ def package(arch, grants, launch):
             smoke(extracted, grants)
         target = output / archive.name
         archive.replace(target)
+        size_data = manifest(extracted, None)
+        size_data["input"] = f"{APP.name} ({arch})"
+        size_data["archiveBytes"] = target.stat().st_size
+        manifest_path = target.with_name(target.name + ".manifest.json")
+        manifest_path.write_text(
+            json.dumps(size_data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
         print(f"{target}  ZIP {target.stat().st_size / 1e6:.2f} MB  app {size / 1e6:.2f} MB")
+        print(f"{manifest_path}  files {size_data['fileCount']}  architectures {size_data['architectures']}")
+
+
+def resolve_packages(pins, offline):
+    # Flutter SDK packages pin a few transitive dependencies. Keep the
+    # Windows/Linux lock intact and enforce all hashes on macOS too.
+    lock = CLIENT / "pubspec.lock"
+    original = lock.read_bytes()
+    text = original.decode()
+    for package, values in pins.items():
+        pattern = rf"(?ms)^  {re.escape(package)}:\n(?:^    [^\n]*\n)+"
+        match = re.search(pattern, text)
+        if not match:
+            raise SystemExit(f"Missing locked package {package}")
+        block = match.group()
+        for key, value in values.items():
+            block, count = re.subn(rf"(?m)^( +{key}: )[^\n]+$",
+                                   lambda m: m[1] + json.dumps(value), block)
+            if count != 1:
+                raise SystemExit(f"Check macOS lock pin {package}.{key}")
+        text = text[:match.start()] + block + text[match.end():]
+    try:
+        lock.write_bytes(text.encode())
+        run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if offline else []))
+    finally:
+        lock.write_bytes(original)
+
+
+def check_engine():
+    def uuids(binary):
+        output = run("dwarfdump", "--uuid", binary, capture_output=True, text=True).stdout
+        return set(re.findall(r"UUID: ([A-Fa-f0-9-]+) \(([^)]+)\)", output))
+
+    xc = FLUTTER_SDK / "bin/cache/artifacts/engine/darwin-x64-release/FlutterMacOS.xcframework"
+    expected = uuids(xc / "macos-arm64_x86_64/FlutterMacOS.framework/FlutterMacOS")
+    actual = uuids(APP / "Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS")
+    if not actual or actual != expected:
+        raise SystemExit("Bundled FlutterMacOS does not match the pinned SDK. Rebuild before packaging.")
+
+
+def build(config, offline):
+    # Different Flutter releases reorder plugin registrations on all three
+    # desktops. Drop ordering-only churn after the native build.
+    paths = [CLIENT / "macos/Flutter/GeneratedPluginRegistrant.swift"]
+    for platform_name in ("windows", "linux"):
+        paths.extend((CLIENT / platform_name / "flutter").glob("generated_*"))
+    before = {path: path.read_bytes() for path in paths if path.is_file()}
+    try:
+        resolve_packages(config["pins"], offline)
+        stage(CLIENT)
+        run("ruby", "macos/test/media_kit_viewport_test.rb")
+        run(FLUTTER, "build", "macos", "--release", "--no-pub")
+    finally:
+        for path, data in before.items():
+            if path.is_file() and sorted(path.read_bytes().splitlines()) == sorted(data.splitlines()):
+                if path.read_bytes() != data:
+                    path.write_bytes(data)
 
 
 def main():
@@ -119,17 +234,22 @@ def main():
     parser.add_argument("--smoke", action="store_true", help="Launch an isolated copy")
     parser.add_argument("--package", nargs="+", choices=("arm64", "x86_64"),
                         help="Export verified single-architecture ZIPs from the universal build")
+    parser.add_argument("--package-existing", action="store_true",
+                        help="Package an already-built universal App without rebuilding it")
     parser.add_argument("--repair-adhoc", action="store_true",
                         help="Repair only a stale local App.framework seal")
     args = parser.parse_args()
     if sys.platform != "darwin" or not FLUTTER.is_file():
-        raise SystemExit("Requires macOS and .fvm/flutter_sdk (see docs/DEVELOPMENT.zh-CN.md).")
+        raise SystemExit("Requires macOS and .fvm/macos or FLUTTER_ROOT (see docs/DEVELOPMENT.zh-CN.md).")
     version = json.loads(run(FLUTTER, "--version", "--machine", stdout=subprocess.PIPE).stdout)
-    if version["frameworkVersion"] != json.loads((ROOT / ".fvmrc").read_text())["flutter"]:
-        raise SystemExit("Flutter SDK does not match .fvmrc")
-    run(FLUTTER, "pub", "get", "--enforce-lockfile", *(["--offline"] if args.offline else []))
-    run("ruby", "macos/test/media_kit_viewport_test.rb")
-    run(FLUTTER, "build", "macos", "--release", "--no-pub")
+    config = json.loads((CLIENT / "macos/flutter.json").read_text())
+    if version["frameworkVersion"] != config["flutter"] or version["engineRevision"] != config["engine"]:
+        raise SystemExit("Flutter SDK or engine does not match apps/client/macos/flutter.json")
+    if not args.package_existing:
+        build(config, args.offline)
+    check_engine()
+    verify_player_engine(APP / "Contents/MacOS/ReelNest")
+    validate_payload(APP)
     info = plistlib.loads((APP / "Contents/Info.plist").read_bytes())
     if info["CFBundleIdentifier"] != BUNDLE:
         raise SystemExit("Unexpected product bundle identifier")

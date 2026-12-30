@@ -5,9 +5,37 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reelnest/player/playback_diagnostics.dart';
+import 'package:reelnest/api/http_observability.dart';
 import 'package:reelnest/player/video_load_monitor.dart';
 
 void main() {
+  testWidgets(
+    'decoder events wake a pending probe once without overlapping reads',
+    (tester) async {
+      final monitor = VideoLoadMonitor();
+      var reads = 0;
+      final ready = Completer<VideoLoadSnapshot>();
+      final waiting = monitor.wait(
+        read: () async {
+          if (++reads == 1) return const VideoLoadSnapshot(idle: true);
+          return ready.future;
+        },
+        backendIssue: () => null,
+        interval: const Duration(seconds: 2),
+      );
+      await tester.pump();
+      monitor.parametersAvailable();
+      monitor.parametersAvailable();
+      await tester.pump();
+      expect(reads, 2);
+      ready.complete(const VideoLoadSnapshot(idle: false, hasVideo: true));
+      await waiting;
+      monitor.parametersAvailable();
+      await tester.pump(const Duration(seconds: 3));
+      expect(reads, 2);
+    },
+  );
+
   test('generic final error cannot mask an earlier HTTP status', () {
     final issue = PlaybackIssue.prefer(
       const PlaybackIssue('http', status: 403),
@@ -16,21 +44,18 @@ void main() {
     expect(issue.status, 403);
     expect(issue.code, 'http');
   });
-  test(
-    'native probe accepts video parameters and handles unavailable audio',
-    () async {
-      final snapshot = await readVideoLoadSnapshot(
-        property: (key) async => switch (key) {
-          'idle-active' => 'no',
-          'video-params' => '{"w":1920,"h":1080}',
-          _ => '',
-        },
-        duration: () => Duration.zero,
-        checkAlive: () {},
-      );
-      expect(snapshot.ready, isTrue);
-    },
-  );
+  test('video readiness does not wait for an audio property read', () async {
+    final snapshot = await readVideoLoadSnapshot(
+      property: (key) async => switch (key) {
+        'idle-active' => 'no',
+        'video-params' => '{"w":1920,"h":1080}',
+        _ => throw StateError('unexpected property $key'),
+      },
+      duration: () => Duration.zero,
+      checkAlive: () {},
+    );
+    expect(snapshot.ready, isTrue);
+  });
 
   test(
     'cancel during native query prevents subsequent property commands',
@@ -113,6 +138,51 @@ void main() {
         ),
         throwsA(isA<PlaybackIssue>().having((e) => e.code, 'code', 'timeout')),
       );
+    },
+  );
+
+  for (final idle in [false, true]) {
+    test('deadline identifies unready media with idle=$idle', () async {
+      final monitor = VideoLoadMonitor(
+        timeout: const Duration(milliseconds: 25),
+      );
+      await expectLater(
+        monitor.wait(
+          read: () async => VideoLoadSnapshot(idle: idle),
+          backendIssue: () => null,
+        ),
+        throwsA(isA<PlaybackIssue>().having((e) => e.code, 'code', 'timeout')),
+      );
+      expect(
+        monitor.timedOutAt,
+        idle ? VideoLoadWait.idle : VideoLoadWait.mediaParameters,
+      );
+    });
+  }
+
+  test(
+    'late native error after deadline cannot schedule another poll',
+    () async {
+      final monitor = VideoLoadMonitor(
+        timeout: const Duration(milliseconds: 25),
+      );
+      final pending = Completer<VideoLoadSnapshot>();
+      var reads = 0;
+      await expectLater(
+        monitor.wait(
+          read: () {
+            reads++;
+            return pending.future;
+          },
+          backendIssue: () => null,
+          interval: Duration.zero,
+        ),
+        throwsA(isA<PlaybackIssue>()),
+      );
+      expect(monitor.timedOutAt, VideoLoadWait.propertyRead);
+      pending.completeError(StateError('late'));
+      await Future<void>.delayed(Duration.zero);
+      expect(reads, 1);
     },
   );
 
@@ -312,6 +382,22 @@ void main() {
           .readAsString();
       expect(text, contains('open_succeeded'));
       expect(text, isNot(contains('ignored_after_close')));
+    });
+
+    test('network telemetry writes only aggregate counters', () async {
+      final telemetry = HttpRequestTelemetry();
+      final trace = telemetry.start(Uri.https('example.test', '/releases'));
+      trace.requestReady();
+      trace.failure(SocketException('https://private/token'));
+      diagnostics.recordHttpTelemetry('github_release', telemetry.snapshot());
+      await diagnostics.flush();
+      final text = await File(p.join(sandbox.path, 'playback-123-456.jsonl'))
+          .readAsString();
+      expect(text, contains('http_telemetry'));
+      expect(text, contains('github_release'));
+      expect(text, isNot(contains('example.test')));
+      expect(text, isNot(contains('private')));
+      expect(text, isNot(contains('token')));
     });
   });
 }

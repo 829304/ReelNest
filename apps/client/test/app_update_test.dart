@@ -35,17 +35,35 @@ void main() {
   late DateTime now;
   late List<Map<String, Object?>> releases;
   late int count, status;
+  late int transientFailures;
+  late String? etag;
 
   setUp(() async {
     now = DateTime(2026, 12, 7, 9);
     count = 0;
     status = HttpStatus.ok;
+    transientFailures = 0;
+    etag = null;
     releases = [];
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       count++;
-      request.response.statusCode = status;
+      if (etag != null &&
+          request.headers.value(HttpHeaders.ifNoneMatchHeader) == etag) {
+        request.response.statusCode = HttpStatus.notModified;
+        await request.response.close();
+        return;
+      }
+      if (transientFailures > 0) {
+        transientFailures--;
+        request.response.statusCode = HttpStatus.serviceUnavailable;
+      } else {
+        request.response.statusCode = status;
+      }
       request.response.headers.contentType = ContentType.json;
+      if (etag != null) {
+        request.response.headers.set(HttpHeaders.etagHeader, etag!);
+      }
       request.response.write(jsonEncode(releases));
       await request.response.close();
     });
@@ -139,6 +157,39 @@ void main() {
       expect(container.read(appUpdateProvider).requireValue.skippedTag, isNull);
     },
   );
+
+  test('reuses a cached release response after a conditional 304', () async {
+    etag = '"fixture-release"';
+    releases = [release('v0.2.0')];
+    final first = await client.latest(
+      version('0.1.0'),
+      ScanCancellation(),
+      platform: 'macos',
+    );
+    final second = await client.latest(
+      version('0.1.0'),
+      ScanCancellation(),
+      platform: 'macos',
+    );
+    expect(first?.tag, 'v0.2.0');
+    expect(second?.tag, 'v0.2.0');
+    expect(count, 2);
+    expect(client.httpTelemetry.snapshot().notModified, 1);
+    expect(client.httpTelemetry.snapshot().conditionalRequests, 1);
+  });
+
+  test('retries idempotent public GET after transient 503', () async {
+    transientFailures = 1;
+    releases = [release('v0.2.0')];
+    final result = await client.latest(
+      version('0.1.0'),
+      ScanCancellation(),
+      platform: 'linux',
+    );
+    expect(result?.tag, 'v0.2.0');
+    expect(count, 2);
+    expect(client.httpTelemetry.snapshot().retries, 1);
+  });
 
   test('empty release list and service failure have separate results and retry clocks', () async {
     final controller = container.read(appUpdateProvider.notifier);

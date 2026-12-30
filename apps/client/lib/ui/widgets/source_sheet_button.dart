@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../theme/design_tokens.dart';
 import '../theme/source_sheet_palette.dart';
 
-/// AppSheetPrimary/SecondaryButtonStyle -> LiquidGlassButtonStyle.
-/// Geometry and state colors follow the original. Spring/material parity still
-/// requires comparison with the macOS renderer.
+/// Shared confirmation and form action with explicit focus and danger states.
 class SourceSheetButton extends StatefulWidget {
   const SourceSheetButton({
     required this.label,
@@ -16,7 +15,7 @@ class SourceSheetButton extends StatefulWidget {
     this.danger = false,
     this.autofocus = false,
     this.focusNode,
-    this.height = 41,
+    this.height = DesignTokens.prominentButtonHeight,
     this.horizontalPadding = 18,
     super.key,
   });
@@ -74,9 +73,13 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
     final pressed = enabled && _states.value.contains(WidgetState.pressed);
     final hovered = enabled && _states.value.contains(WidgetState.hovered);
     final focused = enabled && _states.value.contains(WidgetState.focused);
-    final dangerTint = Color(palette.dark ? 0xFFFF8E8E : 0xFFD92D20);
+    final theme = Theme.of(context);
+    final dangerTint = theme.colorScheme.error;
+    final radius = BorderRadius.circular(
+      widget.prominent ? widget.height / 2 : DesignTokens.controlRadius,
+    );
     final foreground = widget.prominent
-        ? Colors.white
+        ? (widget.danger ? theme.colorScheme.onError : palette.onAccent)
         : widget.danger
         ? dangerTint
         : palette.secondary;
@@ -88,7 +91,7 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
         duration: Duration(milliseconds: reduceMotion ? 0 : 120),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: radius,
             color: widget.prominent
                 ? (widget.danger ? dangerTint : null)
                 : widget.danger
@@ -106,16 +109,7 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
             style: ButtonStyle(
               foregroundColor: WidgetStatePropertyAll(foreground),
               backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
-              textStyle: WidgetStatePropertyAll(
-                TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: Theme.of(context)
-                      .textTheme
-                      .labelLarge
-                      ?.fontFamily,
-                ),
-              ),
+              textStyle: WidgetStatePropertyAll(theme.textTheme.labelLarge),
               minimumSize: WidgetStatePropertyAll(Size(0, widget.height)),
               padding: WidgetStatePropertyAll(
                 EdgeInsets.symmetric(horizontal: widget.horizontalPadding),
@@ -137,23 +131,27 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
               side: WidgetStatePropertyAll(
                 BorderSide(
                   color: focused
-                      ? (widget.danger ? dangerTint : palette.selectedTint)
+                      ? (widget.prominent
+                            ? foreground
+                            : widget.danger
+                            ? dangerTint
+                            : palette.accent)
                       : widget.prominent
-                      ? Colors.white.withValues(
+                      ? foreground.withValues(
                           alpha: hovered || pressed ? .30 : .18,
                         )
                       : widget.outlined
                       ? palette.outline
                       : palette.border,
                   width: focused
-                      ? 1.35
+                      ? DesignTokens.focusWidth
                       : MediaQuery.highContrastOf(context)
                       ? 1.15
                       : 1,
                 ),
               ),
               shape: WidgetStatePropertyAll(
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                RoundedRectangleBorder(borderRadius: radius),
               ),
             ),
             child: IconTheme(
@@ -165,10 +163,8 @@ class _SourceSheetButtonState extends State<SourceSheetButton> {
                     widget.icon!,
                     const SizedBox(width: 6),
                   ],
-                  Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Flexible(
+                    child: Text(widget.label, textAlign: TextAlign.center),
                   ),
                 ],
               ),

@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Let libmalloc recycle unused pages promptly after large media buffers
+	     are released. Scoped to launches of this app via Launch Services. -->
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocSpaceEfficient</key>
+		<string>1</string>
+	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ReelNest 需要连接你指定的局域网媒体服务器，读取媒体库。</string>
 	<key>CFBundleDocumentTypes</key>

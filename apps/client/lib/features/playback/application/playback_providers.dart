@@ -113,7 +113,8 @@ final playbackLauncherProvider = Provider<PlaybackLauncher>(
   ),
 );
 
-class PreferredPlaybackLauncher implements PlaybackTargetLauncher {
+class PreferredPlaybackLauncher
+    implements PlaybackTargetLauncher, VersionPlaybackLauncher {
   PreferredPlaybackLauncher({
     required this.builtIn,
     required this.settings,
@@ -129,13 +130,19 @@ class PreferredPlaybackLauncher implements PlaybackTargetLauncher {
   final Future<bool> Function(MediaIdentity)? requiresBuiltIn;
   final Future<MediaIdentity?> Function(String)? classifyFile;
   @override
-  Future<void> open(MediaIdentity identity) async {
+  Future<void> open(MediaIdentity identity) => _launch(identity, null);
+  @override
+  Future<void> openVersion(MediaIdentity identity, String version) =>
+      _launch(identity, version);
+  Future<void> _launch(MediaIdentity identity, String? version) async {
     final private = await authorizeVault?.call(identity) ?? false;
     if (!private &&
         (await settings.load()).mode == ExternalPlayerMode.external &&
         !(await requiresBuiltIn?.call(identity) ?? false)) {
+      if (version != null) return launchVersion(external, identity, version);
       await external.openLibrary(identity);
     } else {
+      if (version != null) return launchVersion(builtIn, identity, version);
       await builtIn.open(identity);
     }
   }
@@ -197,7 +204,8 @@ Future<void> notifyPlayerVaultLock() async {
 
 /// Main and player windows have separate engines. Keep one video window and
 /// send only media identity; paths and access checks are resolved afresh there.
-class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
+class DesktopPlaybackLauncher
+    implements PlaybackTargetLauncher, VersionPlaybackLauncher {
   DesktopPlaybackLauncher({this.beforeOpen});
 
   final Future<void> Function()? beforeOpen;
@@ -211,6 +219,9 @@ class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
 
   void resume() => _suspended = false;
 
+  @override
+  Future<void> openVersion(MediaIdentity identity, String version) =>
+      _enqueue(() => _open(identity, version: version));
   @override
   Future<void> open(MediaIdentity identity) => _enqueue(() => _open(identity));
 
@@ -229,6 +240,7 @@ class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
 
   Future<void> _open(
     MediaIdentity identity, {
+    String? version,
     TransientPlaybackTarget? transient,
   }) async {
     await beforeOpen?.call();
@@ -237,6 +249,7 @@ class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
       'type': 'player',
       'sourceId': identity.sourceId,
       'localId': identity.localId,
+      'mediaVersion': ?version,
       'mainWindowId': current.windowId,
       if (transient != null) 'transient': transient.toJson(),
     };
@@ -289,7 +302,9 @@ class DesktopPlaybackLauncher implements PlaybackTargetLauncher {
             .invokeMethod<Map>('status')
             .timeout(const Duration(milliseconds: 500));
         if (status?['retiring'] == true) return false;
-        if (status?['closing'] != true) return true;
+        if (status?['closing'] != true && status?['starting'] != true) {
+          return true;
+        }
       } on WindowChannelException {
         if (!await _exists(window)) return false;
       } on TimeoutException {

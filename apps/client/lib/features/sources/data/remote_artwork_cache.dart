@@ -70,7 +70,60 @@ class RemoteArtworkCache {
   int get queuedCount => _imageWaiters.length;
   final _imagePriorities = <String, ArtworkPriority>{};
   int? _lastImageSweep;
-  int _imageActive = 0;
+  final _active = <String>{};
+
+  // One speculative network slot across all sources and viewport generations.
+  // Foreground work can use all four. Equal priorities remain FIFO.
+  void _dispatch() {
+    while (!_disposed && _active.length < 4 && _imageWaiters.isNotEmpty) {
+      final busy = _active.any(
+        (key) => _imagePriorities[key] == ArtworkPriority.background,
+      );
+      var next = -1;
+      var best = busy ? ArtworkPriority.background.index : -1;
+      for (var i = 0; i < _imageWaiters.length; i++) {
+        final rank = _imagePriorities[_imageWaiters[i].key]!.index;
+        if (rank > best) {
+          next = i;
+          best = rank;
+          if (rank == ArtworkPriority.detail.index) break;
+        }
+      }
+      if (next < 0) return;
+      final waiter = _imageWaiters.removeAt(next);
+      _active.add(waiter.key);
+      waiter.ready.complete();
+    }
+  }
+
+  void _prioritize(String key, ArtworkPriority priority) {
+    final previous = _imagePriorities[key];
+    if (previous != null && previous.index >= priority.index) return;
+    _imagePriorities[key] = priority;
+    if (previous != null) _dispatch();
+  }
+
+  String _key(
+    String sourceId,
+    String itemId,
+    bool backdrop,
+    int index,
+    int? width,
+    int revision,
+  ) => jsonEncode([
+    sourceId,
+    itemId,
+    backdrop,
+    index,
+    width ?? (backdrop ? 1280 : 700),
+    revision,
+  ]);
+
+  void promotePoster(String sourceId, String itemId, int revision) {
+    final key = _key(sourceId, itemId, false, 0, null, revision);
+    if (_images.containsKey(key)) _prioritize(key, ArtworkPriority.visible);
+  }
+
   final _imageCancellations = <ScanCancellation>{};
   final _imageFailures = <String, ({int until, int attempts})>{};
   int _now() => DateTime.now().toUtc().millisecondsSinceEpoch;
@@ -88,17 +141,8 @@ class RemoteArtworkCache {
     // Successful source sync/detail refresh supplies a persisted timestamp.
     // Separate generations also prevent a late old request replacing new art;
     // old generations remain subject to the same global LRU budget.
-    final key = jsonEncode([
-      sourceId,
-      itemId,
-      backdrop,
-      index,
-      width ?? (backdrop ? 1280 : 700),
-      revision,
-    ]);
-    if (priority.index > (_imagePriorities[key]?.index ?? -1)) {
-      _imagePriorities[key] = priority;
-    }
+    final key = _key(sourceId, itemId, backdrop, index, width, revision);
+    _prioritize(key, priority);
     return _images.putIfAbsent(
       key,
       () => _artwork(key, sourceId, itemId, backdrop, index, width)
@@ -145,6 +189,7 @@ class RemoteArtworkCache {
             'UPDATE artwork_disk_cache SET accessed_at = ? WHERE cache_key = ?',
             [_now(), key],
           );
+          decodes.counters?.disk++;
           return bytes;
         }
       }
@@ -157,13 +202,10 @@ class RemoteArtworkCache {
     if ((_imageFailures[key]?.until ?? 0) > _now()) {
       throw const SourceFailure('封面暂不可用，请稍后重试。');
     }
-    if (_imageActive >= 4) {
-      final waiter = Completer<void>();
-      _imageWaiters.add((key: key, ready: waiter));
-      await waiter.future;
-    } else {
-      _imageActive++;
-    }
+    final waiter = Completer<void>();
+    _imageWaiters.add((key: key, ready: waiter));
+    _dispatch();
+    await waiter.future;
     final cancellation = ScanCancellation();
     _imageCancellations.add(cancellation);
     try {
@@ -191,6 +233,7 @@ class RemoteArtworkCache {
       _checkOpen();
       await _imageStage(key, "network_validate", () => _validateImage(bytes));
       _checkOpen();
+      decodes.counters?.network++;
       _imageFailures.remove(key);
       if (root != null) {
         // UUID paths and a manifest replace avoid authenticated URLs on disk.
@@ -255,20 +298,8 @@ class RemoteArtworkCache {
       rethrow;
     } finally {
       _imageCancellations.remove(cancellation);
-      if (_imageWaiters.isNotEmpty) {
-        // Stable order within a priority; visible detail images overtake queued
-        // posters. Reusing a queued image also promotes that same request.
-        var next = 0;
-        for (var i = 1; i < _imageWaiters.length; i++) {
-          if ((_imagePriorities[_imageWaiters[i].key]?.index ?? 0) >
-              (_imagePriorities[_imageWaiters[next].key]?.index ?? 0)) {
-            next = i;
-          }
-        }
-        _imageWaiters.removeAt(next).ready.complete();
-      } else {
-        _imageActive--;
-      }
+      _active.remove(key);
+      _dispatch();
     }
   }
 

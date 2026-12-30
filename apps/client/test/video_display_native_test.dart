@@ -56,7 +56,19 @@ void main() {
         }
         for (final mode in VideoDeinterlaceMode.values) {
           await commands.apply(VideoDisplaySettings(deinterlaceMode: mode));
-          expect(await native.getProperty('deinterlace'), mode.mpvValue);
+          final filterAuto =
+              mode == VideoDeinterlaceMode.auto &&
+              await read('option-info/deinterlace/type') == 'Flag';
+          expect(await read('deinterlace'), filterAuto ? 'no' : mode.mpvValue);
+          final filters = (jsonDecode(await read('vf')) as List).where(
+            (entry) => entry['label'] == 'reelnest-deinterlace',
+          );
+          if (filterAuto) {
+            expect(filters.single['params']['graph'], 'bwdif=deint=interlaced');
+          } else {
+            expect(filters, isEmpty);
+          }
+          expect(await read('vf'), contains('fixture-format'));
         }
         expect(await native.getProperty('pause'), 'yes');
       } finally {

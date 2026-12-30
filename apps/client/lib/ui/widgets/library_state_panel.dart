@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../theme/design_tokens.dart';
 import '../theme/source_sheet_palette.dart';
+import 'app_feedback.dart';
 
 /// Stable-size loading surface used by desktop library pages.
 ///
@@ -14,9 +16,17 @@ class LibraryLoadingPanel extends StatelessWidget {
     this.subtitle = '正在准备当前页面',
     this.icon = Icons.video_library_outlined,
     this.minHeight = 420,
+    this.rows = 4,
+    this.rowKey,
+    this.leading,
+    this.inset = 16,
     super.key,
   });
 
+  final int rows;
+  final ValueKey<String> Function(int)? rowKey;
+  final Widget? leading;
+  final double inset;
   final double minHeight;
   final SourceSheetPalette palette;
   final String title;
@@ -25,20 +35,18 @@ class LibraryLoadingPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 1200),
-      curve: Curves.easeInOut,
+    return AppSkeleton(
+      label: '$title，$subtitle',
       builder: (context, shimmer, _) => Container(
         width: double.infinity,
         constraints: BoxConstraints(minHeight: minHeight),
-        padding: const EdgeInsets.all(18),
+        padding: EdgeInsets.all(inset),
         decoration: BoxDecoration(
           color: palette.card,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(DesignTokens.panelRadius),
+        ),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(DesignTokens.panelRadius),
           border: Border.all(color: palette.border, width: .8),
         ),
         child: Column(
@@ -48,7 +56,11 @@ class LibraryLoadingPanel extends StatelessWidget {
               children: [
                 SizedBox.square(
                   dimension: 38,
-                  child: Icon(icon, size: 27, color: palette.selectedTint),
+                  child: Center(
+                    child:
+                        leading ??
+                        Icon(icon, size: 27, color: palette.selectedTint),
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -59,20 +71,14 @@ class LibraryLoadingPanel extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 4),
                       Text(
                         subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: palette.secondary,
-                          fontSize: 11.5,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
@@ -80,13 +86,14 @@ class LibraryLoadingPanel extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            for (var index = 0; index < 4; index++) ...[
+            for (var index = 0; index < rows; index++) ...[
               _SkeletonRow(
+                key: rowKey?.call(index),
                 palette: palette,
                 shimmer: shimmer,
                 widthFactor: .58 + index * .06,
               ),
-              if (index != 3) const SizedBox(height: 10),
+              if (index != rows - 1) const SizedBox(height: 10),
             ],
           ],
         ),
@@ -104,6 +111,8 @@ class LibraryStatusPanel extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.loading = false,
+    this.kind = AppFeedbackKind.information,
+    this.action,
     this.minHeight = 420,
     super.key,
   });
@@ -117,69 +126,118 @@ class LibraryStatusPanel extends StatelessWidget {
   final VoidCallback? onAction;
   final bool loading;
 
+  final AppFeedbackKind kind;
+  final Widget? action;
+
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     constraints: BoxConstraints(minHeight: minHeight),
-    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
     decoration: BoxDecoration(
       color: palette.card,
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(DesignTokens.panelRadius),
       border: Border.all(color: palette.border, width: .8),
     ),
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Stack(
-          alignment: Alignment.center,
-          children: [
-            Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                color: palette.selectedTint.withValues(alpha: .10),
-                shape: BoxShape.circle,
-              ),
-            ),
-            Icon(icon, size: 26, color: palette.selectedTint),
-            if (loading)
-              SizedBox.square(
-                dimension: 54,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: palette.selectedTint.withValues(alpha: .72),
-                  backgroundColor: palette.border,
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 15),
-        Text(
-          title,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 7),
-        Text(
-          message,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: palette.secondary,
-            fontSize: 12.5,
-            height: 1.4,
-          ),
-        ),
-        if (actionLabel != null && onAction != null) ...[
-          const SizedBox(height: 15),
-          OutlinedButton.icon(
-            onPressed: onAction,
-            icon: const Icon(Icons.refresh_rounded, size: 17),
-            label: Text(actionLabel!),
-          ),
-        ],
-      ],
+    child: AppStateContent(
+      title: title,
+      message: message,
+      icon: icon,
+      kind: kind,
+      busy: loading,
+      action:
+          action ??
+          (actionLabel != null && onAction != null
+              ? OutlinedButton.icon(
+                  onPressed: onAction,
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                  label: Text(actionLabel!),
+                )
+              : null),
     ),
   );
+}
+
+/// Shared content keeps page-specific frames, actions and minimum heights.
+class AppStateContent extends StatelessWidget {
+  const AppStateContent({
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.kind = AppFeedbackKind.information,
+    this.busy = false,
+    this.action,
+    super.key,
+  });
+  final IconData icon;
+  final String title, message;
+  final AppFeedbackKind kind;
+  final bool busy;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = kind.tint(context);
+    final palette = SourceSheetPalette.of(context);
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              width: 54,
+              height: 54,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tint.withValues(alpha: palette.dark ? .15 : .09),
+                border: Border.all(color: tint.withValues(alpha: .18)),
+                borderRadius: BorderRadius.circular(DesignTokens.cardRadius),
+              ),
+              child: busy && !MediaQuery.disableAnimationsOf(context)
+                  ? SizedBox.square(
+                      dimension: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: tint,
+                      ),
+                    )
+                  : Icon(icon, size: 26, color: tint),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: palette.text,
+              ),
+            ),
+          ),
+          const SizedBox(height: 7),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: DesignTokens.callout,
+                height: 1.45,
+                color: palette.secondary,
+              ),
+            ),
+          ),
+          if (action != null) ...[const SizedBox(height: 16), action!],
+        ],
+      ),
+    );
+  }
 }
 
 class LibraryPosterPlaceholder extends StatelessWidget {
@@ -194,7 +252,7 @@ class LibraryPosterPlaceholder extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: palette.control,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(DesignTokens.posterRadius),
         border: Border.all(color: palette.border, width: .8),
       ),
       child: retry != null
@@ -207,13 +265,19 @@ class LibraryPosterPlaceholder extends StatelessWidget {
             )
           : loading
           ? Center(
-              child: SizedBox.square(
-                dimension: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: palette.selectedTint,
-                ),
-              ),
+              child: MediaQuery.disableAnimationsOf(context)
+                  ? Icon(
+                      Icons.image_outlined,
+                      semanticLabel: '正在加载海报',
+                      color: palette.secondary,
+                    )
+                  : SizedBox.square(
+                      dimension: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: palette.selectedTint,
+                      ),
+                    ),
             )
           : const SizedBox.expand(),
     );
@@ -222,6 +286,7 @@ class LibraryPosterPlaceholder extends StatelessWidget {
 
 class _SkeletonRow extends StatelessWidget {
   const _SkeletonRow({
+    super.key,
     required this.palette,
     required this.shimmer,
     required this.widthFactor,
@@ -237,7 +302,7 @@ class _SkeletonRow extends StatelessWidget {
     padding: const EdgeInsets.all(10),
     decoration: BoxDecoration(
       color: palette.card,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(DesignTokens.cardRadius),
       border: Border.all(color: palette.border, width: .8),
     ),
     child: Row(
@@ -269,17 +334,67 @@ class _SkeletonRow extends StatelessWidget {
     double? width,
     required double height,
     required double radius,
-  }) {
-    final position = -2 + shimmer * 4;
-    return Container(
+  }) => AppSkeletonBlock(
+    width: width,
+    height: height,
+    radius: radius,
+    palette: palette,
+    shimmer: shimmer,
+  );
+}
+
+/// One finite sweep per loading surface, never one ticker per placeholder.
+class AppSkeleton extends StatelessWidget {
+  const AppSkeleton({required this.label, required this.builder, super.key});
+  final String label;
+  final ValueWidgetBuilder<double> builder;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    container: true,
+    excludeSemantics: true,
+    label: label,
+    child: RepaintBoundary(
+      child: MediaQuery.disableAnimationsOf(context)
+          ? builder(context, 1, null)
+          : TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: DesignTokens.skeletonMotion,
+              curve: Curves.easeInOut,
+              builder: builder,
+            ),
+    ),
+  );
+}
+
+class AppSkeletonBlock extends StatelessWidget {
+  const AppSkeletonBlock({
+    required this.palette,
+    required this.shimmer,
+    required this.radius,
+    required this.height,
+    this.width,
+    this.widthFactor,
+    super.key,
+  });
+
+  final SourceSheetPalette palette;
+  final double shimmer;
+  final double radius;
+  final double height;
+  final double? width;
+  final double? widthFactor;
+
+  @override
+  Widget build(BuildContext context) {
+    final block = Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: palette.control,
         borderRadius: BorderRadius.circular(radius),
         gradient: LinearGradient(
-          begin: Alignment(position - .65, 0),
-          end: Alignment(position + .65, 0),
+          begin: Alignment(-2.6 + shimmer * 4, 0),
+          end: Alignment(-1.2 + shimmer * 4, 0),
           colors: [
             palette.control,
             Colors.white.withValues(alpha: palette.dark ? .10 : .58),
@@ -288,5 +403,7 @@ class _SkeletonRow extends StatelessWidget {
         ),
       ),
     );
+    if (widthFactor == null) return block;
+    return FractionallySizedBox(widthFactor: widthFactor, child: block);
   }
 }

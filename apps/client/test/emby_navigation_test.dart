@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:reelnest/shell/sidebar_components.dart';
+import 'package:reelnest/ui/widgets/video_library_page_header.dart';
+import 'package:reelnest/features/sources/presentation/emby_video_library_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/api/emby/emby_client.dart';
@@ -915,11 +917,9 @@ void main() {
             expect(pill.gradient, isNotNull);
             final title = tester.widget<AppSidebarRow>(selectedRow).label;
             expect(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is Text &&
-                    widget.data == title &&
-                    widget.style?.fontSize == 30,
+              find.descendant(
+                of: find.byType(VideoLibraryPageHeader),
+                matching: find.text(title),
               ),
               findsOneWidget,
             );
@@ -933,9 +933,39 @@ void main() {
             );
           }
 
+          final viewToggle = find.byKey(const ValueKey('library-view-toggle'));
+          await tester.tap(viewToggle);
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .widget<LocalMediaCard>(find.byType(LocalMediaCard).first)
+                .listView,
+            isTrue,
+          );
+          expectSelected('movies');
+          await tester.tap(viewToggle);
+          await tester.pumpAndSettle();
+          expectSelected('movies');
+          await tester.tap(
+            find.byKey(ValueKey('sidebar-source-${source.id}')),
+            buttons: 2,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('全部视频'));
+          await tester.pumpAndSettle();
+          expect(
+            router
+                .routerDelegate
+                .currentConfiguration
+                .uri
+                .queryParameters['library'],
+            isNull,
+          );
+          await tester.tap(libraryRow('movies'));
+          await tester.pumpAndSettle();
           expectSelected('movies');
           // Only query parameters change, without source/provider invalidation.
-          for (final id in ['shows', 'all', 'movies', 'shows', 'movies']) {
+          for (final id in ['shows', 'movies', 'shows', 'movies']) {
             final position = tester.getCenter(libraryRow(id));
             await mouse.moveTo(position);
             await tester.pump();
@@ -958,7 +988,11 @@ void main() {
           await mouse.moveTo(const Offset(1000, 690));
           await tester.pumpAndSettle();
 
-          await tester.enterText(find.byType(TextField), 'bjgs');
+          final libraryField = find.descendant(
+            of: find.byType(EmbyVideoLibraryPage),
+            matching: find.byType(TextField),
+          );
+          await tester.enterText(libraryField, 'bjgs');
           await tester.pump(const Duration(milliseconds: 200));
           await tester.pumpAndSettle();
           expect(find.text('浏览、筛选和管理当前内容 · 1 项'), findsOneWidget);
@@ -981,7 +1015,7 @@ void main() {
             'movies',
           );
           expect(
-            tester.widget<TextField>(find.byType(TextField)).controller!.text,
+            tester.widget<TextField>(libraryField).controller!.text,
             'bjgs',
           );
           expect(find.text('浏览、筛选和管理当前内容 · 1 项'), findsOneWidget);
@@ -1048,7 +1082,7 @@ void main() {
           expect((await sources.source(source.id)).name, '我的 Emby');
           await tester.tap(find.text('我的 Emby').first);
           await tester.pumpAndSettle();
-          expect(find.text('全部视频'), findsNothing);
+          expect(libraryRow('shows'), findsNothing);
           expect(
             jsonDecode(
               (await library.preference('library.collapsedEmbySources'))!,

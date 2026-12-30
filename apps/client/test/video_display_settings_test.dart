@@ -49,6 +49,7 @@ class _Preferences extends PlayerPreferencesRepository {
 
 class _Mpv {
   final properties = <String, String>{
+    'option-info/deinterlace/type': 'Choice',
     'video-aspect-override': 'no',
     'panscan': '0.000000',
     'deinterlace': 'no',

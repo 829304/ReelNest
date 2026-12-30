@@ -1,7 +1,7 @@
 # Shared LGPL FFmpeg for optional local music tag writing.
-set(reelnest_ffmpeg_tag "autobuild-2026-11-27-12-42")
-set(reelnest_ffmpeg_name "ffmpeg-n8.1.3-41-ga8029b6528-win64-lgpl-shared-8.1")
-set(reelnest_ffmpeg_sha256 "bb63313643f91add6ab97f546c216b07378476f4953f983c9e1c8875f4ff9558")
+set(reelnest_ffmpeg_tag "autobuild-2026-12-20-12-53")
+set(reelnest_ffmpeg_name "ffmpeg-n8.1.4-43-gfc652537fd-win64-lgpl-shared-8.1")
+set(reelnest_ffmpeg_sha256 "3fb0f39d042aa5ad724ec7b32286dc25154c1b7843fa973cc46458648cdc022f")
 set(reelnest_ffmpeg_dir "${CMAKE_BINARY_DIR}/reelnest_ffmpeg/${reelnest_ffmpeg_tag}")
 set(reelnest_ffmpeg_archive "${reelnest_ffmpeg_dir}/${reelnest_ffmpeg_name}.zip")
 file(MAKE_DIRECTORY "${reelnest_ffmpeg_dir}")

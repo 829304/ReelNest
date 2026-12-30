@@ -1,3 +1,6 @@
+import '../../home/application/home_source.dart';
+import '../domain/emby_library.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -12,6 +15,8 @@ import '../../../domain/source_settings_draft.dart';
 import '../../../domain/source_options.dart';
 import '../../../ui/theme/source_sheet_palette.dart';
 import '../../../ui/widgets/page_content.dart';
+import '../../../ui/widgets/library_state_panel.dart';
+import '../../../ui/theme/design_tokens.dart';
 import '../../../ui/widgets/app_feedback.dart';
 import '../../../ui/widgets/context_menu_shortcut.dart';
 import '../../../ui/widgets/source_icons.dart';
@@ -40,6 +45,124 @@ class SourcesPage extends ConsumerStatefulWidget {
 
 class _SourcesPageState extends ConsumerState<SourcesPage>
     with WidgetsBindingObserver {
+  String? _selectedId;
+  Widget _sourceDetails(
+    WidgetRef ref,
+    MediaSource source,
+    Widget actions,
+    bool connected,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final host = Uri.tryParse(source.location)?.host ?? '';
+    final selected = source.options.selectedEmbyLibraryIDs;
+    final catalog = source.kind.isRemoteVideoSource && source.lastScan != null
+        ? ref.watch(embyBrowseCatalogProvider(source.id))
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: LinearGradient(
+              colors: [
+                colors.primary.withValues(alpha: .22),
+                colors.surfaceContainerHigh,
+              ],
+            ),
+          ),
+          child: Row(
+            children: [
+              _SourceAvatar(
+                source: source,
+                connected: connected,
+                accent: colors.primary,
+              ),
+              const SizedBox(width: 18),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      source.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${source.kind.label}  ·  ${connected ? "已连接" : "未连接"}  ·  ${source.itemCount} 项',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        actions,
+        if (catalog != null) ...[
+          const SizedBox(height: 22),
+          Text('媒体库', style: Theme.of(context).textTheme.titleLarge),
+          catalog.when(
+            loading: () => const LinearProgressIndicator(),
+            error: (_, _) => TextButton(
+              onPressed: () =>
+                  ref.invalidate(embyBrowseCatalogProvider(source.id)),
+              child: const Text('重新读取媒体库'),
+            ),
+            data: (views) {
+              final libraries = views.where(
+                (v) =>
+                    (selected.isEmpty || selected.contains(v.id)) &&
+                    v.collectionType?.toLowerCase() != 'photos',
+              );
+              if (libraries.isEmpty) return const Text('暂无可显示的媒体库');
+              return Column(
+                children: [
+                  for (final v in libraries)
+                    ListTile(
+                      key: ValueKey('source-library-${source.id}-${v.id}'),
+                      leading: Icon(
+                        v.collectionType?.toLowerCase() == 'music'
+                            ? Icons.music_note
+                            : Icons.movie_outlined,
+                      ),
+                      title: Text(v.name),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.go(
+                        v.collectionType?.toLowerCase() == 'music'
+                            ? '/sources/${Uri.encodeComponent(source.id)}/music?section=albums'
+                            : embyVideoLocation((
+                                sourceId: source.id,
+                                section: EmbyVideoSection.videos,
+                                libraryId: v.id,
+                              )),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+        const SizedBox(height: 22),
+        Text('连接信息', style: Theme.of(context).textTheme.titleLarge),
+        if (source.kind.isRemoteVideoSource && host.isNotEmpty)
+          ListTile(leading: const Icon(Icons.dns_outlined), title: Text(host)),
+        ListTile(
+          leading: const Icon(Icons.schedule),
+          title: Text(
+            source.lastScan == null
+                ? '尚未完成同步'
+                : '上次同步  ${source.lastScan!.toLocal().toString().split(".").first}',
+          ),
+        ),
+      ],
+    );
+  }
+
   bool _busy = false;
   String? _error;
 
@@ -376,16 +499,16 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
       ),
       children: [
         if (!access.supported) ...[
-          _SourcePageNotice(
-            icon: SourceGlyph.warning,
+          AppInlineNotice(
+            kind: AppFeedbackKind.warning,
             message: access.unavailableReason,
-            warning: true,
           ),
           const SizedBox(height: 18),
         ],
         if (_busy) ...[
-          const _SourcePageNotice(
-            icon: SourceGlyph.refresh,
+          const AppInlineNotice(
+            icon: Icons.sync_rounded,
+            loading: true,
             message: '正在处理媒体源，请稍候…',
           ),
           const SizedBox(height: 18),
@@ -393,19 +516,17 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 22),
-            child: _SourcePageNotice(
-              icon: SourceGlyph.warning,
+            child: AppInlineNotice(
+              kind: AppFeedbackKind.error,
               message: _error!,
-              warning: true,
             ),
           ),
         ...sources.when(
           loading: () => [const _SourcesLoadingState()],
           error: (error, stack) => [
-            _SourcePageNotice(
-              icon: SourceGlyph.warning,
+            AppInlineNotice(
+              kind: AppFeedbackKind.error,
               message: sourceErrorMessage(error),
-              warning: true,
             ),
           ],
           data: (items) {
@@ -413,39 +534,118 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
             return reachable.when(
               loading: () => [const _SourcesLoadingState(rows: 2)],
               error: (error, stack) => [
-                _SourcePageNotice(
-                  icon: SourceGlyph.warning,
+                AppInlineNotice(
+                  kind: AppFeedbackKind.error,
                   message: sourceErrorMessage(error),
-                  warning: true,
                 ),
               ],
-              data: (statuses) => [
-                for (final connected in [true, false])
-                  if (items.any(
-                    (source) => statuses[source.id] == connected,
-                  )) ...[
-                    SourceSectionHeading(
-                      connected: connected,
-                      count: items
-                          .where((source) => statuses[source.id] == connected)
-                          .length,
+              data: (statuses) {
+                final current =
+                    items.where((s) => s.id == _selectedId).firstOrNull ??
+                    items.first;
+                return [
+                  LayoutBuilder(
+                    builder: (context, box) => Consumer(
+                      builder: (context, ref, child) {
+                        Widget card(MediaSource source) => _sourceCard(
+                          ref,
+                          source,
+                          scans[source.id] ?? const SourceScanState(),
+                          connected: statuses[source.id] == true,
+                          isScanning: isScanning,
+                          canChoose: access.supported,
+                        );
+                        List<Widget> grouped() => [
+                          for (final connected in [true, false])
+                            if (items.any(
+                              (source) => statuses[source.id] == connected,
+                            )) ...[
+                              SourceSectionHeading(
+                                connected: connected,
+                                count: items
+                                    .where(
+                                      (source) =>
+                                          statuses[source.id] == connected,
+                                    )
+                                    .length,
+                              ),
+                              const SizedBox(height: 22),
+                              for (final source in items.where(
+                                (source) => statuses[source.id] == connected,
+                              )) ...[card(source), const SizedBox(height: 14)],
+                              const SizedBox(height: 8),
+                            ],
+                        ];
+                        if (!usesDesktopShell || box.maxWidth < 900) {
+                          return Column(children: grouped());
+                        }
+                        final colors = Theme.of(context).colorScheme;
+                        return Material(
+                          type: MaterialType.transparency,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 214,
+                                child: Column(
+                                  children: [
+                                    for (final item in items)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 6,
+                                        ),
+                                        child: ListTile(
+                                          key: ValueKey(
+                                            'manage-source-${item.id}',
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              14,
+                                            ),
+                                          ),
+                                          selected: item.id == current.id,
+                                          selectedTileColor: colors.primary
+                                              .withValues(alpha: .13),
+                                          leading: Icon(
+                                            item.kind.isRemoteVideoSource
+                                                ? Icons.dns_outlined
+                                                : Icons.folder_outlined,
+                                          ),
+                                          title: Text(
+                                            item.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          subtitle: Text(
+                                            statuses[item.id] == true
+                                                ? '已连接'
+                                                : '未连接',
+                                          ),
+                                          onTap: () => setState(
+                                            () => _selectedId = item.id,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: _sourceDetails(
+                                  ref,
+                                  current,
+                                  card(current),
+                                  statuses[current.id] == true,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                    const SizedBox(height: 22),
-                    for (final source in items.where(
-                      (source) => statuses[source.id] == connected,
-                    )) ...[
-                      _sourceCard(
-                        source,
-                        scans[source.id] ?? const SourceScanState(),
-                        connected: connected,
-                        isScanning: isScanning,
-                        canChoose: access.supported,
-                      ),
-                      const SizedBox(height: 14),
-                    ],
-                    const SizedBox(height: 8),
-                  ],
-              ],
+                  ),
+                ];
+              },
             );
           },
         ),
@@ -456,6 +656,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage>
   // SourcesView.SourceRowView: one compact row, with state and actions kept at
   // the same visual level instead of the earlier dashboard-card treatment.
   Widget _sourceCard(
+    WidgetRef ref,
     MediaSource source,
     SourceScanState scan, {
     required bool connected,
@@ -1201,238 +1402,27 @@ class _SourceBadge extends StatelessWidget {
   );
 }
 
-class _SourcePageNotice extends StatelessWidget {
-  const _SourcePageNotice({
-    required this.icon,
-    required this.message,
-    this.warning = false,
-  });
-
-  final SourceGlyph icon;
-  final String message;
-  final bool warning;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = SourceSheetPalette(theme.brightness == Brightness.dark);
-    final color = warning ? theme.colorScheme.error : palette.selectedTint;
-    return Semantics(
-      liveRegion: true,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: .065),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withValues(alpha: .15)),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 28,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: .10),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: SourceLineIcon(icon, size: 14, color: color),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  message,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.45,
-                    color: warning ? color : palette.secondary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SourcesLoadingState extends StatefulWidget {
+class _SourcesLoadingState extends StatelessWidget {
   const _SourcesLoadingState({this.rows = 3});
-
   final int rows;
-
-  @override
-  State<_SourcesLoadingState> createState() => _SourcesLoadingStateState();
-}
-
-class _SourcesLoadingStateState extends State<_SourcesLoadingState>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 720),
-    value: 1,
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.stop();
-      _controller.value = 1;
-    } else if (!_controller.isAnimating) {
-      _controller.repeat(min: .72, max: 1, reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = SourceSheetPalette.of(context);
-    return FadeTransition(
-      opacity: _controller,
-      child: Container(
-        key: const ValueKey('sources-loading-state'),
-        constraints: const BoxConstraints(minHeight: 320),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: palette.staticSurface,
-          borderRadius: BorderRadius.circular(22),
-          boxShadow: [
-            BoxShadow(
-              color: palette.shadow.withValues(alpha: palette.dark ? .10 : .05),
-              blurRadius: 14,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        foregroundDecoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: palette.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                SizedBox.square(
-                  dimension: 38,
-                  child: Center(
-                    child: SourceLineIcon(
-                      SourceGlyph.drive,
-                      size: 32,
-                      color: palette.selectedTint.withValues(alpha: .90),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      '正在加载媒体源',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '正在准备当前页面',
-                      style: TextStyle(fontSize: 11, color: palette.secondary),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            for (var index = 0; index < widget.rows; index++) ...[
-              Container(
-                key: ValueKey('sources-loading-row-$index'),
-                height: 72,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: palette.control.withValues(alpha: .34),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                foregroundDecoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: palette.border.withValues(alpha: .86),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    _SourceSkeletonBlock(
-                      width: 52,
-                      height: 52,
-                      radius: 8,
-                      color: palette.control,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _SourceSkeletonBlock(
-                            width: 180 + index * 18,
-                            height: 10,
-                            radius: 4,
-                            color: palette.control,
-                          ),
-                          const SizedBox(height: 7),
-                          _SourceSkeletonBlock(
-                            width: 120 + index * 11,
-                            height: 8,
-                            radius: 4,
-                            color: palette.control.withValues(alpha: .72),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (index != widget.rows - 1) const SizedBox(height: 10),
-            ],
-          ],
-        ),
+    return LibraryLoadingPanel(
+      key: const ValueKey('sources-loading-state'),
+      title: '正在加载媒体源',
+      leading: SourceLineIcon(
+        SourceGlyph.drive,
+        size: 32,
+        color: palette.selectedTint,
       ),
+      minHeight: 320,
+      inset: 18,
+      rows: rows,
+      palette: palette,
+      rowKey: (index) => ValueKey('sources-loading-row-$index'),
     );
   }
-}
-
-class _SourceSkeletonBlock extends StatelessWidget {
-  const _SourceSkeletonBlock({
-    required this.width,
-    required this.height,
-    required this.color,
-    this.radius = 8,
-  });
-
-  final double width;
-  final double height;
-  final double radius;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: width,
-    height: height,
-    decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(radius),
-    ),
-  );
 }
 
 class _SourcesEmptyState extends StatefulWidget {
@@ -1465,11 +1455,15 @@ class _SourcesEmptyStateState extends State<_SourcesEmptyState> {
     return AnimatedOpacity(
       key: const ValueKey('sources-empty-state'),
       opacity: _appeared ? 1 : 0,
-      duration: Duration(milliseconds: reduceMotion ? 0 : 240),
+      duration: reduceMotion
+          ? Duration.zero
+          : DesignTokens.contentCrossfadeMotion,
       curve: Curves.easeOutCubic,
       child: AnimatedSlide(
         offset: _appeared ? Offset.zero : const Offset(0, .035),
-        duration: Duration(milliseconds: reduceMotion ? 0 : 240),
+        duration: reduceMotion
+            ? Duration.zero
+            : DesignTokens.contentCrossfadeMotion,
         curve: Curves.easeOutCubic,
         child: _buildContent(context, palette),
       ),

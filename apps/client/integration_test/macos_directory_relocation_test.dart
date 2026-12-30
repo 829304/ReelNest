@@ -23,7 +23,10 @@ void main() {
       database: LibraryDatabase(
         NativeDatabase(File(p.join(sandbox.path, 'library.sqlite'))),
       ),
-      adapters: {MediaSourceKind.localFolder: FileSourceAdapter()},
+      adapters: {
+        MediaSourceKind.localFolder: FileSourceAdapter(),
+        MediaSourceKind.removableDrive: FileSourceAdapter(),
+      },
       directoryGrants: MacosDirectoryGrants(support: () async => sandbox),
     );
     Future<String> bookmark() async => (await Directory(
@@ -47,6 +50,40 @@ void main() {
     final item = (sourceId: source.id, localId: name);
     await repository.scan(source.id);
     final original = await bookmark();
+
+    // Keep the engine alive while a removable root disappears, a different
+    // directory occupies its path, then the original root returns.
+    final drive = await Directory(p.join(sandbox.path, '移动盘')).create();
+    await File(p.join(drive.path, name)).writeAsString('original');
+    final removable = await repository.add(
+      kind: MediaSourceKind.removableDrive,
+      name: 'Drive',
+      location: drive.path,
+      minimumFileSize: 0,
+    );
+    final movie = (sourceId: removable.id, localId: name);
+    await repository.scan(removable.id);
+    final offline = await drive.rename(p.join(sandbox.path, 'offline'));
+    expect(await repository.isReachable(removable), isFalse);
+    await drive.create();
+    await File(p.join(drive.path, name)).writeAsString('replacement');
+    await expectLater(
+      repository.scan(removable.id),
+      throwsA(isA<SourceFailure>()),
+    );
+    await expectLater(
+      resolveIndexedVideoPath(repository, removable, movie),
+      throwsA(isA<SourceFailure>()),
+    );
+    expect((await repository.browse(removable.id)).total, 1);
+    await drive.rename(p.join(sandbox.path, 'other'));
+    await offline.rename(drive.path);
+    expect(await repository.isReachable(removable), isTrue);
+    expect(
+      await resolveIndexedVideoPath(repository, removable, movie),
+      p.join(drive.path, name),
+    );
+    await repository.remove(removable.id);
     await repository.close();
 
     final moved = await root.rename(p.join(sandbox.path, '新 目录'));

@@ -92,6 +92,7 @@ class IndexedMedia {
     this.backdropPath,
     this.updatedAt,
     this.remote,
+    this.explicitVersion = false,
   });
 
   final MediaIdentity identity;
@@ -114,6 +115,32 @@ class IndexedMedia {
   final String? backdropPath;
   final DateTime? updatedAt;
   final RemoteMediaMetadata? remote;
+
+  /// Session-only. An explicit selection must never fall back to another file.
+  final bool explicitVersion;
+
+  IndexedMedia withPlaybackResource(RemoteMediaMetadata resource, int size) =>
+      IndexedMedia(
+        identity: identity,
+        title: title,
+        type: type,
+        bytes: size,
+        modified: modified,
+        missing: missing,
+        year: year,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        seriesDirectory: seriesDirectory,
+        isSeries: isSeries,
+        parentId: parentId,
+        originalTitle: originalTitle,
+        overview: overview,
+        posterPath: posterPath,
+        backdropPath: backdropPath,
+        updatedAt: updatedAt,
+        remote: resource,
+        explicitVersion: true,
+      );
 
   /// AppState.classifiedEmbyTopLevelItem: display classification only.
   /// Stored type, episode hierarchy and playback identity stay unchanged.
@@ -161,6 +188,10 @@ class IndexedMediaPage {
   const IndexedMediaPage({required this.items, required this.total});
   final List<IndexedMedia> items;
   final int total;
+}
+
+class MediaLibraryClosed extends SourceFailure {
+  const MediaLibraryClosed() : super('媒体库已关闭。');
 }
 
 class SourceFailure implements Exception {

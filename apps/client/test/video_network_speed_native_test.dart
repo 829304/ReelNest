@@ -22,7 +22,7 @@ void main() {
       );
       final bytes = await sample.readAsBytes();
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      var stopped = false;
+
       final transfers = <Future<void>>[];
       Future<void> transfer(HttpRequest request) async {
         try {
@@ -31,11 +31,7 @@ void main() {
             'x-matroska',
           );
           request.response.contentLength = bytes.length;
-          for (
-            var start = 0;
-            start < bytes.length && !stopped;
-            start += 65536
-          ) {
+          for (var start = 0; start < bytes.length; start += 65536) {
             request.response.add(
               bytes.sublist(start, (start + 65536).clamp(0, bytes.length)),
             );
@@ -82,15 +78,15 @@ void main() {
             );
             expect(player.state.playing, isFalse);
             await native.unobserveProperty('cache-speed');
+            // Finish the declared body while mpv still consumes the socket.
+            await Future.wait(transfers);
           } finally {
             await player.dispose();
           }
         }
       } finally {
-        stopped = true;
         await server.close(force: true);
         await requests.cancel();
-        await Future.wait(transfers);
         expect(
           p.isWithin(
             await Directory.systemTemp.resolveSymbolicLinks(),

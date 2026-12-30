@@ -38,6 +38,9 @@ class _PointerInspectTiltState extends State<PointerInspectTilt> {
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final enabled = widget.enabled && !reduceMotion;
+    final duration = enabled
+        ? const Duration(milliseconds: 180)
+        : Duration.zero;
     final pointer = enabled ? _pointer : null;
     final active =
         pointer != null &&
@@ -84,7 +87,7 @@ class _PointerInspectTiltState extends State<PointerInspectTilt> {
           : null,
       child: AnimatedContainer(
         key: const ValueKey('pointer-inspect-tilt-transform'),
-        duration: const Duration(milliseconds: 180),
+        duration: duration,
         curve: Curves.easeOutCubic,
         transform: transform,
         transformAlignment: Alignment.center,
@@ -109,7 +112,7 @@ class _PointerInspectTiltState extends State<PointerInspectTilt> {
                 child: AnimatedOpacity(
                   key: const ValueKey('pointer-inspect-tilt-highlight'),
                   opacity: active ? 1 : 0,
-                  duration: const Duration(milliseconds: 180),
+                  duration: duration,
                   curve: Curves.easeOutCubic,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(widget.cornerRadius),

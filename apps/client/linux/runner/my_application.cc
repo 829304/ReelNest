@@ -52,8 +52,10 @@ static void playback_sleep_call(FlMethodChannel*, FlMethodCall* call, gpointer d
     fl_method_call_respond_error(call, "invalid_argument", "Expected boolean", nullptr, nullptr); return;
   }
   if (fl_value_get_bool(value) && !state->cookie) {
-    state->cookie = gtk_application_inhibit(state->application, nullptr,
-        GTK_APPLICATION_INHIBIT_IDLE | GTK_APPLICATION_INHIBIT_SUSPEND,
+    state->cookie = gtk_application_inhibit(
+        state->application, nullptr,
+        static_cast<GtkApplicationInhibitFlags>(
+            GTK_APPLICATION_INHIBIT_IDLE | GTK_APPLICATION_INHIBIT_SUSPEND),
         "ReelNest video playback");
     if (!state->cookie) {
       fl_method_call_respond_error(call, "power_request_failed", "Cannot inhibit sleep", nullptr, nullptr); return;

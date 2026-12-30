@@ -19,6 +19,7 @@ import '../features/vault/application/vault_controller.dart';
 import '../ui/theme/app_palette.dart';
 import '../ui/theme/design_tokens.dart';
 import '../ui/widgets/source_icons.dart';
+import '../ui/widgets/visible_rotation.dart';
 
 /// The persistent status surface at the bottom of the original sidebar.
 ///
@@ -31,33 +32,32 @@ class SidebarStatusCard extends ConsumerStatefulWidget {
   ConsumerState<SidebarStatusCard> createState() => _SidebarStatusCardState();
 }
 
-class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
+class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard>
+    with WidgetsBindingObserver, VisibleRotation<SidebarStatusCard> {
   static const _rotationInterval = Duration(seconds: 60);
   static const _interruptDuration = Duration(seconds: 6);
-  Timer? _rotationTimer;
   Timer? _interruptTimer;
   _SidebarStatus? _interrupt;
   var _rotationTick =
       DateTime.now().millisecondsSinceEpoch ~/ _rotationInterval.inMilliseconds;
 
   @override
-  void initState() {
-    super.initState();
-    _rotationTimer = Timer.periodic(_rotationInterval, (_) {
-      if (mounted) setState(() => _rotationTick++);
-    });
-  }
+  Duration get rotationInterval => _rotationInterval;
+  @override
+  void advanceRotation() => setState(() => _rotationTick++);
 
   @override
   void dispose() {
-    _rotationTimer?.cancel();
     _interruptTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final unlocked = ref.watch(vaultProvider).asData?.value.unlocked == true;
+    syncRotation(enabled: true, respectReducedMotion: false);
+    final unlocked = ref.watch(
+      vaultProvider.select((v) => v.asData?.value.unlocked == true),
+    );
     final sources =
         (ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[])
             .where(
@@ -311,8 +311,8 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
       attention.add(
         _SidebarStatus(
           kind: _SidebarStatusKind.health,
-          title: '媒体健康度 $score',
-          subtitle: '点击查看仪表盘',
+          title: '片库综合分 $score',
+          subtitle: '来源、资料与索引',
           colors: const [Color(0xFF40CFAE), DesignTokens.blue],
           progress: score / 100,
           route: '/health',
@@ -328,8 +328,8 @@ class _SidebarStatusCardState extends ConsumerState<SidebarStatusCard> {
       ambient.add(
         _SidebarStatus(
           kind: _SidebarStatusKind.health,
-          title: '媒体健康度 $score',
-          subtitle: '点击查看仪表盘',
+          title: '片库综合分 $score',
+          subtitle: '来源、资料与索引',
           colors: const [Color(0xFF40CFAE), DesignTokens.blue],
           progress: score / 100,
           route: '/health',

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -12,6 +13,8 @@ import '../../metadata/data/tmdb_artwork_store.dart';
 
 import 'package:path/path.dart' as p;
 
+import '../../../domain/video_library.dart';
+import 'library_media_tile.dart';
 import '../../../domain/media.dart';
 import '../../../domain/media_source.dart';
 import '../../../ui/widgets/scroll_hover_scope.dart';
@@ -27,6 +30,8 @@ class LocalMediaArtwork extends ConsumerWidget {
     this.fit = BoxFit.cover,
     this.revision,
     this.backdrop = false,
+    this.featured = false,
+    this.eagerPoster = false,
     this.minimumDecodeWidth = 64,
     this.placeholder,
     super.key,
@@ -35,6 +40,8 @@ class LocalMediaArtwork extends ConsumerWidget {
   final IndexedMedia item;
   final BoxFit fit;
   final int? revision;
+  final bool featured;
+  final bool eagerPoster;
   final bool backdrop;
   final int minimumDecodeWidth;
   final Widget? placeholder;
@@ -74,10 +81,37 @@ class LocalMediaArtwork extends ConsumerWidget {
             height: target.height,
             revision: key.revision,
           );
-          final cached = pipeline.preview(imageKey);
-          final preview = cached == null
-              ? placeholder
-              : Image(
+          final imageProvider = pipeline.image(
+            imageKey,
+            () => featured
+                ? ref.read(
+                    embyDetailImageProvider((
+                      sourceId: key.sourceId,
+                      itemId: key.itemId,
+                      backdrop: key.backdrop,
+                      index: 0,
+                      width: key.backdrop ? 1280 : 700,
+                      revision: key.revision,
+                    )).future,
+                  )
+                : ref.read(embyArtworkProvider(key).future),
+          );
+          return _RemoteArtworkImage(
+            image: imageProvider,
+            defer:
+                !eagerPoster &&
+                !featured &&
+                !backdrop &&
+                (minimumDecodeWidth == posterGridDecodeWidth ||
+                    minimumDecodeWidth == wallPosterFloor) &&
+                pipeline.deferRevisit(imageKey),
+            placeholder: Builder(
+              builder: (_) {
+                final cached = pipeline.preview(imageKey);
+                if (cached == null || cached == imageProvider) {
+                  return placeholder;
+                }
+                return Image(
                   image: cached,
                   fit: fit,
                   width: double.infinity,
@@ -85,18 +119,9 @@ class LocalMediaArtwork extends ConsumerWidget {
                   excludeFromSemantics: true,
                   errorBuilder: (_, _, _) => placeholder,
                 );
-          return Image(
-            image: pipeline.image(
-              imageKey,
-              () => ref.read(embyArtworkProvider(key).future),
+              },
             ),
             fit: fit,
-            width: double.infinity,
-            height: double.infinity,
-            excludeFromSemantics: true,
-            errorBuilder: (_, _, _) => placeholder,
-            frameBuilder: (_, child, frame, synchronous) =>
-                frame == null ? preview : child,
           );
         },
       );
@@ -128,11 +153,12 @@ class LocalMediaArtwork extends ConsumerWidget {
   ) {
     return LayoutBuilder(
       builder: (context, size) {
-        final measured =
-            (size.maxWidth * MediaQuery.devicePixelRatioOf(context))
-                .ceil()
-                .clamp(1, 2048);
-        final width = math.max(measured, minimumDecodeWidth).clamp(1, 2048);
+        // Reuse the same ResizeImage key across neighboring desktop sizes.
+        final width = posterDecodeSize(
+          size.maxWidth,
+          MediaQuery.devicePixelRatioOf(context),
+          minimumWidth: minimumDecodeWidth,
+        ).width;
         return Image(
           image: ResizeImage(
             _ScannedFileImage(file, imageRevision),
@@ -165,13 +191,164 @@ class _ScannedFileImage extends FileImage {
   int get hashCode => Object.hash(file.path, scale, revision);
 }
 
+/// `OneFrameImageStreamCompleter` does not always invoke an Image frame
+/// builder before its first frame on macOS. Keep the fallback visible by
+/// listening to the stream explicitly, then replace it after the first frame
+/// arrives. This also prevents a failed or stalled poster request from leaving
+/// an empty transparent card in the grid.
+class _RemoteArtworkImage extends StatefulWidget {
+  const _RemoteArtworkImage({
+    required this.image,
+    required this.defer,
+    required this.placeholder,
+    required this.fit,
+  });
+
+  final bool defer;
+  final ImageProvider image;
+  final Widget placeholder;
+  final BoxFit fit;
+
+  @override
+  State<_RemoteArtworkImage> createState() => _RemoteArtworkImageState();
+}
+
+class _RemoteArtworkImageState extends State<_RemoteArtworkImage> {
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  ImageInfo? _frame;
+  Timer? _delay;
+  ValueNotifier<bool>? _scrolling;
+
+  void _cancelDelay() {
+    _delay?.cancel();
+    _delay = null;
+    _scrolling?.removeListener(_resume);
+    _scrolling = null;
+  }
+
+  void _resume() {
+    if (_scrolling?.value == false) _loadDeferred();
+  }
+
+  void _loadDeferred() {
+    _cancelDelay();
+    if (mounted) setState(() => _bind(immediate: true));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // TickerMode is also muted for the visible layout editor and drag preview.
+    if (_stream == null && _delay == null) _bind();
+  }
+
+  @override
+  void didUpdateWidget(_RemoteArtworkImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.image != widget.image || (_delay != null && !widget.defer)) {
+      _bind();
+    }
+  }
+
+  void _replace(ImageInfo? next) {
+    final old = _frame;
+    _frame = next;
+    // RawImage may still paint the previous handle until this frame ends.
+    if (old != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+  }
+
+  void _unbind() {
+    _cancelDelay();
+    _stream?.removeListener(_listener!);
+    _stream = null;
+    _listener = null;
+    _replace(null);
+  }
+
+  void _bind({bool immediate = false}) {
+    _unbind();
+    if (!immediate &&
+        widget.defer &&
+        Scrollable.recommendDeferredLoadingForContext(context)) {
+      // Returning to either edge is a common stopping point. Start the
+      // landing rows before the scroll stops, even at fling velocity.
+      final position = Scrollable.maybeOf(context)?.position;
+      if (position != null &&
+          position.hasContentDimensions &&
+          position.extentBefore > position.viewportDimension &&
+          position.extentAfter > position.viewportDimension &&
+          position.isScrollingNotifier.value) {
+        _scrolling = position.isScrollingNotifier..addListener(_resume);
+        // Watch the first few frames once. Moderate motion or a direction
+        // reversal keeps this row in view long enough to benefit from a bind.
+        final origin = position.pixels;
+        _delay = Timer(const Duration(milliseconds: 48), () {
+          final travel = (position.pixels - origin).abs();
+          if (travel > 0 && travel <= position.viewportDimension / 4) {
+            _loadDeferred();
+          } else {
+            _delay = Timer(const Duration(milliseconds: 112), _loadDeferred);
+          }
+        });
+        return;
+      }
+    }
+    final stream = widget.image.resolve(createLocalImageConfiguration(context));
+    _stream = stream;
+    final listener = ImageStreamListener(
+      (frame, synchronous) {
+        if (!mounted || !identical(stream, _stream)) {
+          frame.dispose();
+          return;
+        }
+        if (synchronous) {
+          _replace(frame);
+        } else {
+          setState(() => _replace(frame));
+        }
+      },
+      onError: (_, _) {
+        if (mounted && identical(stream, _stream) && _frame != null) {
+          setState(() => _replace(null));
+        }
+      },
+    );
+    _listener = listener;
+    stream.addListener(listener);
+  }
+
+  @override
+  void dispose() {
+    _unbind();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final frame = _frame;
+    if (frame == null) return widget.placeholder;
+    return RawImage(
+      image: frame.image,
+      scale: frame.scale,
+      fit: widget.fit,
+      width: double.infinity,
+      height: double.infinity,
+    );
+  }
+}
+
 /// GeneratedPlaceholderPalette.swift, balanced poster palette and FNV-1a key.
 class LocalPosterPlaceholder extends StatelessWidget {
   const LocalPosterPlaceholder({
     required this.title,
     required this.type,
+    this.showCaption = true,
     super.key,
   });
+  final bool showCaption;
   final String title;
   final String type;
   static const _swatches = [
@@ -277,36 +454,37 @@ class LocalPosterPlaceholder extends StatelessWidget {
                   ),
                 ),
               ),
-              Positioned(
-                left: math.max(12, size.maxWidth * .075),
-                right: 12,
-                bottom: math.max(12, size.maxHeight * .070),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title.isEmpty ? mediaTypes[type] ?? '未命名媒体' : title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: (size.maxWidth * .082).clamp(12, 17),
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+              if (showCaption)
+                Positioned(
+                  left: math.max(12, size.maxWidth * .075),
+                  right: 12,
+                  bottom: math.max(12, size.maxHeight * .070),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title.isEmpty ? mediaTypes[type] ?? '未命名媒体' : title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: (size.maxWidth * .082).clamp(12, 17),
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
                       ),
-                    ),
-                    SizedBox(height: math.max(3, size.maxHeight * .018)),
-                    Text(
-                      mediaTypes[type] ?? '媒体',
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: (size.maxWidth * .058).clamp(10, 13),
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white.withValues(alpha: .76),
+                      SizedBox(height: math.max(3, size.maxHeight * .018)),
+                      Text(
+                        mediaTypes[type] ?? '媒体',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: (size.maxWidth * .058).clamp(10, 13),
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withValues(alpha: .76),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
         );
@@ -321,6 +499,10 @@ class LocalMediaCard extends StatefulWidget {
     required this.source,
     required this.item,
     required this.onOpen,
+    this.libraryEntry,
+    this.posterFloor = posterGridDecodeWidth,
+    this.eagerPoster = false,
+    this.listView = false,
     this.selectionMode = false,
     this.selected = false,
     this.suppressHover = false,
@@ -332,6 +514,10 @@ class LocalMediaCard extends StatefulWidget {
   final MediaSource source;
   final IndexedMedia item;
   final VoidCallback onOpen;
+  final VideoLibraryEntry? libraryEntry;
+  final int posterFloor;
+  final bool eagerPoster;
+  final bool listView;
   final bool selectionMode, selected, suppressHover;
   final double progress;
   final double? rating;
@@ -355,7 +541,9 @@ class _LocalMediaCardState extends State<LocalMediaCard> {
   @override
   void didUpdateWidget(LocalMediaCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.source, widget.source) ||
+    if (oldWidget.posterFloor != widget.posterFloor ||
+        oldWidget.eagerPoster != widget.eagerPoster ||
+        !identical(oldWidget.source, widget.source) ||
         !identical(oldWidget.item, widget.item)) {
       _updateArtwork();
     }
@@ -368,7 +556,8 @@ class _LocalMediaCardState extends State<LocalMediaCard> {
     _artwork = LocalMediaArtwork(
       source: widget.source,
       item: widget.item,
-      minimumDecodeWidth: posterGridDecodeWidth,
+      eagerPoster: widget.eagerPoster,
+      minimumDecodeWidth: widget.posterFloor,
     );
   }
 
@@ -382,6 +571,19 @@ class _LocalMediaCardState extends State<LocalMediaCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.libraryEntry case final entry?) {
+      return LibraryMediaTile(
+        source: widget.source,
+        entry: entry,
+        artwork: _artwork,
+        onOpen: widget.onOpen,
+        badges: widget.badges,
+        listView: widget.listView,
+        selected: widget.selected,
+        selecting: widget.selectionMode,
+        suppressed: widget.suppressHover || _scopeSuppressed,
+      );
+    }
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final progress = widget.progress.clamp(0.0, 1.0);
     final selected = widget.selected && widget.selectionMode;
@@ -404,7 +606,7 @@ class _LocalMediaCardState extends State<LocalMediaCard> {
             cornerRadius: 18,
             child: AnimatedScale(
               key: const ValueKey('media-card-hover-scale'),
-              scale: active && !reduceMotion ? 1.018 : 1,
+              scale: active && !reduceMotion ? posterHoverScale : 1,
               alignment: Alignment.bottomCenter,
               duration: reduceMotion
                   ? Duration.zero

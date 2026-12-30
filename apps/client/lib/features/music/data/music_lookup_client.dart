@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 
 import '../../../application/async_tasks.dart';
 import '../../../domain/media_source.dart';
+import '../../../api/http_observability.dart';
+import '../../../player/playback_diagnostics.dart';
 import '../domain/music_lookup.dart';
 
 abstract interface class MusicLookupClient {
@@ -19,14 +21,26 @@ abstract interface class MusicLookupClient {
   });
 }
 
+/// Optional lifecycle implemented by the production HTTP client. Keeping this
+/// separate preserves lightweight test doubles and callers that provide their
+/// own lookup implementation.
+abstract interface class MusicLookupClientLifecycle {
+  void close();
+}
+
 abstract interface class MusicLookupArtworkClient {
   Future<Uint8List?> fetchArtwork(Uri uri, {ScanCancellation? cancellation});
 }
 
 class _HttpMusicLookupClient
-    implements MusicLookupClient, MusicLookupArtworkClient {
+    implements
+        MusicLookupClient,
+        MusicLookupArtworkClient,
+        MusicLookupClientLifecycle,
+        HttpTelemetryClient {
   _HttpMusicLookupClient({HttpClient Function()? createHttpClient})
-    : _createHttpClient = createHttpClient ?? HttpClient.new;
+    : _http = (createHttpClient ?? HttpClient.new)()
+        ..connectionTimeout = _timeout;
 
   static const _timeout = Duration(seconds: 12);
   static const _maxBytes = 2 * 1024 * 1024;
@@ -34,9 +48,25 @@ class _HttpMusicLookupClient
   static const _limit = 12;
   static const _userAgent = 'ReelNest/0.1 (https://github.com/829304/ReelNest)';
 
-  final HttpClient Function() _createHttpClient;
+  final HttpClient _http;
+  @override
+  final httpTelemetry = HttpRequestTelemetry();
   final _musicBrainzQueue = SerialTaskQueue();
   final _sinceMusicBrainzRequest = Stopwatch();
+  final _jsonCache = <String, _ConditionalJson>{};
+  bool _closed = false;
+
+  @override
+  void close() {
+    if (_closed) return;
+    PlaybackDiagnostics().recordHttpTelemetry(
+      'music_lookup',
+      httpTelemetry.snapshot(),
+    );
+    _closed = true;
+    _jsonCache.clear();
+    _http.close(force: true);
+  }
 
   @override
   Future<List<MusicLookupCandidate>> search(
@@ -44,6 +74,7 @@ class _HttpMusicLookupClient
     MusicLookupQuery query, {
     ScanCancellation? cancellation,
   }) async {
+    if (_closed) throw const MusicLookupFailure('音乐资料客户端已关闭。');
     cancellation?.check();
     final title = _queryField(query.title);
     final artist = _queryField(query.artist);
@@ -128,20 +159,24 @@ class _HttpMusicLookupClient
     ScanCancellation? cancellation,
   }) async {
     cancellation?.check();
+    if (_closed) throw const MusicLookupFailure('音乐资料客户端已关闭。');
     final archive = uri.host == 'coverartarchive.org';
     var target = _verifiedArtworkUri(uri, archive: archive);
     if (target == null) throw const MusicLookupFailure('封面地址无效。');
 
-    final client = _createHttpClient()..connectionTimeout = _timeout;
+    HttpClientRequest? active;
     Future<Uint8List?> read() async {
       for (var remaining = 4; remaining >= 0; remaining--) {
         cancellation?.check();
-        final request = await client.getUrl(target!);
+        final trace = httpTelemetry.start(target!);
+        final request = active = await _http.getUrl(target!);
+        trace.requestReady();
         request.followRedirects = false;
         request.headers
           ..set(HttpHeaders.acceptHeader, 'image/jpeg, image/png, image/webp')
           ..set(HttpHeaders.userAgentHeader, _userAgent);
         final response = await request.close();
+        trace.response(response);
         if (response.statusCode == HttpStatus.notFound) return null;
         if (const [301, 302, 303, 307, 308].contains(response.statusCode)) {
           final location = response.headers.value(HttpHeaders.locationHeader);
@@ -151,6 +186,8 @@ class _HttpMusicLookupClient
             archive: archive,
             allowArchiveMirror: true,
           );
+          await response.listen((_) {}).cancel();
+          active = null;
           if (target != null && remaining > 0) continue;
           throw const MusicLookupFailure('封面重定向地址无效。');
         }
@@ -162,12 +199,15 @@ class _HttpMusicLookupClient
           throw const MusicLookupFailure('封面文件过大。');
         }
         await for (final chunk in response) {
+          trace.bytes(chunk.length);
           if (bytes.length + chunk.length > _maxArtworkBytes) {
             throw const MusicLookupFailure('封面文件过大。');
           }
           bytes.add(chunk);
         }
-        return bytes.takeBytes();
+        final result = bytes.takeBytes();
+        active = null;
+        return result;
       }
       throw const MusicLookupFailure('封面重定向地址无效。');
     }
@@ -176,20 +216,25 @@ class _HttpMusicLookupClient
       final bytes = await awaitWithCancellation(
         cancellation,
         () => read().timeout(_timeout),
-        onCancel: () => client.close(force: true),
+        onCancel: () => active?.abort(),
       );
       if (bytes == null) return null;
       await _validateArtwork(bytes);
       cancellation?.check();
       return bytes;
     } on TimeoutException {
+      httpTelemetry.recordFailure(TimeoutException('music artwork timeout'));
       throw const MusicLookupFailure('封面下载超时，请重试。');
     } on IOException {
+      httpTelemetry.recordFailure(
+        const SocketException('music artwork failed'),
+      );
+      cancellation?.check();
       throw const MusicLookupFailure('无法连接封面服务，请检查网络后重试。');
     } on FormatException {
       throw const MusicLookupFailure('封面数据格式无效。');
     } finally {
-      client.close(force: true);
+      active?.abort();
     }
   }
 
@@ -199,14 +244,32 @@ class _HttpMusicLookupClient
     ScanCancellation? cancellation,
   ) async {
     cancellation?.check();
-    final client = _createHttpClient()..connectionTimeout = _timeout;
+    if (_closed) throw const MusicLookupFailure('音乐资料客户端已关闭。');
+    HttpClientRequest? active;
+    final cached = _jsonCache[uri.toString()];
     Future<Object?> read() async {
-      final request = await client.getUrl(uri);
+      final trace = httpTelemetry.start(uri, conditional: cached != null);
+      final request = active = await _http.getUrl(uri);
+      trace.requestReady();
       request.followRedirects = false;
       request.headers
         ..set(HttpHeaders.acceptHeader, 'application/json')
         ..set(HttpHeaders.userAgentHeader, _userAgent);
+      if (cached?.etag case final value?) {
+        request.headers.set(HttpHeaders.ifNoneMatchHeader, value);
+      }
+      if (cached?.lastModified case final value?) {
+        request.headers.set(HttpHeaders.ifModifiedSinceHeader, value);
+      }
       final response = await request.close();
+      trace.response(response);
+      if (response.statusCode == HttpStatus.notModified) {
+        await response.drain<void>();
+        if (cached == null) {
+          throw const MusicLookupFailure('音乐服务返回了无缓存的 304 响应。');
+        }
+        return cached.value;
+      }
       if (response.statusCode == HttpStatus.tooManyRequests ||
           response.statusCode == HttpStatus.serviceUnavailable) {
         throw MusicLookupFailure('${provider.label} 暂时繁忙，请稍后重试。');
@@ -221,28 +284,49 @@ class _HttpMusicLookupClient
 
       checkSize(response.contentLength);
       await for (final chunk in response) {
+        trace.bytes(chunk.length);
         checkSize(bytes.length + chunk.length);
         bytes.add(chunk);
       }
-      return jsonDecode(utf8.decode(bytes.takeBytes()));
+      final value = jsonDecode(utf8.decode(bytes.takeBytes()));
+      _jsonCache[uri.toString()] = _ConditionalJson(
+        value,
+        response.headers.value(HttpHeaders.etagHeader),
+        response.headers.value(HttpHeaders.lastModifiedHeader),
+      );
+      while (_jsonCache.length > 24) {
+        _jsonCache.remove(_jsonCache.keys.first);
+      }
+      active = null;
+      return value;
     }
 
     try {
       return await awaitWithCancellation(
         cancellation,
         () => read().timeout(_timeout),
-        onCancel: () => client.close(force: true),
+        onCancel: () => active?.abort(),
       );
     } on TimeoutException {
+      httpTelemetry.recordFailure(TimeoutException('music lookup timeout'));
       throw MusicLookupFailure('${provider.label} 查询超时，请重试。');
     } on IOException {
+      httpTelemetry.recordFailure(const SocketException('music lookup failed'));
+      cancellation?.check();
       throw MusicLookupFailure('无法连接 ${provider.label}，请检查网络后重试。');
     } on FormatException {
       throw const MusicLookupFailure('在线服务返回的数据格式无效。');
     } finally {
-      client.close(force: true);
+      active?.abort();
     }
   }
+}
+
+class _ConditionalJson {
+  const _ConditionalJson(this.value, this.etag, this.lastModified);
+  final Object? value;
+  final String? etag;
+  final String? lastModified;
 }
 
 Map<String, Object?>? _object(Object? value) =>

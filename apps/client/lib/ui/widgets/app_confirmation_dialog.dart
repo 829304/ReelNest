@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../theme/design_tokens.dart';
 import '../theme/source_sheet_palette.dart';
+import 'app_dialog_frame.dart';
 import 'source_sheet_button.dart';
 
 class AppConfirmationDialog extends StatelessWidget {
@@ -26,7 +28,7 @@ class AppConfirmationDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final palette = SourceSheetPalette(theme.brightness == Brightness.dark);
+    final palette = SourceSheetPalette.of(context);
     final tint = destructive ? theme.colorScheme.error : palette.selectedTint;
     final icon =
         leading ??
@@ -37,125 +39,41 @@ class AppConfirmationDialog extends StatelessWidget {
           size: 23,
           color: tint,
         );
-    return Dialog(
-      backgroundColor: palette.page,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      insetPadding: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: BorderSide(color: palette.border),
-      ),
-      child: ConstrainedBox(
-        key: const ValueKey('app-confirmation-dialog'),
-        constraints: const BoxConstraints(maxWidth: 430, maxHeight: 520),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 19, 20, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: tint.withValues(alpha: .10),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: tint.withValues(alpha: .18)),
-                    ),
-                    child: IconTheme(
-                      data: IconThemeData(color: tint, size: 20),
-                      child: icon,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: TextStyle(
-                            color: palette.text,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            subtitle!,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.35,
-                              color: palette.secondary,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Text(
-                    message,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.5,
-                      color: palette.secondary,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 17),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  SourceSheetButton(
-                    key: const ValueKey('app-confirmation-cancel'),
-                    label: cancelLabel,
-                    outlined: true,
-                    autofocus: true,
-                    height: 36,
-                    horizontalPadding: 15,
-                    onPressed: () => Navigator.pop(context, false),
-                  ),
-                  if (destructive)
-                    SourceSheetButton(
-                      key: const ValueKey('app-confirmation-confirm'),
-                      label: confirmLabel,
-                      danger: true,
-                      prominent: true,
-                      height: 36,
-                      horizontalPadding: 15,
-                      onPressed: () => Navigator.pop(context, true),
-                    )
-                  else
-                    SourceSheetButton(
-                      key: const ValueKey('app-confirmation-confirm'),
-                      label: confirmLabel,
-                      prominent: true,
-                      height: 36,
-                      horizontalPadding: 15,
-                      onPressed: () => Navigator.pop(context, true),
-                    ),
-                ],
-              ),
-            ],
-          ),
+    return AppDialogFrame(
+      frameKey: const ValueKey('app-confirmation-dialog'),
+      maxHeight: 520,
+      title: title,
+      subtitle: subtitle,
+      leading: icon,
+      tint: tint,
+      content: Text(
+        message,
+        style: TextStyle(
+          fontSize: DesignTokens.callout,
+          height: 1.5,
+          color: palette.secondary,
         ),
       ),
+      actions: [
+        SourceSheetButton(
+          key: const ValueKey('app-confirmation-cancel'),
+          label: cancelLabel,
+          outlined: true,
+          autofocus: true,
+          height: 36,
+          horizontalPadding: 15,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        SourceSheetButton(
+          key: const ValueKey('app-confirmation-confirm'),
+          label: confirmLabel,
+          danger: destructive,
+          prominent: true,
+          height: 36,
+          horizontalPadding: 15,
+          onPressed: () => Navigator.pop(context, true),
+        ),
+      ],
     );
   }
 }

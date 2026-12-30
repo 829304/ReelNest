@@ -310,6 +310,15 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('跳过片头'), findsOneWidget);
+        final prompt = find.byKey(
+          const ValueKey('skip-active-playback-marker'),
+        );
+        final dock = find.byKey(const ValueKey('player-control-dock'));
+        expect(
+          tester.getBottomLeft(prompt).dy,
+          lessThan(tester.getTopLeft(dock).dy),
+        );
+        expect(prompt.hitTestable(), findsOneWidget);
 
         await tester.tap(
           find.byKey(const ValueKey('skip-active-playback-marker')),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:ffi' hide Size;
 
 import 'package:ffi/ffi.dart';
@@ -19,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/app/reelnest_app.dart';
 import 'package:reelnest/app/router.dart';
+import 'package:reelnest/app/window_close_request.dart';
 import 'package:reelnest/app/bootstrap.dart' show handlePlaybackChange;
 import 'package:reelnest/features/home/application/home_providers.dart';
 import 'package:reelnest/features/home/domain/home_snapshot.dart';
@@ -112,6 +114,89 @@ Future<Map<dynamic, dynamic>> ready(
   fail(
     'Native playback did not become ready: status=$lastStatus, error=$lastError',
   );
+}
+
+Future<String> _dartHeapSample() async {
+  try {
+    final info = await developer.Service.getInfo();
+    final websocket = info.serverWebSocketUri;
+    if (websocket == null) return 'dart_heap=NA';
+    final socket = await WebSocket.connect(websocket.toString());
+    final events = StreamIterator<dynamic>(socket);
+    var requestId = 0;
+    Future<Map<String, dynamic>> request(
+      String method,
+      Map<String, dynamic> params,
+    ) async {
+      final id = ++requestId;
+      socket.add(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'method': method,
+          'params': params,
+          'id': id,
+        }),
+      );
+      while (await events.moveNext()) {
+        final message = jsonDecode(events.current as String);
+        if (message is Map && message['id'] == id) {
+          final result = message['result'];
+          if (result is Map) return Map<String, dynamic>.from(result);
+          throw StateError('Dart VM returned no result');
+        }
+      }
+      throw StateError('Dart VM service closed');
+    }
+
+    try {
+      final vm = await request('getVM', const {});
+      final isolates = vm['isolates'];
+      if (isolates is! List || isolates.isEmpty) return 'dart_heap=NA';
+      final isolate = isolates.first;
+      if (isolate is! Map || isolate['id'] is! String) return 'dart_heap=NA';
+      final usage = await request('getMemoryUsage', {
+        'isolateId': isolate['id'],
+      });
+      return 'dart_heap=${usage['heapUsage'] ?? -1} '
+          'dart_capacity=${usage['heapCapacity'] ?? -1} '
+          'dart_external=${usage['externalUsage'] ?? -1}';
+    } finally {
+      await events.cancel();
+      await socket.close();
+    }
+  } catch (_) {
+    return 'dart_heap=NA';
+  }
+}
+
+Future<int?> nativeEngineCount() async {
+  int? engines;
+  if (Platform.isMacOS && const bool.fromEnvironment('REELNEST_ENGINE_PROBE')) {
+    engines = await const MethodChannel('reelnest/engine_probe')
+        .invokeMethod<int>('count');
+    if (engines == null) throw StateError('Missing native engine sample');
+  }
+  return engines;
+}
+
+Future<void> logMemoryLifecycleSample(String stage) async {
+  if (!const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE')) return;
+  final windows = await WindowController.getAll();
+  final dartHeap = await _dartHeapSample();
+  final engines = await nativeEngineCount();
+  debugPrint(
+    'MEMORY_LIFECYCLE $stage rss=${ProcessInfo.currentRss} '
+    'windows=${windows.length} engines=${engines ?? 'NA'} $dartHeap',
+  );
+  if (engines != null &&
+      stage == 'final-idle' &&
+      const int.fromEnvironment(
+            'REELNEST_MEMORY_POST_IDLE_SECONDS',
+            defaultValue: 16,
+          ) >=
+          8) {
+    expect(engines, 1);
+  }
 }
 
 class _IsolatedPlayer implements PlaybackLauncher {
@@ -294,7 +379,9 @@ Future<void> verifyMixedHome(
       final saved = await records.read(target);
       expect(saved.position, greaterThan(previous.position));
       expect((await records.read(other)).position, otherPosition);
-      await tester.tap(find.text('返回').last);
+      final back = find.text('返回').hitTestable();
+      await waitFor(() => back.evaluate().isNotEmpty, 'detail back button');
+      await tester.tap(back.last);
       await waitFor(
         () => field.hitTestable().evaluate().isNotEmpty,
         'return to search',
@@ -443,7 +530,7 @@ Future<void> verifySustainedPlayback(WidgetTester tester, String path) async {
         ),
       ),
     );
-    debugPrint('Sustained baseline rss=${ProcessInfo.currentRss}');
+    await logMemoryLifecycleSample('sustained-baseline');
     await launcher.open(film);
     final player = launcher.child!;
     final initial = await ready(player, minimumPosition: 1000);
@@ -453,8 +540,37 @@ Future<void> verifySustainedPlayback(WidgetTester tester, String path) async {
     );
     expect(seconds, greaterThanOrEqualTo(20));
     expect(initial['durationMs'], greaterThan((seconds + 5) * 1000));
-    var last = 0;
-    await main.hide();
+    const hidePlayer = bool.fromEnvironment('REELNEST_HIDE_PLAYER');
+    const hideBoth = bool.fromEnvironment('REELNEST_HIDE_BOTH');
+    final restoreAt = hidePlayer ? seconds - 10 : 20;
+    if (hidePlayer) {
+      expect(seconds, greaterThanOrEqualTo(30));
+      await player.hide();
+      if (hideBoth) {
+        await main.hide();
+        expect(await windowManager.isVisible(), isFalse);
+      } else {
+        await windowManager.minimize();
+        for (var i = 0; i < 40 && !await windowManager.isMinimized(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(await windowManager.isMinimized(), isTrue);
+      }
+    } else {
+      await main.hide();
+    }
+    var last = initial['positionMs'] as int;
+    var restored = false;
+    if (const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE')) {
+      await logMemoryLifecycleSample('sustained-before-fullscreen');
+      final entered = await player.invokeMethod<bool>('memoryFullscreen', true);
+      expect(entered, isTrue);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      await logMemoryLifecycleSample('fullscreen');
+      final exited = await player.invokeMethod<bool>('memoryFullscreen', false);
+      expect(exited, isFalse);
+      await logMemoryLifecycleSample('fullscreen-exit');
+    }
     for (var elapsed = 5; elapsed <= seconds; elapsed += 5) {
       await Future<void>.delayed(const Duration(seconds: 5));
       final status = await player
@@ -464,13 +580,22 @@ Future<void> verifySustainedPlayback(WidgetTester tester, String path) async {
       expect(status?['playing'], true);
       final position = status!['positionMs'] as int;
       expect(position, greaterThan(last));
+      if (hidePlayer) {
+        expect(status['closing'], false);
+        expect(position - last, greaterThan(3500));
+      }
       last = position;
       debugPrint(
         'Sustained ms=$last checkpoints=$checkpoints rss=${ProcessInfo.currentRss}',
       );
-      if (elapsed == 20) {
+      if (!restored && elapsed >= restoreAt) {
         expect(checkpoints, greaterThan(1));
+        if (hidePlayer) {
+          if (!hideBoth) await windowManager.restore();
+          await player.show();
+        }
         await main.show();
+        restored = true;
         final records = PlaybackRepository(sources.database);
         var synced = false;
         for (var i = 0; i < 40; i++) {
@@ -482,10 +607,14 @@ Future<void> verifySustainedPlayback(WidgetTester tester, String path) async {
           if (synced) break;
         }
         expect(synced, isTrue, reason: 'Visible progress matches SQLite');
+        debugPrint(
+          'Sustained restored after ${elapsed}s hidePlayer=$hidePlayer',
+        );
       }
     }
+    expect(restored, isTrue);
     await launcher.close(reuse: true);
-    debugPrint('Sustained closed rss=${ProcessInfo.currentRss}');
+    await logMemoryLifecycleSample('sustained-closed');
     await Future<void>.delayed(const Duration(seconds: 16));
     expect(
       (await WindowController.getAll()).any(
@@ -493,7 +622,7 @@ Future<void> verifySustainedPlayback(WidgetTester tester, String path) async {
       ),
       false,
     );
-    debugPrint('Sustained idle rss=${ProcessInfo.currentRss}');
+    await logMemoryLifecycleSample('sustained-idle');
   } finally {
     await launcher.close();
     await main.setWindowMethodHandler(null);
@@ -1568,6 +1697,13 @@ void main(List<String> entryArguments) {
   localTest('native video window decodes, switches, saves and resumes', (
     tester,
   ) async {
+    if (Platform.isMacOS) {
+      // AppKit waits for a rendered frame during synchronous window resizes.
+      final binding = IntegrationTestWidgetsFlutterBinding.instance;
+      final policy = binding.framePolicy;
+      binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+      addTearDown(() => binding.framePolicy = policy);
+    }
     final propagatePointers = tester.binding.shouldPropagateDevicePointerEvents;
     tester.binding.shouldPropagateDevicePointerEvents = true;
     addTearDown(() {
@@ -1791,6 +1927,7 @@ void main(List<String> entryArguments) {
 
       for (var cycle = 0; cycle < 3; cycle++) {
         debugPrint("NATIVE_CLOSE cycle: $cycle main input");
+        await logMemoryLifecycleSample('cycle=$cycle-before-open');
         await windowManager.focus();
         await tester.pump();
         await checkNavigation();
@@ -1856,12 +1993,59 @@ void main(List<String> entryArguments) {
           isTrue,
           reason: "Caption-close must remove only the child",
         );
+        await logMemoryLifecycleSample('cycle=$cycle-after-close');
         player = null;
         debugPrint('NATIVE_CLOSE child removed');
+      }
+      if (Platform.isMacOS &&
+          !const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE')) {
+        // Close on the first available channel, without awaiting a video frame.
+        final opening = player = await WindowController.create(
+          WindowConfiguration(arguments: jsonEncode(payload)),
+        );
+        final deadline = Stopwatch()..start();
+        while (true) {
+          try {
+            await opening
+                .invokeMethod<Map>('status')
+                .timeout(const Duration(seconds: 1));
+            break;
+          } on WindowChannelException {
+            if (deadline.elapsed >= const Duration(seconds: 10)) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        }
+        expect(
+          await requestChildWindowClose(
+            request: () => opening.invokeMethod('close'),
+            exists: () async => (await WindowController.getAll()).any(
+              (window) => window.windowId == opening.windowId,
+            ),
+            budget: const Duration(seconds: 5),
+          ),
+          isTrue,
+        );
+        player = null;
+        debugPrint('NATIVE_CLOSE early close verified');
       }
       await windowManager.focus();
       await checkNavigation();
       debugPrint("NATIVE_CLOSE final main input verified");
+      if (const bool.fromEnvironment('REELNEST_MEMORY_LIFECYCLE')) {
+        const idleSeconds = int.fromEnvironment(
+          'REELNEST_MEMORY_POST_IDLE_SECONDS',
+          defaultValue: 16,
+        );
+        if (const bool.fromEnvironment('REELNEST_ENGINE_PROBE') &&
+            idleSeconds >= 8) {
+          await Future<void>.delayed(const Duration(seconds: 8));
+          await logMemoryLifecycleSample('after-grace');
+          await Future<void>.delayed(Duration(seconds: idleSeconds - 8));
+        } else {
+          await Future<void>.delayed(Duration(seconds: idleSeconds));
+        }
+        await logMemoryLifecycleSample('final-idle');
+      }
       await indexRefreshes.timeout(const Duration(seconds: 60));
     } finally {
       tester.binding.shouldPropagateDevicePointerEvents = propagatePointers;

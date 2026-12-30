@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:reelnest/features/sources/data/custom_artwork_importer.dart';
 import 'package:reelnest/features/playback/domain/video_frame_preview.dart';
 
+import 'support/transient_access_fixture.dart';
+
 Uint8List _bmp() {
   final out = ByteData(62);
   out.setUint16(0, 0x4d42, Endian.little);
@@ -53,6 +55,7 @@ Uint8List _tiff() {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  useTransientAccessFixture();
   const library = String.fromEnvironment('REELNEST_MPV_PATH');
   const heic = String.fromEnvironment('REELNEST_HEIC_FIXTURE');
   for (final fixture in [('bmp', _bmp()), ('tiff', _tiff())]) {

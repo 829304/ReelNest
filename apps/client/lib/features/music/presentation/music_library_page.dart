@@ -20,6 +20,7 @@ import '../application/emby_music_providers.dart';
 import '../application/music_providers.dart';
 import '../domain/music_library.dart';
 import 'music_artwork.dart';
+import 'music_collection_view.dart';
 import 'music_metadata_dialog.dart';
 import 'music_playlists_page.dart';
 
@@ -170,10 +171,18 @@ abstract class _MusicBrowser<T extends ConsumerStatefulWidget>
                 (artists || item.subtitle == group.subtitle),
           )
           .firstOrNull;
-      return _tracksPanel(
+      final tracks = _tracksPanel(
         current?.tracks ?? const [],
         palette,
         forceQueue: true,
+      );
+      if (current == null || current.tracks.isEmpty) return tracks;
+      return MusicCollectionView(
+        group: current,
+        artist: artists,
+        playKey: ValueKey('$_prefix-play-all'),
+        onPlay: () => _play(current.tracks.first, current.tracks),
+        trackList: tracks,
       );
     }
     if (artists || _section == MusicLibrarySection.albums) {
@@ -193,7 +202,7 @@ abstract class _MusicBrowser<T extends ConsumerStatefulWidget>
     final tracks = _sortTracks(queue);
     if (tracks.isEmpty) {
       final searching = _searching;
-      final recent = _remote && _section == MusicLibrarySection.recent;
+      final recent = _section == MusicLibrarySection.recent;
       final canScan = !_remote && !searching;
       return SliverToBoxAdapter(
         child: LibraryStatusPanel(
@@ -222,6 +231,7 @@ abstract class _MusicBrowser<T extends ConsumerStatefulWidget>
     return _MusicTrackTable(
       key: ValueKey('$_prefix-track-list'),
       tracks: tracks,
+      grouped: _group != null,
       palette: palette,
       onPlay: (track) => _play(track, queue, forceQueue: forceQueue),
     );
@@ -257,7 +267,7 @@ abstract class _MusicBrowser<T extends ConsumerStatefulWidget>
         ),
       );
     }
-    return _MusicGroupsSliver(
+    final grid = _MusicGroupsSliver(
       key: ValueKey(artists ? '$_prefix-artist-grid' : '$_prefix-album-grid'),
       groups: groups,
       palette: palette,
@@ -267,12 +277,62 @@ abstract class _MusicBrowser<T extends ConsumerStatefulWidget>
       onOpen: (group) => setState(() => _group = group),
       onPlay: (group) => _play(group.tracks.first, group.tracks),
     );
+    if (artists || _searching) return grid;
+    final pick = groups.first;
+    return SliverMainAxisGroup(
+      slivers: [
+        MusicCollectionView(
+          key: ValueKey('$_prefix-featured'),
+          group: pick,
+          artist: false,
+          onPlay: () => _play(pick.tracks.first, pick.tracks),
+          onOpen: () => setState(() => _group = pick),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 24, bottom: 12),
+            child: Text('全部专辑', style: Theme.of(context).textTheme.titleLarge),
+          ),
+        ),
+        grid,
+      ],
+    );
   }
+
+  Widget _tabs(
+    SourceSheetPalette palette,
+    ValueChanged<MusicLibrarySection> select,
+  ) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      spacing: 6,
+      children: [
+        for (final section in const [
+          MusicLibrarySection.albums,
+          MusicLibrarySection.artists,
+          MusicLibrarySection.songs,
+          MusicLibrarySection.recent,
+        ])
+          _MusicTabButton(
+            prefix: _prefix,
+            section: section,
+            selected: _section == section,
+            palette: palette,
+            onPressed: () => select(section),
+          ),
+        if (GoRouter.maybeOf(context) != null)
+          TextButton(
+            onPressed: () => context.push('/music/playlists'),
+            child: const Text('播放列表'),
+          ),
+      ],
+    ),
+  );
 }
 
 class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
   @override
-  MusicLibrarySection get _section => widget.section;
+  late MusicLibrarySection _section = widget.section;
   @override
   bool get _remote => false;
 
@@ -283,6 +343,7 @@ class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.section != widget.section ||
         oldWidget.sourceId != widget.sourceId) {
+      _section = widget.section;
       _group = null;
       _restoreGroupFocus = null;
       _search.clear();
@@ -345,7 +406,7 @@ class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
 
   String? _radioArtist(MusicLibrarySnapshot? snapshot) {
     final artist = _group?.title;
-    if (widget.section != MusicLibrarySection.artists ||
+    if (_section != MusicLibrarySection.artists ||
         artist == null ||
         snapshot == null) {
       return null;
@@ -400,7 +461,7 @@ class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
               key: PageStorageKey((
                 'music',
                 widget.sourceId,
-                widget.section,
+                _section,
                 _group?.title,
                 _group?.subtitle,
               )),
@@ -419,6 +480,16 @@ class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
                         children: [
                           _header(snapshot, palette),
                           const SizedBox(height: DesignTokens.headerToControls),
+                          if (_group == null && widget.sourceId != null) ...[
+                            _tabs(
+                              palette,
+                              (section) => setState(() {
+                                _section = section;
+                                _restoreGroupFocus = null;
+                              }),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
                           if (artist != null) ...[
                             Align(
                               alignment: Alignment.centerLeft,
@@ -451,6 +522,7 @@ class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
                         ),
                         error: (_, _) => SliverToBoxAdapter(
                           child: LibraryStatusPanel(
+                            kind: AppFeedbackKind.error,
                             key: const ValueKey('music-error'),
                             palette: palette,
                             icon: Icons.music_off_outlined,
@@ -478,18 +550,24 @@ class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
   Widget _header(MusicLibrarySnapshot? snapshot, SourceSheetPalette palette) {
     final count =
         _group?.tracks.length ??
-        switch (widget.section) {
+        switch (_section) {
           MusicLibrarySection.songs => snapshot?.tracks.length ?? 0,
           MusicLibrarySection.albums => snapshot?.albums.length ?? 0,
           MusicLibrarySection.artists => snapshot?.artists.length ?? 0,
           MusicLibrarySection.recent => snapshot?.recent.length ?? 0,
         };
     return VideoLibraryPageHeader(
-      title: _group?.title ?? widget.section.label,
+      title: _group == null && _section == MusicLibrarySection.albums
+          ? '音乐'
+          : _section.label,
       subtitle: _group == null
-          ? '浏览和播放音乐 · $count 项'
+          ? _section == MusicLibrarySection.albums
+                ? '$count 张专辑  ·  ${snapshot?.tracks.length ?? 0} 首歌曲'
+                : '浏览和播放音乐 · $count 项'
+          : _section == MusicLibrarySection.artists
+          ? _group!.subtitle
           : '${_group!.subtitle} · $count 首歌曲',
-      leading: _MusicTitleIcon(section: widget.section),
+      browse: true,
       actions: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -527,7 +605,7 @@ class _MusicLibraryPageState extends _MusicBrowser<MusicLibraryPage> {
               style: const TextStyle(fontSize: 13),
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                hintText: '搜索${_group?.title ?? widget.section.label}',
+                hintText: '搜索${_group?.title ?? _section.label}',
                 isDense: true,
                 prefixIcon: const Icon(Icons.search_rounded, size: 17),
                 suffixIcon: _search.text.isEmpty
@@ -797,11 +875,13 @@ class _EmbyMusicLibraryPageState extends _MusicBrowser<EmbyMusicLibraryPage> {
       MusicLibrarySection.artists => '位',
     };
     return VideoLibraryPageHeader(
-      title: _group?.title ?? '音乐',
+      title: _group == null ? '音乐' : _section.label,
       subtitle: _group == null
           ? '${_sourceName()} · $count $unit${importing.isLoading && count > 0 ? ' · 正在补齐' : ''}'
+          : _section == MusicLibrarySection.artists
+          ? _group!.subtitle
           : '${_group!.subtitle} · $count 首歌曲',
-      leading: const _MusicTitleIcon(section: MusicLibrarySection.songs),
+      browse: true,
       actions: _group != null
           ? Row(
               mainAxisSize: MainAxisSize.min,
@@ -812,20 +892,6 @@ class _EmbyMusicLibraryPageState extends _MusicBrowser<EmbyMusicLibraryPage> {
                   icon: const Icon(Icons.chevron_left_rounded),
                   outlined: true,
                   onPressed: _closeGroup,
-                ),
-                const SizedBox(width: 8),
-                SourceSheetButton(
-                  key: const ValueKey('emby-music-play-all'),
-                  label: '播放全部',
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  prominent: true,
-                  onPressed: _group!.tracks.isEmpty
-                      ? null
-                      : () => _play(
-                          _group!.tracks.first,
-                          _group!.tracks,
-                          forceQueue: true,
-                        ),
                 ),
                 const SizedBox(width: 8),
                 SourceSheetButton(
@@ -906,34 +972,12 @@ class _EmbyMusicLibraryPageState extends _MusicBrowser<EmbyMusicLibraryPage> {
     );
   }
 
-  Widget _controlBar(SourceSheetPalette palette) => Container(
+  Widget _controlBar(SourceSheetPalette palette) => SizedBox(
     key: const ValueKey('emby-music-control-bar'),
     width: double.infinity,
-    padding: const EdgeInsets.all(8),
-    decoration: BoxDecoration(
-      color: palette.card,
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: palette.border, width: .8),
-    ),
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final tabs = SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final section in MusicLibrarySection.values) ...[
-                _RemoteMusicTabButton(
-                  section: section,
-                  selected: _section == section,
-                  palette: palette,
-                  onPressed: () => _selectSection(section),
-                ),
-                if (section != MusicLibrarySection.values.last)
-                  const SizedBox(width: 6),
-              ],
-            ],
-          ),
-        );
+        final tabs = _tabs(palette, _selectSection);
         final sort = AppMenuControl<_RemoteMusicSort>(
           key: const ValueKey('emby-music-sort'),
           value: _sort,
@@ -981,6 +1025,7 @@ class _EmbyMusicLibraryPageState extends _MusicBrowser<EmbyMusicLibraryPage> {
     if (library.hasError || importing.hasError) {
       return SliverToBoxAdapter(
         child: LibraryStatusPanel(
+          kind: AppFeedbackKind.error,
           key: const ValueKey('emby-music-error'),
           palette: palette,
           icon: Icons.music_off_outlined,
@@ -1073,8 +1118,10 @@ class _EmbyMusicLibraryPageState extends _MusicBrowser<EmbyMusicLibraryPage> {
   }
 }
 
-class _RemoteMusicTabButton extends StatelessWidget {
-  const _RemoteMusicTabButton({
+class _MusicTabButton extends StatelessWidget {
+  final String prefix;
+  const _MusicTabButton({
+    required this.prefix,
     required this.section,
     required this.selected,
     required this.palette,
@@ -1096,7 +1143,7 @@ class _RemoteMusicTabButton extends StatelessWidget {
           : Colors.transparent,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
-        key: ValueKey('emby-music-tab-${section.name}'),
+        key: ValueKey('$prefix-tab-${section.name}'),
         onTap: onPressed,
         borderRadius: BorderRadius.circular(12),
         child: Container(
@@ -1143,12 +1190,14 @@ class _RemoteMusicTabButton extends StatelessWidget {
 class _MusicTrackTable extends StatelessWidget {
   const _MusicTrackTable({
     required this.tracks,
+    required this.grouped,
     required this.palette,
     required this.onPlay,
     super.key,
   });
 
   final List<MusicTrack> tracks;
+  final bool grouped;
   final SourceSheetPalette palette;
   final ValueChanged<MusicTrack> onPlay;
 
@@ -1157,17 +1206,29 @@ class _MusicTrackTable extends StatelessWidget {
     late final indexes = {
       for (var i = 0; i < tracks.length; i++) tracks[i].identity: i,
     };
+    final scaled = MediaQuery.textScalerOf(context).scale(1);
     return DecoratedSliver(
       decoration: BoxDecoration(
-        color: palette.card,
+        color: palette.card.withValues(alpha: .45),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: palette.border, width: .8),
       ),
       sliver: SliverMainAxisGroup(
         slivers: [
-          PinnedHeaderSliver(child: _TrackHeader(palette: palette)),
+          PinnedHeaderSliver(
+            child: grouped
+                ? Container(
+                    color: palette.card,
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                    child: Text(
+                      '曲目',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  )
+                : _TrackHeader(palette: palette),
+          ),
           SliverFixedExtentList.builder(
-            itemExtent: 66,
+            itemExtent: 66 + (scaled - 1).clamp(0, 2) * 36,
             itemCount: tracks.length,
             findChildIndexCallback: (key) =>
                 indexes[(key as ValueKey<MediaIdentity>).value],
@@ -1176,6 +1237,7 @@ class _MusicTrackTable extends StatelessWidget {
               return _TrackRow(
                 key: ValueKey(track.identity),
                 track: track,
+                grouped: grouped,
                 palette: palette,
                 divider: index + 1 < tracks.length,
                 onPlay: () => onPlay(track),
@@ -1219,15 +1281,18 @@ class _MusicGroupsSliver extends StatelessWidget {
     };
     return SliverLayoutBuilder(
       builder: (context, constraints) {
-        final columns = (constraints.crossAxisExtent / (artists ? 128 : 220))
+        final columns = (constraints.crossAxisExtent / (artists ? 158 : 185))
             .floor()
-            .clamp(1, artists ? 6 : 4);
+            .clamp(1, 10);
+        final side =
+            (constraints.crossAxisExtent - 16 * (columns - 1)) / columns;
         return SliverGrid.builder(
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
-            crossAxisSpacing: 20,
-            mainAxisSpacing: 20,
-            childAspectRatio: artists ? .82 : .78,
+            crossAxisSpacing: 16,
+            mainAxisSpacing: 12,
+            mainAxisExtent:
+                side + 20 + MediaQuery.textScalerOf(context).scale(39),
           ),
           itemCount: groups.length,
           findChildIndexCallback: (key) =>
@@ -1279,7 +1344,7 @@ class _TrackHeader extends StatelessWidget {
               const SizedBox(width: 170, child: Text('专辑')),
             ],
             const SizedBox(width: 58, child: Text('时长')),
-            const SizedBox(width: 34),
+            SizedBox(width: constraints.maxWidth >= 404 ? 82 : 34),
           ],
         ),
       );
@@ -1292,12 +1357,13 @@ class _TrackRow extends ConsumerStatefulWidget {
     required this.track,
     required this.palette,
     required this.divider,
+    required this.grouped,
     required this.onPlay,
     super.key,
   });
   final MusicTrack track;
   final SourceSheetPalette palette;
-  final bool divider;
+  final bool divider, grouped;
   final VoidCallback onPlay;
 
   @override
@@ -1384,7 +1450,7 @@ class _TrackRowState extends ConsumerState<_TrackRow> {
             ),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final compact = constraints.maxWidth < 720;
+                final compact = widget.grouped || constraints.maxWidth < 696;
                 return Row(
                   children: [
                     SizedBox.square(
@@ -1415,7 +1481,7 @@ class _TrackRowState extends ConsumerState<_TrackRow> {
                           if (compact) ...[
                             const SizedBox(height: 3),
                             Text(
-                              widget.track.displayArtist,
+                              '${widget.track.displayArtist} · ${widget.track.displayAlbum}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1452,6 +1518,12 @@ class _TrackRowState extends ConsumerState<_TrackRow> {
                         style: TextStyle(color: widget.palette.secondary),
                       ),
                     ),
+                    if (constraints.maxWidth >= 380)
+                      IconButton(
+                        tooltip: '添加到队列',
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        onPressed: () => _select('queue'),
+                      ),
                     SizedBox(
                       width: 34,
                       child: PopupMenuButton<String>(
@@ -1563,14 +1635,7 @@ class _MusicGroupCardState extends State<_MusicGroupCard> {
   Widget build(BuildContext context) {
     final hovered = _hover && !ScrollHoverScope.suppressed(context);
     final showPlay = hovered || _focused;
-    var artworkTrack = widget.group.tracks.first;
-    for (final track in widget.group.tracks) {
-      if ((track.artworkPath?.trim().isNotEmpty ?? false) ||
-          (track.remoteArtworkId?.trim().isNotEmpty ?? false)) {
-        artworkTrack = track;
-        break;
-      }
-    }
+    final artworkTrack = groupArtwork(widget.group);
     return Semantics(
       button: true,
       label: '${widget.group.title}，${widget.group.subtitle}',
@@ -1595,11 +1660,12 @@ class _MusicGroupCardState extends State<_MusicGroupCard> {
                 onTap: widget.onOpen,
                 borderRadius: BorderRadius.circular(18),
                 child: Padding(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(3),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
+                      AspectRatio(
+                        aspectRatio: 1,
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
@@ -1626,7 +1692,8 @@ class _MusicGroupCardState extends State<_MusicGroupCard> {
                                       style: IconButton.styleFrom(
                                         backgroundColor:
                                             widget.palette.selectedTint,
-                                        foregroundColor: Colors.white,
+                                        foregroundColor:
+                                            widget.palette.onAccent,
                                       ),
                                     ),
                                   ),
@@ -1648,7 +1715,9 @@ class _MusicGroupCardState extends State<_MusicGroupCard> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${widget.group.subtitle} · ${widget.group.tracks.length} 首',
+                        widget.circular
+                            ? widget.group.subtitle
+                            : '${widget.group.subtitle} · ${widget.group.tracks.length} 首',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1662,60 +1731,6 @@ class _MusicGroupCardState extends State<_MusicGroupCard> {
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MusicTitleIcon extends StatelessWidget {
-  const _MusicTitleIcon({required this.section});
-  final MusicLibrarySection section;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = switch (section) {
-      MusicLibrarySection.songs => const (Color(0xFF2E90FA), Color(0xFF36BFFA)),
-      MusicLibrarySection.albums => const (
-        Color(0xFFD945F0),
-        Color(0xFFA854F7),
-      ),
-      MusicLibrarySection.artists => const (
-        Color(0xFFFA7317),
-        Color(0xFFFA913D),
-      ),
-      MusicLibrarySection.recent => const (
-        Color(0xFF3B82F5),
-        Color(0xFF6366F2),
-      ),
-    };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [colors.$1, colors.$2],
-        ),
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: colors.$1.withValues(alpha: .32),
-            blurRadius: 18,
-            offset: const Offset(0, 7),
-          ),
-        ],
-      ),
-      child: SizedBox.square(
-        dimension: 62,
-        child: Icon(
-          switch (section) {
-            MusicLibrarySection.songs => Icons.music_note_rounded,
-            MusicLibrarySection.albums => Icons.album_rounded,
-            MusicLibrarySection.artists => Icons.people_alt_rounded,
-            MusicLibrarySection.recent => Icons.history_rounded,
-          },
-          color: Colors.white,
-          size: 31,
         ),
       ),
     );

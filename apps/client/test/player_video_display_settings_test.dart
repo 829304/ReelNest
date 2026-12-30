@@ -442,7 +442,7 @@ void main() {
       final tooltipContext = tester.element(find.byTooltip('关闭设置'));
       final tooltipDecoration =
           Theme.of(tooltipContext).tooltipTheme.decoration! as BoxDecoration;
-      expect(tooltipDecoration.color, const Color(0xF21A1D22));
+      expect(tooltipDecoration.color, const Color(0xF225211E));
 
       await tester.tap(find.byKey(const ValueKey('player-settings-tab-video')));
       await tester.pumpAndSettle();
@@ -525,6 +525,69 @@ void main() {
       expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
+      session.dispose();
+      await sources.close();
+    }
+  });
+
+  testWidgets('compact settings keep tab navigation and content reachable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 520);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final sources = memorySources();
+    final session = _DisplaySettingsSession(sources);
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showPlayerBehaviorSettings(
+                context,
+                session,
+                const PlayerPalette(lightContent: true),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      for (final name in [
+        'video',
+        'gestures',
+        'sync',
+        'shortcuts',
+        'playback',
+      ]) {
+        final tab = find.byKey(ValueKey('player-settings-tab-$name'));
+        await tester.ensureVisible(tab);
+        await tester.pumpAndSettle();
+        await tester.tap(tab);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            ValueKey(
+              name == 'shortcuts'
+                  ? 'player-shortcut-list'
+                  : 'player-settings-content-$name',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(find.byTooltip('关闭设置'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('player-settings-dialog')),
+        findsNothing,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox());
       session.dispose();
       await sources.close();
     }

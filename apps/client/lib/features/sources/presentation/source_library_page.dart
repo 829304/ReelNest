@@ -51,6 +51,7 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
     required this.sourceId,
     this.libraryId,
     this.section = EmbyVideoSection.videos,
+    this.musicSection = MusicLibrarySection.songs,
     this.publicCategory,
     this.manualCollectionId,
     this.smartCollectionId,
@@ -63,6 +64,7 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
   }) : sourceId = 'public-video',
        libraryId = null,
        section = EmbyVideoSection.videos,
+       musicSection = MusicLibrarySection.songs,
        publicCategory = category,
        manualCollectionId = null,
        smartCollectionId = null;
@@ -71,6 +73,7 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
     : sourceId = 'manual-video',
       libraryId = collectionId,
       section = EmbyVideoSection.videos,
+      musicSection = MusicLibrarySection.songs,
       publicCategory = null,
       manualCollectionId = collectionId,
       smartCollectionId = null;
@@ -79,6 +82,7 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
     : sourceId = 'smart-video',
       libraryId = collectionId,
       section = EmbyVideoSection.videos,
+      musicSection = MusicLibrarySection.songs,
       publicCategory = null,
       manualCollectionId = null,
       smartCollectionId = collectionId;
@@ -86,6 +90,7 @@ class SourceLibraryPage extends ConsumerStatefulWidget {
   final String sourceId;
   final String? libraryId;
   final EmbyVideoSection section;
+  final MusicLibrarySection musicSection;
   final PublicVideoCategory? publicCategory;
   final String? manualCollectionId;
   final String? smartCollectionId;
@@ -457,7 +462,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
     if (source?.mediaType == SourceMediaType.music || showFtpMusic) {
       return MusicLibraryPage(
         sourceId: widget.sourceId,
-        section: MusicLibrarySection.songs,
+        section: showFtpMusic ? MusicLibrarySection.songs : widget.musicSection,
         onBackToVideo: showFtpMusic
             ? () => setState(() => _musicSourceId = null)
             : null,
@@ -708,14 +713,20 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
                                 persist: false,
                               ),
                             ),
-                          if (genres.isNotEmpty)
+                          if (genres.isNotEmpty || settings.genre.isNotEmpty)
                             AppMenuControl<String>(
                               key: const ValueKey('local-library-genre-menu'),
                               value: settings.genre,
                               label: settings.genre.isEmpty
                                   ? '全部类型'
                                   : settings.genre,
-                              values: ['', ...genres],
+                              values: [
+                                '',
+                                ...genres,
+                                if (settings.genre.isNotEmpty &&
+                                    !genres.contains(settings.genre))
+                                  settings.genre,
+                              ],
                               itemLabel: (value) =>
                                   value.isEmpty ? '全部类型' : value,
                               onSelected: (genre) => changeSettings(
@@ -777,6 +788,12 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
                                 ),
                               ),
                             ),
+                          libraryRefinements(
+                            settings,
+                            optionEntries ?? const [],
+                            sources: sourceById,
+                          ),
+                          libraryViewControls(),
                         ],
                       ),
                       bottom: 8,
@@ -885,6 +902,7 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
   }) {
     final search = librarySearchField(title, ready, palette, remote: false);
     return VideoLibraryPageHeader(
+      browse: true,
       title: title,
       subtitle: collection == null
           ? '浏览、筛选和管理当前内容 · $count 项'
@@ -1017,6 +1035,9 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
       sliver: SliverToBoxAdapter(
         child: LibraryStatusPanel(
           key: key,
+          kind: retry == null
+              ? AppFeedbackKind.information
+              : AppFeedbackKind.error,
           palette: palette,
           icon: icon,
           title: title,
@@ -1193,15 +1214,10 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
             padding: EdgeInsets.fromLTRB(32, 8, 32, selectionMode ? 130 : 28),
             sliver: SliverLayoutBuilder(
               builder: (context, constraints) {
-                final columns = ((constraints.crossAxisExtent + 20) / 170)
-                    .floor()
-                    .clamp(1, 100);
                 return SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    crossAxisSpacing: 20,
-                    mainAxisSpacing: 30,
-                    childAspectRatio: 2 / 3,
+                  gridDelegate: libraryGrid(
+                    context,
+                    constraints.crossAxisExtent,
                   ),
                   itemCount: entries.length,
                   itemBuilder: (itemContext, index) {
@@ -1210,6 +1226,8 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
                         sourceById[entry.item.identity.sourceId] ?? source;
                     if (itemSource == null) return const SizedBox.shrink();
                     final card = LocalMediaCard(
+                      libraryEntry: entry,
+                      listView: listView,
                       key: ValueKey(entry.item.identity),
                       source: itemSource,
                       item: entry.item,
@@ -1278,28 +1296,19 @@ class _SourceLibraryPageState extends ConsumerState<SourceLibraryPage>
                         }
                       },
                     );
-                    return Align(
-                      alignment: Alignment.topCenter,
-                      child: AspectRatio(
-                        aspectRatio: entry.item.type == 'music' ? 1 : 2 / 3,
-                        child: itemSource.kind.isRemoteVideoSource
-                            ? EmbyVideoContextMenu(
-                                item: entry.item,
-                                child: card,
-                              )
-                            : itemSource.kind == MediaSourceKind.url
-                            ? UrlVideoContextMenu(
-                                item: entry.item,
-                                currentCollectionId: collectionId,
-                                child: card,
-                              )
-                            : LocalVideoContextMenu(
-                                item: entry.item,
-                                currentCollectionId: collectionId,
-                                child: card,
-                              ),
-                      ),
-                    );
+                    return itemSource.kind.isRemoteVideoSource
+                        ? EmbyVideoContextMenu(item: entry.item, child: card)
+                        : itemSource.kind == MediaSourceKind.url
+                        ? UrlVideoContextMenu(
+                            item: entry.item,
+                            currentCollectionId: collectionId,
+                            child: card,
+                          )
+                        : LocalVideoContextMenu(
+                            item: entry.item,
+                            currentCollectionId: collectionId,
+                            child: card,
+                          );
                   },
                 );
               },

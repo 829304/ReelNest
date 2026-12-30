@@ -27,6 +27,7 @@ class MpvOwnedVideoFilters {
   final Future<void> Function(List<String>) command;
   final Future<String> Function(String) read;
   static const names = {
+    'reelnest-deinterlace': 'lavfi',
     // Tone conversion needs the source HDR metadata before other CPU stages.
     'reelnest-hdr': 'lavfi',
     'reelnest-deband': 'lavfi',

@@ -10,6 +10,7 @@ import '../data/home_search_worker.dart';
 import '../domain/home_music.dart';
 import '../domain/home_search.dart';
 import 'home_search_providers.dart';
+import 'home_source.dart';
 
 final homeRemoteMusicProvider = FutureProvider.autoDispose
     .family<MusicLibrarySnapshot, (String, String)>((ref, key) {
@@ -26,8 +27,11 @@ final homeRemoteMusicProvider = FutureProvider.autoDispose
 /// must not start remote audio imports or send third-party lookup requests.
 final homeMusicIndexProvider = Provider.autoDispose
     .family<HomeMusicIndex, String>((ref, scope) {
-      final sources =
+      var sources =
           ref.watch(sidebarSourcesProvider).value ?? const <MediaSource>[];
+      if (homeMusicScope(sources) != scope) {
+        sources = ref.watch(homeSourcesProvider).value ?? const <MediaSource>[];
+      }
       if (homeMusicScope(sources) != scope) {
         return const HomeMusicIndex(loading: true);
       }

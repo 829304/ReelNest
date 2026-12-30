@@ -57,11 +57,11 @@ class _NetworkPlaybackSession extends PlaybackSession {
     notifyListeners();
   }
 
-  void emitSpeed(int? bytesPerSecond) {
+  void emitSpeed(int? bytesPerSecond, {bool playing = true}) {
     clock = VideoClock(
       position: clock.position,
       duration: const Duration(minutes: 100),
-      playing: true,
+      playing: playing,
       buffering: clock.buffering,
       completed: clock.completed,
       volume: clock.volume,
@@ -236,6 +236,14 @@ void main() {
         );
         expect(find.text('-- KB/s'), findsOneWidget);
 
+        // Opening from another window may never generate a pointer event.
+        await tester.pump(const Duration(milliseconds: 3300));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.byKey(const ValueKey('player-network-speed-hud')),
+          findsNothing,
+        );
+
         final interaction = find.byKey(
           const ValueKey('player-interaction-region'),
         );
@@ -246,8 +254,13 @@ void main() {
         session.emitSpeed(1024 * 1024);
         await tester.pump(const Duration(seconds: 1));
         expect(find.text('1.0 MB/s'), findsOneWidget);
+        final play = find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == '播放/暂停',
+        );
+        final originalPlay = tester.widget<Tooltip>(play);
         session.emitSpeed(2 * 1024 * 1024);
         await tester.pump(const Duration(seconds: 1));
+        expect(tester.widget<Tooltip>(play), same(originalPlay));
         expect(find.text('2.0 MB/s'), findsOneWidget);
         session.emitSpeed(3 * 1024 * 1024);
         await tester.pump(const Duration(seconds: 1));
@@ -269,6 +282,24 @@ void main() {
               .opacity,
           0,
         );
+
+        final layer = find.byKey(const ValueKey('player-controls-layer'));
+        await tester.pumpAndSettle();
+        final hidden = tester.widget<AnimatedOpacity>(layer);
+        session.emitSpeed(5 * 1024 * 1024);
+        expect(
+          tester.binding.hasScheduledFrame,
+          isFalse,
+          reason: '隐藏的控制栏和网速提示不应为速率变化调度新帧。',
+        );
+        await tester.pump();
+        expect(tester.widget<AnimatedOpacity>(layer), same(hidden));
+        session.emitSpeed(5 * 1024 * 1024, playing: false);
+        await tester.pump();
+        expect(tester.widget<AnimatedOpacity>(layer).opacity, 1);
+        session.emitSpeed(5 * 1024 * 1024);
+        await tester.pumpAndSettle();
+        expect(tester.widget<AnimatedOpacity>(layer).opacity, 0);
 
         session.setLoading(true);
         await tester.pump();
@@ -294,7 +325,7 @@ void main() {
           find.byKey(const ValueKey('player-network-speed-hud')),
           findsOneWidget,
         );
-        expect(find.text('4.0 MB/s'), findsOneWidget);
+        expect(find.text('5.0 MB/s'), findsOneWidget);
       } finally {
         await mouse.removePointer();
         await tester.pumpWidget(const SizedBox.shrink());

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
@@ -84,6 +86,7 @@ class VideoPlayerPage extends StatefulWidget {
     required this.setFullscreen,
     this.windowCoordinator,
     this.initialTransient,
+    this.initialVersion,
     this.openExternal,
     super.key,
   });
@@ -93,6 +96,7 @@ class VideoPlayerPage extends StatefulWidget {
   final Future<void> Function(bool) setFullscreen;
   final PlayerWindowCoordinator? windowCoordinator;
   final TransientPlaybackTarget? initialTransient;
+  final String? initialVersion;
   final Future<void> Function()? openExternal;
   @override
   State<VideoPlayerPage> createState() => VideoPlayerPageState();
@@ -101,16 +105,48 @@ class VideoPlayerPage extends StatefulWidget {
 class VideoPlayerPageState extends State<VideoPlayerPage> {
   bool _fullscreen = false;
   bool _controls = true;
+  bool _deferInitialDock = false;
+  final _controlTick = ValueNotifier<int>(0);
+  bool? _lastPlaying;
+
+  // Keep the real clock running for checkpoints, markers and statistics.
+  // Don't schedule a controls frame for position-only changes while hidden.
+  void _onControlClock() {
+    final clock = session.timeline.value;
+    final changed = _lastPlaying != clock.playing;
+    _lastPlaying = clock.playing;
+    // A newly opened window may receive no pointer events at all.
+    if (changed &&
+        clock.playing &&
+        _controls &&
+        !(_hideTimer?.isActive ?? false)) {
+      _show();
+    }
+    final visible = _miniMode
+        ? _controls || !clock.playing
+        : _controlsLayerVisible(clock);
+    if (visible || changed) _controlTick.value++;
+  }
+
   Future<void>? _closeRequest;
   bool get closing => _closeRequest != null;
   bool _hoverControls = false;
   double? _scrub;
   Timer? _hideTimer;
   Timer? _noticeTimer;
-  Timer? _volumeHudTimer;
+  Timer? _feedbackTimer;
   String? _notice;
   PlayerInlineNoticeKind _noticeKind = PlayerInlineNoticeKind.information;
   double? _volumeHud;
+  bool _rateHud = false;
+  bool get _wideFullscreen =>
+      _fullscreen &&
+      !_miniMode &&
+      MediaQuery.sizeOf(context).width >= 860 &&
+      MediaQuery.sizeOf(context).height >= 480;
+  double get _buttonSize => _wideFullscreen ? 38 : 32;
+  double get _playSize => _wideFullscreen ? 52 : 44;
+  double get _transportGap => _wideFullscreen ? 14 : 10;
   bool _popoverActive = false;
   bool _controlsLocked = false;
   bool _showingPlaybackInfo = false;
@@ -118,36 +154,66 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
   bool _maximized = false;
   Offset? _pointerActivityAnchor;
   final PlayerPalette _palette = const PlayerPalette(lightContent: true);
-  final _subtitleButton = GlobalKey();
-  final _audioButton = GlobalKey();
-  final _volumeButton = GlobalKey();
-  final _episodeButton = GlobalKey();
-  final _settingsButton = GlobalKey();
-  final _qualityButton = GlobalKey();
-  final _markerButton = GlobalKey();
+  final _dockAnchor = GlobalKey();
+  final _episodeFocus = FocusNode(debugLabel: 'Player episodes');
   PlaybackSession get session => widget.session;
   bool get _miniMode => widget.windowCoordinator?.miniMode ?? false;
   @override
   void initState() {
     super.initState();
-    session.waitForSurface = _waitForSurface;
-    session.closeRequests.addListener(_onEndClose);
+    // Keep the first macOS window frame free of the cold transport layout.
+    // Do not defer opening the media, keyboard handling or window controls.
+    if (defaultTargetPlatform == TargetPlatform.macOS &&
+        widget.windowCoordinator != null &&
+        session.engine == null &&
+        session.error == null) {
+      _deferInitialDock = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _deferInitialDock = false);
+      });
+    }
+    _bindSession();
     unawaited(
       widget.initialTransient == null
-          ? session.open(widget.identity)
+          ? widget.initialVersion == null
+                ? session.open(widget.identity)
+                : session.openResource(widget.identity, widget.initialVersion)
           : session.openTransient(widget.initialTransient!),
     );
   }
 
+  void _bindSession() {
+    _lastPlaying = session.timeline.value.playing;
+    session.timeline.addListener(_onControlClock);
+    session.waitForSurface = _waitForSurface;
+    session.closeRequests.addListener(_onEndClose);
+  }
+
+  void _unbindSession(PlaybackSession previous) {
+    previous.timeline.removeListener(_onControlClock);
+    previous.closeRequests.removeListener(_onEndClose);
+    if (previous.waitForSurface == _waitForSurface) {
+      previous.waitForSurface = null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(VideoPlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != session) {
+      _unbindSession(oldWidget.session);
+      _bindSession();
+    }
+  }
+
   @override
   void dispose() {
+    _unbindSession(session);
+    _controlTick.dispose();
+    _episodeFocus.dispose();
     _hideTimer?.cancel();
     _noticeTimer?.cancel();
-    _volumeHudTimer?.cancel();
-    if (session.waitForSurface == _waitForSurface) {
-      session.waitForSurface = null;
-    }
-    session.closeRequests.removeListener(_onEndClose);
+    _feedbackTimer?.cancel();
     super.dispose();
   }
 
@@ -198,23 +264,55 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
       !session.loading &&
       session.error == null;
 
-  Future<void> _panel(PlayerPanel panel, GlobalKey key) async {
-    final box = key.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null) return;
+  Future<void> _panel(PlayerPanel panel) async {
+    if (_popoverActive || closing) return;
+    final restoreEpisodeFocus =
+        panel == PlayerPanel.episodes && _episodeFocus.hasFocus;
+    Rect? measureAnchor() {
+      // The same action can move between a Row and a Wrap. Resolve the
+      // current anchor on demand instead of reparenting its semantics subtree.
+      final root = _dockAnchor.currentContext;
+      if (root == null) return null;
+      Element? anchor;
+      void visit(Element element) {
+        if (anchor != null) return;
+        if (element.widget.key == ValueKey(panel)) {
+          anchor = element;
+        } else {
+          element.visitChildren(visit);
+        }
+      }
+
+      root.visitChildElements(visit);
+      final box = anchor?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) return null;
+      final dock = root.findRenderObject() as RenderBox?;
+      final origin = box.localToGlobal(Offset.zero);
+      final top = dock?.localToGlobal(Offset.zero).dy ?? origin.dy;
+      if (!origin.dx.isFinite || !top.isFinite) return null;
+      return Offset(origin.dx, top) & box.size;
+    }
+
+    final anchor = measureAnchor();
+    if (anchor == null) return;
     setState(() {
       _popoverActive = true;
       _activePanel = panel;
     });
     _show();
     if (panel == PlayerPanel.episodes) {
+      _hoverControls = false;
       unawaited(session.refreshQueue());
-    } else if (panel != PlayerPanel.settings && panel != PlayerPanel.quality) {
+    } else if (panel != PlayerPanel.settings &&
+        panel != PlayerPanel.quality &&
+        panel != PlayerPanel.speed) {
       unawaited(session.refreshTracks());
     }
     try {
       await showPlayerPanel(
         context,
-        anchor: box.localToGlobal(Offset.zero) & box.size,
+        anchor: anchor,
+        measureAnchor: panel == PlayerPanel.episodes ? null : measureAnchor,
         panel: panel,
         session: session,
         palette: _palette,
@@ -226,6 +324,18 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
           _activePanel = null;
         });
         _show();
+        if (restoreEpisodeFocus) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                !closing &&
+                !_popoverActive &&
+                ModalRoute.isCurrentOf(context) == true &&
+                _episodeFocus.context != null &&
+                _episodeFocus.canRequestFocus) {
+              _episodeFocus.requestFocus();
+            }
+          });
+        }
       } else {
         _popoverActive = false;
         _activePanel = null;
@@ -253,12 +363,21 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
     });
   }
 
-  void _showVolumeHud(double volume) {
+  void _showVolumeHud(double volume) => _showFeedback(volume: volume);
+
+  void _showFeedback({double? volume}) {
     if (!mounted) return;
-    _volumeHudTimer?.cancel();
-    setState(() => _volumeHud = volume.clamp(0, 100).toDouble());
-    _volumeHudTimer = Timer(const Duration(milliseconds: 950), () {
-      if (mounted) setState(() => _volumeHud = null);
+    _feedbackTimer?.cancel();
+    setState(() {
+      _volumeHud = volume?.clamp(0, 100).toDouble();
+      _rateHud = volume == null;
+    });
+    _feedbackTimer = Timer(const Duration(milliseconds: 950), () {
+      if (!mounted) return;
+      setState(() {
+        _volumeHud = null;
+        _rateHud = false;
+      });
     });
   }
 
@@ -320,6 +439,15 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
       case VideoShortcutAction.mute:
         await session.performKeyboardAction(action);
         if (mounted) _showVolumeHud(session.clock.volume);
+      case VideoShortcutAction.speedDown:
+      case VideoShortcutAction.speedUp:
+      case VideoShortcutAction.resetSpeed:
+        await session.performKeyboardAction(action);
+        if (!mounted) return;
+        if (session.controlError == null && session.engine != null) {
+          _showFeedback();
+        }
+        _show();
       case VideoShortcutAction.toggleFullscreen:
         await _full();
       case VideoShortcutAction.toggleControlsLock:
@@ -470,34 +598,53 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
     }
   }
 
+  // Before a surface exists, disabled actions only need their glyph. Keep
+  // tooltip, semantics and dimensions, without allocating input animations.
+  Widget _dockAction({
+    required bool glyphOnly,
+    required Widget icon,
+    required Widget Function(Widget) button,
+  }) {
+    if (glyphOnly && session.engine == null && session.error == null) {
+      return Semantics(
+        button: true,
+        enabled: false,
+        child: Center(child: icon),
+      );
+    }
+    return button(icon);
+  }
+
   Widget _panelButton(
     String label,
     PlayerSymbol symbol,
     PlayerPanel panel,
-    GlobalKey key,
     bool enabled,
   ) => Semantics(
     container: true,
     child: Tooltip(
       message: label,
       child: SizedBox(
-        key: key,
-        width: 32,
-        height: 32,
-        child: _PlayerDockActionSurface(
-          enabled: enabled,
-          selected: _activePanel == panel,
-          child: IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-            splashRadius: 16,
-            onPressed: enabled ? () => unawaited(_panel(panel, key)) : null,
-            icon: PlayerSymbolIcon(
-              symbol,
-              color: enabled
-                  ? const Color(0xEBFFFFFF)
-                  : const Color(0x61FFFFFF),
-              size: 16,
+        key: ValueKey(panel),
+        width: _buttonSize,
+        height: _buttonSize,
+        child: _dockAction(
+          glyphOnly: !enabled && _activePanel != panel,
+          icon: PlayerSymbolIcon(
+            symbol,
+            color: enabled ? const Color(0xEBFFFFFF) : const Color(0x61FFFFFF),
+            size: _wideFullscreen ? 21 : 18,
+          ),
+          button: (glyph) => _PlayerDockActionSurface(
+            enabled: enabled,
+            selected: _activePanel == panel,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              splashRadius: 16,
+              focusNode: panel == PlayerPanel.episodes ? _episodeFocus : null,
+              onPressed: enabled ? () => unawaited(_panel(panel)) : null,
+              icon: glyph,
             ),
           ),
         ),
@@ -662,24 +809,30 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
       message: label,
       child: SizedBox(
         key: key,
-        width: emphasized ? 34 : 32,
-        height: emphasized ? 34 : 32,
-        child: _PlayerDockActionSurface(
-          enabled: action != null,
-          emphasized: emphasized,
-          child: IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-            splashRadius: emphasized ? 17 : 16,
-            onPressed: action,
-            icon: Icon(
-              icon,
-              size: emphasized ? 18 : 17,
-              color: action == null
-                  ? const Color(0x61FFFFFF)
-                  : emphasized
-                  ? const Color(0xE6101216)
-                  : const Color(0xEBFFFFFF),
+        width: emphasized ? _playSize : _buttonSize,
+        height: emphasized ? _playSize : _buttonSize,
+        child: _dockAction(
+          glyphOnly: action == null && !emphasized,
+          icon: Icon(
+            icon,
+            size: emphasized
+                ? (_wideFullscreen ? 32 : 28)
+                : (_wideFullscreen ? 24 : 21),
+            color: action == null
+                ? const Color(0x61FFFFFF)
+                : emphasized
+                ? const Color(0xFF271A09)
+                : const Color(0xEBFFFFFF),
+          ),
+          button: (glyph) => _PlayerDockActionSurface(
+            enabled: action != null,
+            emphasized: emphasized,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              splashRadius: emphasized ? 17 : 16,
+              onPressed: action,
+              icon: glyph,
             ),
           ),
         ),
@@ -700,28 +853,58 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                 alignment: Alignment.centerLeft,
                 child: Padding(
                   padding: EdgeInsets.only(left: customButtons ? 20 : 72),
-                  child: Text(
-                    session.item?.cardTitle ?? 'ReelNest',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xF2FFFFFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: .1,
-                      shadows: [
-                        Shadow(
-                          color: Color(0xB3000000),
-                          blurRadius: 9,
-                          offset: Offset(0, 2),
+                  child: Row(
+                    spacing: 10,
+                    children: [
+                      Container(
+                        width: 3,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: playerAccent,
+                          borderRadius: BorderRadius.circular(2),
                         ),
-                      ],
-                    ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          session.item?.cardTitle ?? 'ReelNest',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            shadows: session.engine == null
+                                ? null
+                                : const [
+                                    Shadow(
+                                      color: Colors.black87,
+                                      blurRadius: 10,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
+          if (session.item != null && !_controlsLocked)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.black38,
+                border: Border.all(color: Colors.white24),
+              ),
+              child: _dockIcon(
+                '播放信息',
+                Icons.info_outline_rounded,
+                _showPlaybackInfo,
+              ),
+            ),
+          const SizedBox(width: 12),
           if (customButtons) ...[
             _icon(
               '最小化',
@@ -815,151 +998,161 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
       child: Semantics(
         key: const ValueKey('player-loading-overlay'),
         liveRegion: true,
+        excludeSemantics: true,
         label: '正在打开视频，正在准备播放画面',
-        child: const Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox.square(
-              dimension: 42,
-              child: CircularProgressIndicator(
-                strokeWidth: 3,
-                color: Colors.white,
-                backgroundColor: Color(0x33FFFFFF),
-              ),
-            ),
-            SizedBox(height: 14),
-            Text(
-              '正在打开视频',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                shadows: [
-                  Shadow(
-                    color: Color(0xD9000000),
-                    blurRadius: 12,
-                    offset: Offset(0, 2),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: 5),
-            Text(
-              '正在准备播放画面…',
-              style: TextStyle(
-                color: Color(0xB8FFFFFF),
-                fontSize: 11.5,
-                shadows: [
-                  Shadow(
-                    color: Color(0xE6000000),
-                    blurRadius: 10,
-                    offset: Offset(0, 1),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-
-  Widget _errorOverlay(String message) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Semantics(
-        key: const ValueKey('player-error-overlay'),
-        liveRegion: true,
-        label: '内置播放器无法播放，$message',
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.play_disabled_rounded,
-                size: 42,
-                color: Colors.white.withValues(alpha: .78),
-                shadows: const [
-                  Shadow(
-                    color: Color(0xD9000000),
-                    blurRadius: 14,
-                    offset: Offset(0, 2),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                '内置播放器无法播放',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  shadows: [
-                    Shadow(
-                      color: Color(0xE6000000),
-                      blurRadius: 12,
-                      offset: Offset(0, 2),
+        child: PlayerPanelSurface(
+          palette: _palette,
+          radius: 20,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 14,
+              children: [
+                // Keep spinner ticks from repainting the panel and its text.
+                RepaintBoundary(
+                  child: SizedBox.square(
+                    dimension: 26,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: _palette.accent,
+                      backgroundColor: _palette.trackBase,
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: .70),
-                  fontSize: 12.5,
-                  height: 1.4,
-                  shadows: const [
-                    Shadow(
-                      color: Color(0xE6000000),
-                      blurRadius: 10,
-                      offset: Offset(0, 1),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.tonalIcon(
-                key: ValueKey(
-                  widget.openExternal == null
-                      ? 'retry-built-in-playback'
-                      : 'open-error-with-system-player',
-                ),
-                onPressed: () => unawaited(
-                  widget.openExternal == null
-                      ? session.open(session.item?.identity ?? widget.identity)
-                      : openExternalPlayer(),
-                ),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(92, 32),
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  backgroundColor: Colors.white.withValues(alpha: .17),
-                  foregroundColor: Colors.white,
-                  shape: const StadiumBorder(),
-                  side: BorderSide(
-                    color: Colors.white.withValues(alpha: .15),
-                    width: .8,
                   ),
                 ),
-                icon: Icon(
-                  widget.openExternal == null
-                      ? Icons.refresh_rounded
-                      : Icons.open_in_new_rounded,
-                  size: 17,
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '正在打开视频',
+                        style: TextStyle(
+                          color: _palette.primary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (!_miniMode)
+                        Text(
+                          '正在准备播放画面…',
+                          style: TextStyle(
+                            color: _palette.secondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                label: Text(widget.openExternal == null ? '重试' : '用外部播放器打开'),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     ),
   );
+
+  Widget _errorOverlay(String message) {
+    final size = MediaQuery.sizeOf(context);
+    final compact = _miniMode || size.height < 440;
+    final external = widget.openExternal != null;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        _miniMode ? 4 : 48,
+        16,
+        _miniMode ? 62 : (size.height * .3).clamp(80.0, 174.0),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: PlayerPanelSurface(
+            palette: _palette,
+            child: Semantics(
+              key: const ValueKey('player-error-overlay'),
+              liveRegion: true,
+              child: SingleChildScrollView(
+                primary: false,
+                padding: EdgeInsets.all(compact ? 10 : 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: compact ? 6 : 12,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: 8,
+                      children: [
+                        Icon(
+                          Icons.play_disabled_rounded,
+                          size: 22,
+                          color: _palette.accent,
+                        ),
+                        Flexible(
+                          child: Text(
+                            '内置播放器无法播放',
+                            style: TextStyle(
+                              color: _palette.primary,
+                              fontWeight: FontWeight.w600,
+                              fontSize: compact ? 14 : 17,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: compact ? 54 : 112,
+                      ),
+                      child: SingleChildScrollView(
+                        primary: false,
+                        child: Text(
+                          message,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: _palette.secondary,
+                            fontSize: 13,
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      key: ValueKey(
+                        external
+                            ? 'open-error-with-system-player'
+                            : 'retry-built-in-playback',
+                      ),
+                      onPressed: () => unawaited(
+                        external
+                            ? openExternalPlayer()
+                            : session.open(
+                                session.item?.identity ?? widget.identity,
+                              ),
+                      ),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(92, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        backgroundColor: _palette.accent,
+                        foregroundColor: Colors.black,
+                        shape: const StadiumBorder(),
+                      ),
+                      icon: Icon(
+                        external
+                            ? Icons.open_in_new_rounded
+                            : Icons.refresh_rounded,
+                        size: 17,
+                      ),
+                      label: Text(external ? '用外部播放器打开' : '重试'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _noticeOverlay() => Align(
     alignment: Alignment.topCenter,
@@ -1038,85 +1231,110 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
     ),
   );
 
-  Widget _volumeHudOverlay() => Align(
-    alignment: Alignment.bottomCenter,
-    child: IgnorePointer(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 94),
+  Widget _feedbackOverlay() {
+    final volume = _volumeHud;
+    return Center(
+      child: IgnorePointer(
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 160),
           reverseDuration: const Duration(milliseconds: 180),
-          child: _volumeHud == null
+          child: _rateHud
+              ? ValueListenableBuilder<double>(
+                  key: const ValueKey('player-rate-hud'),
+                  valueListenable: session.playbackRate,
+                  builder: (_, rate, _) => _feedbackPill(
+                    '播放倍速',
+                    Icons.speed_rounded,
+                    formatPlayerRate(rate),
+                  ),
+                )
+              : volume == null
               ? const SizedBox.shrink(key: ValueKey('player-volume-hud-empty'))
-              : Semantics(
+              : KeyedSubtree(
                   key: const ValueKey('player-volume-hud'),
-                  liveRegion: true,
-                  label: '音量 ${_volumeHud!.round()}%',
-                  child: PlayerPanelSurface(
-                    palette: _palette,
-                    radius: 18,
-                    liveMaterial: true,
-                    shadowRadius: 12,
-                    shadowOffset: const Offset(0, 5),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 14,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 8,
-                        children: [
-                          Icon(
-                            _volumeHud == 0
-                                ? Icons.volume_off_rounded
-                                : Icons.volume_up_rounded,
-                            size: 18,
-                            color: _palette.primary,
-                          ),
-                          SizedBox(
-                            width: 128,
-                            height: 6,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: _palette.trackBase,
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: FractionallySizedBox(
-                                  widthFactor: _volumeHud! / 100,
-                                  heightFactor: 1,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: _palette.trackProgress,
-                                      borderRadius: BorderRadius.circular(3),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${_volumeHud!.round()}%',
-                            style: TextStyle(
-                              color: _palette.secondary,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: _feedbackPill(
+                    '音量',
+                    volume == 0
+                        ? Icons.volume_off_rounded
+                        : volume < 50
+                        ? Icons.volume_down_rounded
+                        : Icons.volume_up_rounded,
+                    '${volume.round()}%',
+                    progress: volume / 100,
                   ),
                 ),
         ),
       ),
+    );
+  }
+
+  Widget _feedbackPill(
+    String label,
+    IconData icon,
+    String text, {
+    double? progress,
+  }) => Semantics(
+    liveRegion: true,
+    excludeSemantics: true,
+    label: '$label $text',
+    child: PlayerPanelSurface(
+      palette: _palette,
+      radius: 24,
+      liveMaterial: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 10,
+          children: [
+            Icon(icon, size: 20, color: _palette.accent),
+            if (progress != null)
+              SizedBox(
+                width: _miniMode ? 72 : 116,
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 5,
+                  color: _palette.accent,
+                  backgroundColor: _palette.trackBase,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              )
+            else
+              Text(
+                label,
+                style: TextStyle(color: _palette.secondary, fontSize: 13),
+              ),
+            SizedBox(
+              width: 52,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    color: _palette.primary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     ),
   );
+
+  static final _lockBlur = ImageFilter.blur(sigmaX: 22, sigmaY: 22);
+  static final _lockShadows = [
+    BoxShadow(
+      color: Colors.black.withValues(alpha: .34),
+      blurRadius: 16,
+      spreadRadius: -4,
+      offset: const Offset(0, 6),
+    ),
+  ];
 
   Widget _controlsLockOverlay() => Align(
     alignment: Alignment.centerRight,
@@ -1138,18 +1356,12 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: .34),
-                      blurRadius: 16,
-                      spreadRadius: -4,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
+                  boxShadow: session.engine == null ? null : _lockShadows,
                 ),
                 child: ClipOval(
                   child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    enabled: session.engine != null,
+                    filter: _lockBlur,
                     child: DecoratedBox(
                       decoration: const BoxDecoration(
                         shape: BoxShape.circle,
@@ -1191,7 +1403,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                                 key: ValueKey(_controlsLocked),
                                 size: 19,
                                 color: _controlsLocked
-                                    ? const Color(0xE6101216)
+                                    ? const Color(0xFFFFFFFF)
                                     : const Color(0xEBFFFFFF),
                               ),
                             ),
@@ -1211,50 +1423,91 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
 
   Widget _miniModeOverlay(VideoClock value) {
     final visible = _controls || !value.playing;
+    final total = value.duration.inMilliseconds;
+    final elapsed = value.position.inMilliseconds;
+    final showTime = total > 0 && !session.loading && session.error == null;
     return AnimatedOpacity(
       key: const ValueKey('player-mini-mode-controls'),
       duration: const Duration(milliseconds: 160),
       opacity: visible ? 1 : 0,
-      child: IgnorePointer(
-        ignoring: !visible,
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: PlayerPanelSurface(
-              palette: _palette,
-              radius: 18,
-              shadowRadius: 14,
-              shadowOffset: const Offset(0, 6),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 4,
-                  children: [
-                    _icon(
-                      value.playing ? '暂停' : '播放',
-                      value.playing
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      () => unawaited(session.toggle()),
-                      width: 34,
-                      emphasized: true,
-                    ),
-                    _icon(
-                      '还原窗口',
-                      Icons.open_in_full_rounded,
-                      () => unawaited(_toggleMiniMode()),
-                      width: 32,
-                    ),
-                    _icon(
-                      '关闭播放器',
-                      Icons.close_rounded,
-                      () => unawaited(requestClose()),
-                      width: 32,
-                      danger: true,
-                    ),
-                  ],
+      child: ExcludeFocus(
+        excluding: !visible,
+        child: IgnorePointer(
+          ignoring: !visible,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: PlayerPanelSurface(
+                palette: _palette,
+                radius: 22,
+                liveMaterial: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 5,
+                    children: [
+                      _icon(
+                        value.playing ? '暂停' : '播放',
+                        value.playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        () => unawaited(session.toggle()),
+                        width: 34,
+                        emphasized: true,
+                      ),
+                      if (showTime)
+                        Flexible(
+                          child: SizedBox(
+                            width: 108,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 4,
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    '${formatVideoTime(value.position)} / ${formatVideoTime(value.duration)}',
+                                    style: TextStyle(
+                                      color: _palette.primary,
+                                      fontSize: 11,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                LinearProgressIndicator(
+                                  key: const ValueKey('player-mini-progress'),
+                                  value: (elapsed / total).clamp(0.0, 1.0),
+                                  minHeight: 3,
+                                  color: _palette.accent,
+                                  backgroundColor: _palette.trackBase,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      _icon(
+                        '还原窗口',
+                        Icons.open_in_full_rounded,
+                        () => unawaited(_toggleMiniMode()),
+                        width: 32,
+                      ),
+                      _icon(
+                        '关闭播放器',
+                        Icons.close_rounded,
+                        () => unawaited(requestClose()),
+                        width: 32,
+                        danger: true,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1343,63 +1596,62 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                         ),
                       ),
                     ),
-                  ValueListenableBuilder<VideoClock>(
-                    valueListenable: session.timeline,
-                    builder: (context, value, _) => PlayerNetworkSpeedHud(
-                      visible: _showNetworkSpeed(value),
-                      bytesPerSecond: session.loading || session.error != null
-                          ? null
-                          : value.networkBytesPerSecond,
-                    ),
+                  ListenableBuilder(
+                    listenable: _controlTick,
+                    builder: (context, _) {
+                      final value = session.timeline.value;
+                      if (!_showNetworkSpeed(value)) {
+                        return const PlayerNetworkSpeedHud(
+                          visible: false,
+                          bytesPerSecond: null,
+                        );
+                      }
+                      return PlayerNetworkSpeedHud(
+                        visible: true,
+                        bytesPerSecond: session.loading || session.error != null
+                            ? null
+                            : value.networkBytesPerSecond,
+                      );
+                    },
                   ),
                   _noticeOverlay(),
-                  _volumeHudOverlay(),
-                  if (!_miniMode) _controlsLockOverlay(),
-                  if (!_miniMode)
+                  _feedbackOverlay(),
+                  if (!_miniMode && _activePanel != PlayerPanel.episodes)
+                    _controlsLockOverlay(),
+                  if (!_miniMode && _activePanel != PlayerPanel.episodes)
                     Align(
                       alignment: Alignment.bottomCenter,
                       child: Padding(
-                        padding: const EdgeInsets.only(bottom: 114),
-                        child: PlayerMarkerSkipPrompt(
-                          session: session,
-                          palette: _palette,
+                        padding: EdgeInsets.fromLTRB(
+                          18,
+                          8,
+                          18,
+                          (MediaQuery.sizeOf(context).height * .06).clamp(
+                            12.0,
+                            56.0,
+                          ),
                         ),
-                      ),
-                    ),
-                  if (!_miniMode)
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: ValueListenableBuilder<VideoClock>(
-                          valueListenable: session.timeline,
-                          builder: (context, value, _) =>
-                              ValueListenableBuilder<PlaybackTimelineState>(
-                                valueListenable: session.precision,
-                                builder: (context, precision, _) =>
-                                    AnimatedOpacity(
-                                      key: const ValueKey(
-                                        'player-controls-layer',
-                                      ),
-                                      duration: const Duration(
-                                        milliseconds: 160,
-                                      ),
-                                      opacity: _controlsLayerVisible(value)
-                                          ? 1
-                                          : 0,
-                                      child: IgnorePointer(
-                                        ignoring: !_controlsLayerVisible(value),
-                                        child: _bar(value, precision),
-                                      ),
-                                    ),
-                              ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 14,
+                          children: [
+                            PlayerMarkerSkipPrompt(
+                              session: session,
+                              palette: _palette,
+                            ),
+                            if (!_deferInitialDock ||
+                                session.engine != null ||
+                                session.error != null)
+                              _timelineControls(),
+                          ],
                         ),
                       ),
                     ),
                   if (_miniMode)
-                    ValueListenableBuilder<VideoClock>(
-                      valueListenable: session.timeline,
-                      builder: (context, value, _) => _miniModeOverlay(value),
+                    ListenableBuilder(
+                      listenable: _controlTick,
+                      builder: (context, _) =>
+                          _miniModeOverlay(session.timeline.value),
                     ),
                   if (!_miniMode &&
                       _showingPlaybackInfo &&
@@ -1418,25 +1670,264 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
     ),
   );
 
-  Widget _bar(VideoClock value, PlaybackTimelineState precision) {
-    final windowWidth = MediaQuery.sizeOf(context).width;
-    final compact = windowWidth < 760;
-    final narrowPortrait = windowWidth < 520;
-    final leadingWidth = narrowPortrait
-        ? 69.0
-        : compact
-        ? 180.0
-        : 216.0;
-    final trailingWidth = narrowPortrait
-        ? widget.windowCoordinator == null
-              ? 69.0
-              : 106.0
-        : widget.windowCoordinator == null
-        ? 106.0
-        : 143.0;
-    final transportReady =
-        !session.loading && session.error == null && session.engine != null;
-    final canSeek = transportReady && value.duration > Duration.zero;
+  // No video pixels exist to blur until the engine is attached.
+  static final _dockShadow = BoxDecoration(
+    borderRadius: BorderRadius.circular(27),
+    boxShadow: [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: .44),
+        blurRadius: 24,
+        spreadRadius: -7,
+        offset: const Offset(0, 10),
+      ),
+      BoxShadow(
+        color: Colors.black.withValues(alpha: .22),
+        blurRadius: 8,
+        offset: const Offset(0, 3),
+      ),
+    ],
+  );
+  static const _dockRadius = BorderRadius.all(Radius.circular(27));
+  static final _dockBlur = ImageFilter.blur(sigmaX: 30, sigmaY: 30);
+  static const _dockFill = DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        colors: [Color(0xDA302B27), Color(0xEA151210)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      borderRadius: _dockRadius,
+    ),
+  );
+
+  Widget _timelineControls() {
+    // Only reuse within this parent build. A pause, reveal or change of
+    // session/layout rebuilds from the latest clock and precision values.
+    Widget? hidden;
+    Widget? transport;
+    ({bool playing, bool muted, bool seek, bool markers, bool ready})? last;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([_controlTick, session.precision]),
+      builder: (context, _) {
+        final value = session.timeline.value;
+        final visible = _controlsLayerVisible(value);
+        if (!visible && hidden != null) return hidden!;
+        final precision = session.precision.value;
+        final ready =
+            !session.loading && session.error == null && session.engine != null;
+        final state = (
+          playing: value.playing,
+          muted: value.volume == 0,
+          seek: ready && value.duration > Duration.zero,
+          markers: precision.identity != null,
+          ready: ready,
+        );
+        // Seeking and speed changes have their own listeners. Keep the button
+        // subtree stable across position ticks, never across parent builds.
+        if (state != last) {
+          transport = _transport(value, ready, state.seek, precision);
+          last = state;
+        }
+        final layer = AnimatedOpacity(
+          key: const ValueKey('player-controls-layer'),
+          duration: const Duration(milliseconds: 160),
+          opacity: visible ? 1 : 0,
+          child: IgnorePointer(
+            ignoring: !visible,
+            child: ExcludeFocus(
+              excluding: !visible,
+              child: _bar(value, precision, state.seek, transport!),
+            ),
+          ),
+        );
+        hidden = visible ? null : layer;
+        return layer;
+      },
+    );
+  }
+
+  Widget _transport(
+    VideoClock value,
+    bool ready,
+    bool canSeek,
+    PlaybackTimelineState precision,
+  ) {
+    final leading = <Widget>[
+      _panelButton(
+        '音量',
+        value.volume == 0 ? PlayerSymbol.muted : PlayerSymbol.speaker,
+        PlayerPanel.volume,
+        ready,
+      ),
+      SizedBox(
+        key: const ValueKey(PlayerPanel.speed),
+        width: 50,
+        height: _buttonSize,
+        child: _PlayerDockActionSurface(
+          enabled: ready,
+          selected: _activePanel == PlayerPanel.speed,
+          child: TextButton(
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              foregroundColor: _palette.primary,
+            ),
+            onPressed: ready
+                ? () => unawaited(_panel(PlayerPanel.speed))
+                : null,
+            child: Tooltip(
+              message: '播放倍速',
+              child: ValueListenableBuilder<double>(
+                valueListenable: session.playbackRate,
+                builder: (_, rate, _) => FittedBox(
+                  child: Text(
+                    formatPlayerRate(rate),
+                    style: TextStyle(
+                      color: rate == 1 ? _palette.primary : _palette.accent,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      _panelButton(
+        '章节与播放标记',
+        PlayerSymbol.bookmark,
+        PlayerPanel.markers,
+        canSeek && precision.identity != null,
+      ),
+      _panelButton('播放器设置', PlayerSymbol.settings, PlayerPanel.settings, ready),
+      if (widget.windowCoordinator != null)
+        _dockIcon(
+          '迷你悬浮窗',
+          Icons.picture_in_picture_alt_rounded,
+          () => unawaited(_toggleMiniMode()),
+          key: const ValueKey('player-mini-mode-dock'),
+        ),
+    ];
+    final transport = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: _transportGap,
+      children: [
+        _dockIcon(
+          '上一集',
+          Icons.skip_previous,
+          ready ? () => unawaited(session.adjacent(-1)) : null,
+        ),
+        _dockIcon(
+          '后退 10 秒',
+          Icons.replay_10_rounded,
+          canSeek
+              ? () => _handleKeyboardAction(VideoShortcutAction.seekBackwardTen)
+              : null,
+        ),
+        _dockIcon(
+          '播放/暂停',
+          value.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          ready ? () => unawaited(session.toggle()) : null,
+          emphasized: true,
+        ),
+        _dockIcon(
+          '前进 10 秒',
+          Icons.forward_10_rounded,
+          canSeek
+              ? () => _handleKeyboardAction(VideoShortcutAction.seekForwardTen)
+              : null,
+        ),
+        _dockIcon(
+          '下一集',
+          Icons.skip_next,
+          ready ? () => unawaited(session.adjacent(1)) : null,
+        ),
+      ],
+    );
+    final trailing = <Widget>[
+      if (session.qualityOptions.length > 1)
+        _panelButton('画质', PlayerSymbol.quality, PlayerPanel.quality, ready),
+      _panelButton('字幕', PlayerSymbol.subtitle, PlayerPanel.subtitles, ready),
+      _panelButton('音轨', PlayerSymbol.audio, PlayerPanel.audio, ready),
+      if (session.queue.directoryItems.length > 1)
+        _panelButton(
+          '剧集列表',
+          PlayerSymbol.episodes,
+          PlayerPanel.episodes,
+          ready,
+        ),
+      _dockIcon(
+        _fullscreen ? '退出全屏' : '全屏',
+        _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+        () => unawaited(_full()),
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        // Both groups get the same space to keep Play at the window centre.
+        double groupWidth(int count) =>
+            count * _buttonSize + (count - 1) * 4 + 10;
+        final left = groupWidth(leading.length) + (50 - _buttonSize);
+        final right = groupWidth(trailing.length);
+        final centre = 4 * _buttonSize + _playSize + 4 * _transportGap;
+        if (constraints.maxWidth <
+            centre + 2 * ((left > right ? left : right) + 6)) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              transport,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 5,
+                runSpacing: 4,
+                children: [...leading, ...trailing],
+              ),
+            ],
+          );
+        }
+        Widget group(List<Widget> controls, String key, Alignment alignment) =>
+            Expanded(
+              child: Align(
+                alignment: alignment,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .065),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: .06),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Row(
+                      key: ValueKey(key),
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: controls,
+                    ),
+                  ),
+                ),
+              ),
+            );
+        return Row(
+          children: [
+            group(leading, 'player-leading-actions', Alignment.centerLeft),
+            transport,
+            group(trailing, 'player-trailing-actions', Alignment.centerRight),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _bar(
+    VideoClock value,
+    PlaybackTimelineState precision,
+    bool canSeek,
+    Widget transport,
+  ) {
     final duration = value.duration.inMilliseconds.toDouble();
     final position = (_scrub ?? value.position.inMilliseconds.toDouble()).clamp(
       0.0,
@@ -1453,63 +1944,67 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
       },
       child: ConstrainedBox(
         key: const ValueKey('player-control-dock'),
-        constraints: const BoxConstraints(maxWidth: 720),
+        constraints: const BoxConstraints(maxWidth: 990),
         child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: .44),
-                blurRadius: 24,
-                spreadRadius: -7,
-                offset: const Offset(0, 10),
-              ),
-              BoxShadow(
-                color: Colors.black.withValues(alpha: .22),
-                blurRadius: 8,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
+          key: _dockAnchor,
+          decoration: session.engine == null
+              ? const BoxDecoration()
+              : _dockShadow,
           child: CustomPaint(
             foregroundPainter: PlayerGradientBorderPainter(
               start: Colors.white.withValues(alpha: .22),
               end: Colors.white.withValues(alpha: .055),
-              radius: 16,
+              radius: 27,
             ),
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xD91D2026), Color(0xED0C0E12)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                  child: session.engine == null
+                      ? _dockFill
+                      : ClipRRect(
+                          borderRadius: _dockRadius,
+                          child: BackdropFilter(
+                            filter: _dockBlur,
+                            child: _dockFill,
                           ),
-                          borderRadius: BorderRadius.circular(16),
                         ),
-                      ),
-                    ),
-                  ),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
-                    vertical: 6,
+                    vertical: 12,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (value.buffering && !session.loading)
-                        const Text(
-                          '正在缓冲…',
-                          style: TextStyle(color: Colors.white, fontSize: 11),
+                      if (value.buffering &&
+                          !session.loading &&
+                          session.error == null)
+                        Semantics(
+                          liveRegion: true,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 7,
+                            children: [
+                              ExcludeSemantics(
+                                child: SizedBox.square(
+                                  dimension: 11,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.5,
+                                    color: _palette.accent,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '正在缓冲…',
+                                style: TextStyle(
+                                  color: _palette.primary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       if (session.saveError != null)
                         Text(
@@ -1556,15 +2051,15 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                         child: Row(
                           children: [
                             SizedBox(
-                              width: 42,
+                              width: 54,
                               child: Text(
                                 formatVideoTime(
                                   Duration(milliseconds: position.toInt()),
                                 ),
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
-                                  color: Colors.white.withValues(alpha: .64),
-                                  fontSize: 10.5,
+                                  color: Colors.white.withValues(alpha: .84),
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w500,
                                   fontFeatures: const [
                                     FontFeature.tabularFigures(),
@@ -1576,25 +2071,26 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                             Expanded(
                               child: SliderTheme(
                                 data: SliderTheme.of(context).copyWith(
-                                  trackHeight: 3,
-                                  activeTrackColor: const Color(0xEBFFFFFF),
+                                  trackHeight: 5,
+                                  activeTrackColor: playerAccent,
                                   inactiveTrackColor: Colors.white.withValues(
                                     alpha: .17,
                                   ),
-                                  thumbColor: Colors.white,
+                                  thumbColor: playerAccent,
                                   thumbShape: const RoundSliderThumbShape(
-                                    enabledThumbRadius: 4,
+                                    enabledThumbRadius: 6,
                                     elevation: 1,
                                     pressedElevation: 3,
                                   ),
                                   overlayShape: const RoundSliderOverlayShape(
                                     overlayRadius: 12,
                                   ),
-                                  overlayColor: Colors.white.withValues(
+                                  overlayColor: playerAccent.withValues(
                                     alpha: .12,
                                   ),
                                 ),
                                 child: PlayerTimelineScrubber(
+                                  key: ValueKey(session.item?.identity),
                                   duration: value.duration,
                                   position: position,
                                   enabled: canSeek,
@@ -1640,7 +2136,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                             ),
                             const SizedBox(width: 7),
                             SizedBox(
-                              width: 50,
+                              width: 60,
                               child: Tooltip(
                                 message: '点击切换剩余 / 总时长',
                                 child: TextButton(
@@ -1653,7 +2149,7 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                                     tapTargetSize:
                                         MaterialTapTargetSize.shrinkWrap,
                                     foregroundColor: Colors.white.withValues(
-                                      alpha: .64,
+                                      alpha: .84,
                                     ),
                                   ),
                                   onPressed: canSeek
@@ -1673,9 +2169,9 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                                     maxLines: 1,
                                     style: TextStyle(
                                       color: Colors.white.withValues(
-                                        alpha: .64,
+                                        alpha: .84,
                                       ),
-                                      fontSize: 10.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w500,
                                       fontFeatures: const [
                                         FontFeature.tabularFigures(),
@@ -1688,209 +2184,8 @@ class VideoPlayerPageState extends State<VideoPlayerPage> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      SizedBox(
-                        height: 34,
-                        child: Stack(
-                          children: [
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: SizedBox(
-                                key: const ValueKey('player-leading-actions'),
-                                width: leadingWidth,
-                                child: Row(
-                                  children: [
-                                    if (!narrowPortrait &&
-                                        session.qualityOptions.length > 1) ...[
-                                      SizedBox(
-                                        key: _qualityButton,
-                                        width: compact ? 32 : 60,
-                                        height: 32,
-                                        child: _PlayerDockActionSurface(
-                                          enabled: transportReady,
-                                          selected:
-                                              _activePanel ==
-                                              PlayerPanel.quality,
-                                          child: Tooltip(
-                                            message: '画质',
-                                            child: TextButton(
-                                              style: TextButton.styleFrom(
-                                                padding: EdgeInsets.zero,
-                                                foregroundColor:
-                                                    _palette.primary,
-                                                shape: RoundedRectangleBorder(
-                                                  borderRadius:
-                                                      BorderRadius.circular(14),
-                                                ),
-                                              ),
-                                              onPressed: transportReady
-                                                  ? () => unawaited(
-                                                      _panel(
-                                                        PlayerPanel.quality,
-                                                        _qualityButton,
-                                                      ),
-                                                    )
-                                                  : null,
-                                              child: Row(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  PlayerSymbolIcon(
-                                                    PlayerSymbol.quality,
-                                                    color: const Color(
-                                                      0xEBFFFFFF,
-                                                    ),
-                                                    size: 15,
-                                                  ),
-                                                  if (!compact) ...[
-                                                    const SizedBox(width: 5),
-                                                    const Text(
-                                                      '画质',
-                                                      style: TextStyle(
-                                                        fontSize: 10.5,
-                                                        color: Color(
-                                                          0xEBFFFFFF,
-                                                        ),
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 5),
-                                    ],
-                                    if (!narrowPortrait &&
-                                        session.queue.items.length > 1) ...[
-                                      _panelButton(
-                                        '剧集列表',
-                                        PlayerSymbol.episodes,
-                                        PlayerPanel.episodes,
-                                        _episodeButton,
-                                        transportReady,
-                                      ),
-                                      const SizedBox(width: 5),
-                                    ],
-                                    _panelButton(
-                                      '字幕',
-                                      PlayerSymbol.subtitle,
-                                      PlayerPanel.subtitles,
-                                      _subtitleButton,
-                                      transportReady,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    _panelButton(
-                                      '音轨',
-                                      PlayerSymbol.audio,
-                                      PlayerPanel.audio,
-                                      _audioButton,
-                                      transportReady,
-                                    ),
-                                    if (!narrowPortrait) ...[
-                                      const SizedBox(width: 5),
-                                      _panelButton(
-                                        '章节与播放标记',
-                                        PlayerSymbol.bookmark,
-                                        PlayerPanel.markers,
-                                        _markerButton,
-                                        canSeek && precision.identity != null,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Align(
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _dockIcon(
-                                    '上一集',
-                                    Icons.skip_previous,
-                                    transportReady
-                                        ? () => unawaited(session.adjacent(-1))
-                                        : null,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  _dockIcon(
-                                    '播放/暂停',
-                                    value.playing
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    transportReady
-                                        ? () => unawaited(session.toggle())
-                                        : null,
-                                    emphasized: true,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  _dockIcon(
-                                    '下一集',
-                                    Icons.skip_next,
-                                    transportReady
-                                        ? () => unawaited(session.adjacent(1))
-                                        : null,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: SizedBox(
-                                key: const ValueKey('player-trailing-actions'),
-                                width: trailingWidth,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    if (!narrowPortrait) ...[
-                                      _panelButton(
-                                        '音量',
-                                        value.volume == 0
-                                            ? PlayerSymbol.muted
-                                            : PlayerSymbol.speaker,
-                                        PlayerPanel.volume,
-                                        _volumeButton,
-                                        transportReady,
-                                      ),
-                                      const SizedBox(width: 5),
-                                    ],
-                                    _panelButton(
-                                      '播放器设置',
-                                      PlayerSymbol.settings,
-                                      PlayerPanel.settings,
-                                      _settingsButton,
-                                      transportReady,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    if (widget.windowCoordinator != null) ...[
-                                      _dockIcon(
-                                        '迷你悬浮窗',
-                                        Icons.picture_in_picture_alt_rounded,
-                                        () => unawaited(_toggleMiniMode()),
-                                        key: const ValueKey(
-                                          'player-mini-mode-dock',
-                                        ),
-                                      ),
-                                      const SizedBox(width: 5),
-                                    ],
-                                    _dockIcon(
-                                      _fullscreen ? '退出全屏' : '全屏',
-                                      _fullscreen
-                                          ? Icons.fullscreen_exit
-                                          : Icons.fullscreen,
-                                      () => unawaited(_full()),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      const SizedBox(height: 8),
+                      transport,
                     ],
                   ),
                 ),
@@ -2012,14 +2307,16 @@ class _PlayerDockActionSurfaceState extends State<_PlayerDockActionSurface> {
   Widget build(BuildContext context) {
     final active = widget.enabled && (_hovered || _focused || _pressed);
     final background = widget.emphasized
-        ? Color.lerp(const Color(0xEBFFFFFF), Colors.white, active ? 1 : 0)!
+        ? active
+              ? const Color(0xFFFFCD7A)
+              : playerAccent
         : widget.selected
-        ? Colors.white.withValues(alpha: .18)
+        ? playerAccent.withValues(alpha: .22)
         : active
         ? Colors.white.withValues(alpha: _pressed ? .16 : .11)
         : Colors.transparent;
     final border = widget.emphasized
-        ? Colors.white.withValues(alpha: active ? .62 : .32)
+        ? playerAccent.withValues(alpha: .46)
         : widget.selected
         ? Colors.white.withValues(alpha: .28)
         : _focused

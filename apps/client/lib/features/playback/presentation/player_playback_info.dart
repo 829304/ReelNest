@@ -10,7 +10,7 @@ import 'player_realtime_stats_panel.dart';
 import 'player_visuals.dart';
 import 'player_info_fields.dart';
 
-/// PlayerView's centered playback information sheet. It only renders metadata
+/// Desktop playback inspector. It only renders metadata
 /// already available to the shared playback session; unavailable values stay
 /// explicit instead of being inferred from a filename or stream URL.
 class PlayerPlaybackInfoOverlay extends StatefulWidget {
@@ -43,6 +43,7 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
     _syncSource();
     _statsSampler = VideoStatsSampler();
     widget.session.addListener(_handleSessionChange);
+    widget.session.timeline.addListener(_onClock);
     _syncStatsBinding();
   }
 
@@ -50,8 +51,10 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
   void didUpdateWidget(covariant PlayerPlaybackInfoOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.session == widget.session) return;
+    oldWidget.session.timeline.removeListener(_onClock);
     oldWidget.session.removeListener(_handleSessionChange);
     widget.session.addListener(_handleSessionChange);
+    widget.session.timeline.addListener(_onClock);
     _sourceIdentity = null;
     _syncSource();
     _syncStatsBinding();
@@ -59,6 +62,7 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
 
   @override
   void dispose() {
+    widget.session.timeline.removeListener(_onClock);
     widget.session.removeListener(_handleSessionChange);
     _statsSampler.dispose();
     super.dispose();
@@ -71,6 +75,20 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
       item.identity.sourceId,
       includeCounts: false,
     );
+  }
+
+  // Ignore position ticks. Only fields visible in the inspector affect layout.
+  Object? _clockFields;
+  void _onClock() {
+    final clock = widget.session.clock;
+    final fields = (
+      clock.playing,
+      clock.buffering,
+      clock.duration,
+      clock.volume,
+      clock.rate,
+    );
+    if (fields != _clockFields) setState(() => _clockFields = fields);
   }
 
   void _handleSessionChange() {
@@ -101,14 +119,14 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
     _statsSampler.bind(engine, resourceKey: resourceKey);
   }
 
+  bool _media = false;
   Widget _row(String title, IconData icon, String value) =>
       playerInfoRow(widget.palette, title, icon, value);
 
   @override
   Widget build(BuildContext context) {
-    final screen = MediaQuery.sizeOf(context);
-    final width = (screen.width - 64).clamp(0, 640).toDouble();
-    final height = (screen.height - 72).clamp(0, 620).toDouble();
+    final palette = widget.palette;
+    final compact = MediaQuery.sizeOf(context).width < 560;
     return Semantics(
       key: const ValueKey('player-playback-info'),
       scopesRoute: true,
@@ -122,28 +140,37 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
             key: const ValueKey('dismiss-player-playback-info'),
             behavior: HitTestBehavior.opaque,
             onTap: widget.onDismiss,
-            child: ColoredBox(color: Colors.black.withValues(alpha: .24)),
+            child: ColoredBox(color: Colors.black.withValues(alpha: .10)),
           ),
-          Center(
-            child: PlayerPanelEntrance(
-              child: Material(
-                type: MaterialType.transparency,
-                child: SizedBox(
-                  width: width,
-                  height: height,
-                  child: PlayerPanelSurface(
-                    palette: widget.palette,
-                    radius: 18,
-                    shadowRadius: 22,
-                    shadowOffset: const Offset(0, 10),
-                    child: AnimatedBuilder(
-                      animation: Listenable.merge([
-                        widget.session,
-                        widget.session.timeline,
-                        widget.session.tracks,
-                        widget.session.precision,
-                      ]),
-                      builder: (context, _) => _content(),
+          SafeArea(
+            child: Padding(
+              padding: EdgeInsets.all(compact ? 10 : 20),
+              child: Align(
+                alignment: compact ? Alignment.center : Alignment.centerRight,
+                child: PlayerPanelEntrance(
+                  fromRight: !compact,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: 426,
+                        maxHeight: 680,
+                      ),
+                      child: PlayerPanelSurface(
+                        palette: palette,
+                        liveMaterial: true,
+                        radius: 24,
+                        shadowRadius: 24,
+                        shadowOffset: const Offset(0, 10),
+                        child: AnimatedBuilder(
+                          animation: Listenable.merge([
+                            widget.session,
+                            widget.session.tracks,
+                            widget.session.precision,
+                          ]),
+                          builder: (context, _) => _content(),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -157,22 +184,17 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
 
   Widget _content() {
     final session = widget.session;
-    final item = session.item!;
-    final remote = item.remote;
-    final tracks = session.tracks.value;
-    final loop = session.precision.value.loop;
+    final palette = widget.palette;
+    final item = session.item;
+    if (item == null) return const SizedBox.shrink();
     return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 15, 14, 13),
+          padding: const EdgeInsets.fromLTRB(20, 18, 16, 14),
           child: Row(
             spacing: 12,
             children: [
-              Icon(
-                Icons.info_outline_rounded,
-                color: widget.palette.primary,
-                size: 19,
-              ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -181,117 +203,155 @@ class _PlayerPlaybackInfoOverlayState extends State<PlayerPlaybackInfoOverlay> {
                     Text(
                       '播放信息',
                       style: TextStyle(
-                        color: widget.palette.primary,
-                        fontSize: 16,
+                        color: palette.primary,
                         fontWeight: FontWeight.w700,
+                        fontSize: 20,
                       ),
                     ),
                     Text(
                       item.cardTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: widget.palette.secondary,
-                        fontSize: 11.5,
-                      ),
+                      style: TextStyle(color: palette.secondary, fontSize: 13),
                     ),
                   ],
                 ),
               ),
-              SizedBox.square(
-                dimension: 30,
-                child: PlayerControlSurface(
-                  palette: widget.palette,
-                  enabled: true,
-                  child: IconButton(
-                    tooltip: '关闭播放信息',
-                    padding: EdgeInsets.zero,
-                    onPressed: widget.onDismiss,
-                    icon: Icon(
-                      Icons.close_rounded,
-                      size: 14,
-                      color: widget.palette.secondary,
-                    ),
-                  ),
-                ),
+              PlayerPanelClose(
+                palette: palette,
+                tooltip: '关闭播放信息',
+                onPressed: widget.onDismiss,
               ),
             ],
           ),
         ),
-        Divider(height: 1, color: widget.palette.rowStroke),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              spacing: 9,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: palette.choiceFill,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
               children: [
-                _sourceRow(),
-                _row('类型', Icons.movie_outlined, _typeName(item.type)),
-                _row(
-                  '时长',
-                  Icons.schedule_rounded,
-                  _formatDuration(session.clock.duration),
-                ),
-                _row(
-                  '分辨率',
-                  Icons.aspect_ratio_rounded,
-                  _clean(remote?.resolution),
-                ),
-                _row(
-                  '视频编码',
-                  Icons.videocam_outlined,
-                  _clean(remote?.videoCodec),
-                ),
-                _row(
-                  '音频编码',
-                  Icons.graphic_eq_rounded,
-                  _clean(remote?.audioCodec),
-                ),
-                _row(
-                  '文件大小',
-                  Icons.storage_rounded,
-                  item.bytes > 0 ? formatPlayerBytes(item.bytes) : '未知',
-                ),
-                _row(
-                  '封装 / 码率',
-                  Icons.data_object_rounded,
-                  _containerAndBitrate(
-                    container: remote?.container,
-                    bitrate: remote?.bitrate,
+                for (final media in [false, true])
+                  Expanded(
+                    child: Semantics(
+                      selected: media == _media,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          minimumSize: const Size(0, 34),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 6,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          backgroundColor: media == _media
+                              ? (palette.lightContent
+                                    ? palette.divider
+                                    : Colors.white)
+                              : Colors.transparent,
+                          foregroundColor: media == _media
+                              ? palette.primary
+                              : palette.secondary,
+                          textStyle: Theme.of(context).textTheme.labelLarge!
+                              .copyWith(
+                                fontSize: 13,
+                                fontWeight: media == _media
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                        ),
+                        onPressed: () => setState(() => _media = media),
+                        child: Text(media ? '媒体信息' : '实时统计'),
+                      ),
+                    ),
                   ),
-                ),
-                _row('当前清晰度', Icons.hd_outlined, session.quality.label),
-                _row(
-                  '当前音轨',
-                  Icons.volume_up_outlined,
-                  _selectedTrack(tracks.audio, tracks.audioId, '自动'),
-                ),
-                _row(
-                  '当前字幕',
-                  Icons.subtitles_outlined,
-                  _selectedTrack(tracks.subtitles, tracks.subtitleId, '关闭'),
-                ),
-                _row('播放状态', Icons.tune_rounded, _playbackState(session)),
-                _row(
-                  '循环',
-                  Icons.repeat_rounded,
-                  _loopText(loop.loopCurrentItem, loop.start, loop.end),
-                ),
-                ValueListenableBuilder<VideoPlaybackStats>(
-                  valueListenable: _statsSampler,
-                  builder: (context, stats, _) => PlayerRealtimeStatsPanel(
-                    stats: stats,
-                    loading: session.loading,
-                    buffering: session.clock.buffering,
-                    playing: session.clock.playing,
-                    available: session.engine != null && session.error == null,
-                    palette: widget.palette,
-                  ),
-                ),
               ],
             ),
           ),
         ),
+        Flexible(
+          child: SingleChildScrollView(
+            key: ValueKey(_media),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            child: _media
+                ? _metadata(session, item)
+                : ValueListenableBuilder<VideoPlaybackStats>(
+                    valueListenable: _statsSampler,
+                    builder: (context, stats, _) => PlayerRealtimeStatsPanel(
+                      stats: stats,
+                      loading: session.loading,
+                      buffering: session.clock.buffering,
+                      playing: session.clock.playing,
+                      available:
+                          session.engine != null && session.error == null,
+                      palette: palette,
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _metadata(PlaybackSession session, IndexedMedia item) {
+    final remote = item.remote;
+    final tracks = session.tracks.value;
+    final loop = session.precision.value.loop;
+    return Column(
+      spacing: 12,
+      children: [
+        playerInfoGroup(widget.palette, [
+          _sourceRow(),
+          _row('类型', Icons.movie_outlined, _typeName(item.type)),
+          _row(
+            '时长',
+            Icons.schedule_rounded,
+            _formatDuration(session.clock.duration),
+          ),
+          _row(
+            '文件大小',
+            Icons.storage_rounded,
+            item.bytes > 0 ? formatPlayerBytes(item.bytes) : '未知',
+          ),
+          _row(
+            '封装 / 码率',
+            Icons.data_object_rounded,
+            _containerAndBitrate(
+              container: remote?.container,
+              bitrate: remote?.bitrate,
+            ),
+          ),
+        ]),
+        playerInfoGroup(widget.palette, [
+          _row('分辨率', Icons.aspect_ratio_rounded, _clean(remote?.resolution)),
+          _row('视频编码', Icons.videocam_outlined, _clean(remote?.videoCodec)),
+          _row('音频编码', Icons.graphic_eq_rounded, _clean(remote?.audioCodec)),
+          _row('当前清晰度', Icons.hd_outlined, session.quality.label),
+          _row(
+            '当前音轨',
+            Icons.volume_up_outlined,
+            _selectedTrack(tracks.audio, tracks.audioId, '自动'),
+          ),
+          _row(
+            '当前字幕',
+            Icons.subtitles_outlined,
+            _selectedTrack(tracks.subtitles, tracks.subtitleId, '关闭'),
+          ),
+        ]),
+        playerInfoGroup(widget.palette, [
+          _row('播放状态', Icons.tune_rounded, _playbackState(session)),
+          _row(
+            '循环',
+            Icons.repeat_rounded,
+            _loopText(loop.loopCurrentItem, loop.start, loop.end),
+          ),
+        ]),
       ],
     );
   }

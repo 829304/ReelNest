@@ -22,6 +22,8 @@ import '../features/sources/presentation/public_video_detail_page.dart';
 import '../features/collections/presentation/manual_video_collection_detail_page.dart';
 import '../features/collections/presentation/smart_video_collection_detail_page.dart';
 import '../shell/app_shell.dart';
+import '../features/home/application/home_source.dart';
+import '../shell/desktop_toolbar.dart';
 import '../features/sources/presentation/emby_task_center.dart';
 import '../features/sources/domain/emby_library.dart';
 import '../features/home/presentation/ios/ios_home_navigation.dart';
@@ -194,6 +196,11 @@ StatefulShellRoute _desktopShellRoute() => StatefulShellRoute.indexedStack(
           path: '/',
           builder: (context, state) => const HomePage(),
           routes: [
+            if (usesDesktopShell)
+              GoRoute(
+                path: 'search',
+                builder: (_, _) => const DesktopSearchResults(),
+              ),
             GoRoute(
               path: 'home/collection/:collection',
               builder: (context, state) {
@@ -205,6 +212,7 @@ StatefulShellRoute _desktopShellRoute() => StatefulShellRoute.indexedStack(
                     : HomeCollectionPage(
                         key: state.pageKey,
                         collection: collection,
+                        global: state.uri.queryParameters['scope'] == 'global',
                       );
               },
             ),
@@ -249,6 +257,7 @@ StatefulShellRoute _desktopShellRoute() => StatefulShellRoute.indexedStack(
                 key: state.pageKey,
                 sourceId: state.pathParameters['sourceId']!,
                 libraryId: state.uri.queryParameters['library'],
+                musicSection: _musicSection(state),
                 section:
                     EmbyVideoSection.values
                         .where(
@@ -263,10 +272,7 @@ StatefulShellRoute _desktopShellRoute() => StatefulShellRoute.indexedStack(
                   builder: (context, state) => EmbyMusicLibraryPage(
                     key: state.pageKey,
                     sourceId: state.pathParameters['sourceId']!,
-                    initialSection:
-                        state.uri.queryParameters['section'] == 'recent'
-                        ? MusicLibrarySection.recent
-                        : MusicLibrarySection.songs,
+                    initialSection: _musicSection(state),
                   ),
                 ),
                 GoRoute(
@@ -465,3 +471,11 @@ StatefulShellRoute _desktopShellRoute() => StatefulShellRoute.indexedStack(
     ),
   ],
 );
+
+MusicLibrarySection _musicSection(GoRouterState state) =>
+    MusicLibrarySection.values
+        .where(
+          (section) => section.name == state.uri.queryParameters['section'],
+        )
+        .firstOrNull ??
+    MusicLibrarySection.songs;

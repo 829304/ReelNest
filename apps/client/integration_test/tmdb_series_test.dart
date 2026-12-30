@@ -142,12 +142,24 @@ void main() {
 
         final seasons = await sources.seasons(identity);
         final firstSeason = seasons.singleWhere((value) => value.number == 1);
-        await tester.scrollUntilVisible(
-          find.text(firstSeason.title),
-          180,
-          scrollable: find.byType(Scrollable).first,
+        final seasonHeader = find.byKey(
+          ValueKey('media-season-header-${firstSeason.key}'),
         );
-        await tester.tap(find.text(firstSeason.title));
+        await tester.scrollUntilVisible(
+          seasonHeader,
+          180,
+          // Detail extras contain their own horizontal scrollables. Select
+          // the page's vertical viewport so the season header is actually
+          // brought into the macOS window before tapping it.
+          scrollable: find
+              .byWidgetPredicate(
+                (widget) => widget is Scrollable && widget.axis == Axis.vertical,
+              )
+              .first,
+        );
+        await tester.ensureVisible(seasonHeader);
+        await tester.pumpAndSettle();
+        await tester.tap(seasonHeader);
         await waitFor(
           () => find.textContaining('单集 1-1').evaluate().isNotEmpty,
         );

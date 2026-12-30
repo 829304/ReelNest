@@ -11,7 +11,8 @@ import 'video_cache_settings.dart';
 
 /// SettingsView.videoSettings: watched threshold remains in general settings.
 class WatchedSettings extends ConsumerStatefulWidget {
-  const WatchedSettings({super.key});
+  const WatchedSettings({super.key, this.includeStorage = true});
+  final bool includeStorage;
   @override
   ConsumerState<WatchedSettings> createState() => _WatchedSettingsState();
 }
@@ -65,8 +66,10 @@ class _WatchedSettingsState extends ConsumerState<WatchedSettings> {
   Widget build(BuildContext context) {
     final palette = SourceSheetPalette.of(context);
     return AppSettingsSection(
-      title: '视频播放与缓存',
-      subtitle: '设置视频启动方式、观看规则和离线缓存。',
+      title: widget.includeStorage ? '视频播放与缓存' : '视频播放',
+      subtitle: widget.includeStorage
+          ? '设置视频启动方式、观看规则和离线缓存。'
+          : '设置视频启动方式和观看规则。',
       icon: Icons.ondemand_video_outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -107,8 +110,8 @@ class _WatchedSettingsState extends ConsumerState<WatchedSettings> {
             actionLabel: _error == null ? null : '重新读取',
             onAction: _busy || _error == null ? null : _load,
           ),
-          const AppSettingsDivider(),
-          const VideoCacheSettings(),
+          if (widget.includeStorage) const AppSettingsDivider(),
+          if (widget.includeStorage) const VideoCacheSettings(),
         ],
       ),
     );

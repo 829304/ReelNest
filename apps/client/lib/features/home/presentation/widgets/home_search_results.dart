@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../ui/theme/design_tokens.dart';
 import '../../../../domain/media.dart';
 import '../../../../ui/theme/source_sheet_palette.dart';
 import '../../../music/application/music_providers.dart';
@@ -17,6 +18,8 @@ import '../../domain/home_snapshot.dart';
 import '../../data/home_repository.dart';
 import 'home_music_module.dart';
 import 'home_inline_notice.dart';
+import '../../../../ui/widgets/library_state_panel.dart';
+import '../../../../ui/widgets/app_feedback.dart';
 
 /// GlobalSearchView embeds in the homepage scroll view. Each result is a lazy
 /// 40x60 poster row, not another independently scrolling list/grid.
@@ -59,6 +62,30 @@ class HomeSearchResults extends ConsumerWidget {
       if (musicResult?.hasError == true) '音乐搜索暂时失败，请重试。',
     ];
     final failed = errors.isNotEmpty;
+    final showFailurePanel = failed && count == 0 && !loading;
+    void retry() {
+      if (state.errors.containsKey('sources')) {
+        ref.invalidate(sidebarSourcesProvider);
+      }
+      for (final source in sources.where(HomeRepository.accepts)) {
+        if (state.errors.containsKey(source.id)) {
+          ref.invalidate(
+            homeSearchSourceProvider((
+              sourceId: source.id,
+              scope: homeSearchScope(source),
+              query: query,
+            )),
+          );
+        }
+      }
+      ref.invalidate(homeSearchProvider(key));
+      if (musicIndex.errors.isNotEmpty || musicResult?.hasError == true) {
+        ref.invalidate(musicLibraryProvider);
+        ref.invalidate(homeRemoteMusicProvider);
+        ref.invalidate(homeMusicSearchProvider(musicKey));
+      }
+    }
+
     final title = loading
         ? '正在搜索“$query”'
         : count == 0
@@ -66,48 +93,47 @@ class HomeSearchResults extends ConsumerWidget {
               ? '搜索未完成“$query”'
               : '未找到“$query”'
         : '搜索“$query”';
-    Widget panel(String title, String subtitle, {double radius = 16}) =>
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: p.staticSurface.withValues(alpha: .94),
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: p.border),
+    Widget panel(String title, String subtitle) => Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: p.staticSurface.withValues(alpha: .94),
+        borderRadius: BorderRadius.circular(DesignTokens.cardRadius),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: p.iconChip,
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(Icons.search, color: p.accent, size: 19),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: p.iconChip,
-                  borderRadius: BorderRadius.circular(11),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-                child: Icon(Icons.search, color: p.accent, size: 19),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      style: TextStyle(fontSize: 12, color: p.secondary),
-                    ),
-                  ],
+                const SizedBox(height: 4),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 12, color: p.secondary),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        );
+        ],
+      ),
+    );
     final slivers = <Widget>[
       SliverToBoxAdapter(
         child: panel(
@@ -126,38 +152,17 @@ class HomeSearchResults extends ConsumerWidget {
             ),
           ),
         ),
-      if (failed)
+      if (failed && !showFailurePanel)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 12),
             child: HomeInlineNotice(
               compact: true,
+              kind: AppFeedbackKind.error,
               icon: Icons.error_outline_rounded,
               message: errors.join('\n'),
               actionLabel: '重试',
-              onAction: () {
-                if (state.errors.containsKey('sources')) {
-                  ref.invalidate(sidebarSourcesProvider);
-                }
-                for (final source in sources.where(HomeRepository.accepts)) {
-                  if (state.errors.containsKey(source.id)) {
-                    ref.invalidate(
-                      homeSearchSourceProvider((
-                        sourceId: source.id,
-                        scope: homeSearchScope(source),
-                        query: query,
-                      )),
-                    );
-                  }
-                }
-                ref.invalidate(homeSearchProvider(key));
-                if (musicIndex.errors.isNotEmpty ||
-                    musicResult?.hasError == true) {
-                  ref.invalidate(musicLibraryProvider);
-                  ref.invalidate(homeRemoteMusicProvider);
-                  ref.invalidate(homeMusicSearchProvider(musicKey));
-                }
-              },
+              onAction: retry,
             ),
           ),
         ),
@@ -165,18 +170,30 @@ class HomeSearchResults extends ConsumerWidget {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 16),
-            child: panel(
-              loading
+            child: LibraryStatusPanel(
+              palette: p,
+              minHeight: 180,
+              actionLabel: showFailurePanel ? '重试' : null,
+              onAction: showFailurePanel ? retry : null,
+              loading: loading,
+              kind: !loading && failed
+                  ? AppFeedbackKind.error
+                  : AppFeedbackKind.information,
+              icon: loading
+                  ? Icons.search_rounded
+                  : failed
+                  ? Icons.error_outline_rounded
+                  : Icons.search_off_rounded,
+              title: loading
                   ? '正在匹配媒体资料'
                   : failed
                   ? '暂时无法完成搜索'
                   : '无匹配结果',
-              loading
+              message: loading
                   ? '按电影、剧集等分类匹配，命中后会立即显示。'
                   : failed
-                  ? '部分来源搜索失败，重试后再确认结果。'
+                  ? errors.join('\n')
                   : '支持拼音及首字母搜索，也可以试试曲名、艺人或专辑。',
-              radius: 22,
             ),
           ),
         ),
@@ -297,9 +314,17 @@ class HomeSearchResults extends ConsumerWidget {
         ),
       );
     }
-    return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(36, 22, 36, 28),
-      sliver: SliverMainAxisGroup(slivers: slivers),
+    return SliverLayoutBuilder(
+      builder: (_, constraints) {
+        final inset = DesignTokens.contentInset(
+          constraints.crossAxisExtent,
+          normal: 36,
+        );
+        return SliverPadding(
+          padding: EdgeInsets.fromLTRB(inset, 22, inset, 28),
+          sliver: SliverMainAxisGroup(slivers: slivers),
+        );
+      },
     );
   }
 }
@@ -312,7 +337,15 @@ class _SearchRow extends ConsumerStatefulWidget {
 }
 
 class _SearchRowState extends ConsumerState<_SearchRow> {
+  final _rowFocus = FocusNode();
   bool _hover = false, _focused = false;
+
+  @override
+  void dispose() {
+    _rowFocus.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = SourceSheetPalette.of(context);
@@ -342,13 +375,13 @@ class _SearchRowState extends ConsumerState<_SearchRow> {
           hint: '打开媒体详情',
           button: true,
           child: AnimatedContainer(
-            duration: reduced
-                ? Duration.zero
-                : const Duration(milliseconds: 130),
+            duration: reduced ? Duration.zero : DesignTokens.hoverMotion,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: _focused ? p.accent.withValues(alpha: .7) : p.border,
+              borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
+              border: DesignTokens.focusBorder(
+                focused: _focused,
+                accent: p.accent,
+                idle: p.border,
               ),
             ),
             child: Material(
@@ -359,11 +392,14 @@ class _SearchRowState extends ConsumerState<_SearchRow> {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 key: ValueKey('home-search-open-${item.identity}'),
-                borderRadius: BorderRadius.circular(12),
+                focusNode: _rowFocus,
+                borderRadius: BorderRadius.circular(DesignTokens.controlRadius),
                 onTap: () async {
-                  // Do not restore the search field's focus on pop: TextField's
-                  // ensureVisible would scroll the retained results back to top.
-                  FocusManager.instance.primaryFocus?.unfocus();
+                  // Remember the selected row even when an inactive desktop
+                  // window has no primary focus. Restoring the field scrolls
+                  // the retained results back to the top.
+                  _rowFocus.requestFocus();
+                  FocusManager.instance.applyFocusChangesIfNeeded();
                   await context.push(homeDetailLocation(video));
                   // Dependency refresh retains prior rows while cached detail
                   // terms reload. invalidate() would collapse the list on pop.

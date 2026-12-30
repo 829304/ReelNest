@@ -64,6 +64,7 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
 
   bool get _visible => _hovering || _dragging;
   bool get _wantsFrame =>
+      widget.enabled &&
       widget.mode != VideoScrubberPreviewMode.off &&
       widget.previewLoader != null;
   bool get _coarse => widget.mode == VideoScrubberPreviewMode.performance;
@@ -71,9 +72,15 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
   @override
   void didUpdateWidget(covariant PlayerTimelineScrubber oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.mode != widget.mode ||
+    if (oldWidget.enabled != widget.enabled ||
+        (oldWidget.previewLoader == null) != (widget.previewLoader == null) ||
+        oldWidget.mode != widget.mode ||
         oldWidget.duration != widget.duration) {
       _cancelRequest(clearFrame: true);
+      if (!widget.enabled) {
+        _dragging = false;
+        _hovering = false;
+      }
       if (_visible && _wantsFrame) _scheduleFrame(force: true);
     }
   }
@@ -94,16 +101,16 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
     _generation++;
     _requestedBucket = null;
     _pendingBucket = null;
+    _loading = false;
     if (clearFrame) {
       _previewBytes = null;
-      _loading = false;
       _empty = false;
     }
   }
 
   Duration _timeAt(double x, double width) {
     if (widget.duration <= Duration.zero) return Duration.zero;
-    final usable = (width - 20).clamp(1.0, width).toDouble();
+    final usable = width > 21 ? width - 20 : 1.0;
     final fraction = ((x - 10) / usable).clamp(0.0, 1.0);
     return Duration(
       microseconds: (widget.duration.inMicroseconds * fraction).round(),
@@ -114,7 +121,7 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
     final duration = widget.duration.inMilliseconds;
     if (duration <= 0) return 10;
     final fraction = (value / duration).clamp(0.0, 1.0);
-    return 10 + (width - 20).clamp(1.0, width).toDouble() * fraction;
+    return 10 + (width > 21 ? width - 20 : 1.0) * fraction;
   }
 
   void _updatePointer(double x, double width, {bool forceFrame = false}) {
@@ -151,7 +158,15 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
     // same bucket must share that in-flight request instead of cancelling and
     // restarting it on every hover event.
     if (bucket == _pendingBucket) return;
-    if (!force && bucket == _requestedBucket) return;
+    if (!force && bucket == _requestedBucket) {
+      // Returning to the displayed frame must invalidate a later request.
+      if (_pendingBucket != null) {
+        _cancelRequest(clearFrame: false);
+        _requestedBucket = bucket;
+        _empty = _previewBytes?.isNotEmpty != true;
+      }
+      return;
+    }
 
     _requestTimer?.cancel();
     _activeRequest?.cancel();
@@ -204,7 +219,8 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
     builder: (context, constraints) {
       final width = constraints.maxWidth;
       final hasFrame = widget.mode != VideoScrubberPreviewMode.off;
-      final bubbleWidth = hasFrame ? 164.0 : 96.0;
+      final bubbleWidth = (hasFrame ? 184.0 : 102.0).clamp(0.0, width);
+      final frameHeight = (bubbleWidth - 8).clamp(0.0, 176.0) * 9 / 16;
       final left = (_previewX - bubbleWidth / 2)
           .clamp(0.0, (width - bubbleWidth).clamp(0.0, width))
           .toDouble();
@@ -212,13 +228,15 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
         key: const ValueKey('player-timeline-hover-region'),
         cursor: widget.enabled ? SystemMouseCursors.click : MouseCursor.defer,
         onEnter: (event) {
+          if (!widget.enabled) return;
           setState(() => _hovering = true);
-          if (widget.enabled) {
-            _updatePointer(event.localPosition.dx, width, forceFrame: true);
-          }
+          _updatePointer(event.localPosition.dx, width, forceFrame: true);
         },
         onHover: widget.enabled
-            ? (event) => _updatePointer(event.localPosition.dx, width)
+            ? (event) {
+                _hovering = true;
+                _updatePointer(event.localPosition.dx, width);
+              }
             : null,
         onExit: (_) => _hidePreview(),
         child: Stack(
@@ -269,7 +287,7 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
             if (widget.overlay != null) Positioned.fill(child: widget.overlay!),
             Positioned(
               left: left,
-              top: hasFrame ? -106 : -44,
+              top: hasFrame ? -frameHeight - 18 : -44,
               width: bubbleWidth,
               child: SizedBox(
                 key: const ValueKey('player-timeline-preview-position'),
@@ -286,8 +304,9 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
                       alignment: Alignment.bottomCenter,
                       child: hasFrame
                           ? _FramePreview(
+                              height: frameHeight,
                               bytes: _previewBytes,
-                              loading: _loading,
+                              loading: _loading && _visible,
                               empty: _empty || widget.previewLoader == null,
                               time: _previewTime,
                               palette: widget.palette,
@@ -310,6 +329,7 @@ class _PlayerTimelineScrubberState extends State<PlayerTimelineScrubber> {
 
 class _FramePreview extends StatelessWidget {
   const _FramePreview({
+    required this.height,
     required this.bytes,
     required this.loading,
     required this.empty,
@@ -317,6 +337,7 @@ class _FramePreview extends StatelessWidget {
     required this.palette,
   });
 
+  final double height;
   final Uint8List? bytes;
   final bool loading;
   final bool empty;
@@ -326,43 +347,82 @@ class _FramePreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PlayerPanelSurface(
     palette: palette,
-    radius: 13,
-    liveMaterial: true,
-    shadowRadius: 10,
+    radius: 15,
+    shadowRadius: 12,
     shadowOffset: const Offset(0, 4),
     child: Padding(
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(4),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(11),
         child: SizedBox(
-          width: 148,
-          height: 83,
+          height: height,
           child: Stack(
             fit: StackFit.expand,
             children: [
-              ColoredBox(color: Colors.black.withValues(alpha: .72)),
-              if (bytes != null && bytes!.isNotEmpty)
+              const ColoredBox(color: Color(0xff201d1b)),
+              if (bytes?.isNotEmpty == true)
                 Image.memory(
                   bytes!,
                   key: const ValueKey('player-timeline-preview-image'),
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                   filterQuality: FilterQuality.medium,
+                  errorBuilder: (_, _, _) => _status('暂无预览'),
                 )
               else
-                Center(
-                  child: Text(
-                    loading ? '提取预览' : (empty ? '暂无预览' : '提取预览'),
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: .74),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                _status(empty && !loading ? '暂无预览' : '提取预览'),
+              if (bytes?.isNotEmpty == true)
+                const IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Colors.black54],
+                        stops: [.45, 1],
+                      ),
                     ),
                   ),
                 ),
-              Positioned(right: 6, bottom: 5, child: _TimeCapsule(time: time)),
+              if (loading)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    color: palette.accent,
+                    backgroundColor: Colors.white12,
+                  ),
+                ),
+              Positioned(
+                left: 4,
+                right: 4,
+                bottom: 4,
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _TimeCapsule(time: time),
+                  ),
+                ),
+              ),
             ],
           ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _status(String label) => Align(
+    alignment: const Alignment(0, -.32),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white70,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
         ),
       ),
     ),
@@ -384,22 +444,25 @@ class _TimePreview extends StatelessWidget {
     shadowOffset: const Offset(0, 3),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.schedule_rounded, size: 12, color: palette.secondary),
-          const SizedBox(width: 5),
-          Text(
-            _formatTime(time),
-            style: TextStyle(
-              color: palette.primary,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.schedule_rounded, size: 12, color: palette.secondary),
+            const SizedBox(width: 5),
+            Text(
+              _formatTime(time),
+              style: TextStyle(
+                color: palette.primary,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );

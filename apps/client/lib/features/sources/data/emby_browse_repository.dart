@@ -22,9 +22,20 @@ class EmbyBrowseRepository {
     ScanCancellation cancellation,
   ) async {
     final source = await sources.source(sourceId, includeCounts: false);
+    return _catalog(source, cancellation);
+  }
+
+  Future<List<EmbyLibrary>> _catalog(
+    MediaSource source,
+    ScanCancellation cancellation,
+  ) async {
+    cancellation.check();
+    final sourceId = source.id;
     final rows = await sources.database
         .customSelect(
-          'SELECT * FROM remote_library_views WHERE source_id = ?',
+          // replaceViews writes the server catalog in order. The primary key
+          // instead orders siblings by opaque library ID.
+          'SELECT * FROM remote_library_views WHERE source_id = ? ORDER BY rowid',
           variables: [Variable(sourceId)],
         )
         .get();
@@ -144,7 +155,7 @@ class EmbyBrowseRepository {
     if (!source.kind.isRemoteVideoSource) {
       throw const SourceFailure('此来源不是远程媒体库。');
     }
-    final views = await catalog(sourceId, cancellation);
+    final views = await _catalog(source, cancellation);
     final selected = source.options.selectedEmbyLibraryIDs.toSet();
     final scope = views
         .where(

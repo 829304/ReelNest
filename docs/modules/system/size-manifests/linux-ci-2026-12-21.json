@@ -1,0 +1,294 @@
+{
+  "input": "apps/client/build/reelnest-linux-x64.tar.gz",
+  "fileCount": 30,
+  "totalBytes": 39399575,
+  "categoryBytes": {
+    "assets": 2153642,
+    "executable": 35128,
+    "native": 36171952,
+    "runtime-data": 1038853
+  },
+  "architectures": [
+    "x86_64"
+  ],
+  "largest": [
+    {
+      "path": "lib/libflutter_linux_gtk.so",
+      "bytes": 17218152,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libapp.so",
+      "bytes": 16499592,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libsqlite3.so",
+      "bytes": 1801592,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/assets/branding/reelnest_logo.png",
+      "bytes": 1289387,
+      "category": "assets"
+    },
+    {
+      "path": "data/icudtl.dat",
+      "bytes": 864880,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/reelnest.png",
+      "bytes": 413286,
+      "category": "assets"
+    },
+    {
+      "path": "data/flutter_assets/packages/media_kit/assets/web/hls1.4.10.js",
+      "bytes": 374690,
+      "category": "assets"
+    },
+    {
+      "path": "lib/libflutter_secure_storage_linux_plugin.so",
+      "bytes": 187096,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libdartjni.so",
+      "bytes": 157320,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/NOTICES.Z",
+      "bytes": 110779,
+      "category": "runtime-data"
+    },
+    {
+      "path": "lib/libdesktop_multi_window_plugin.so",
+      "bytes": 83400,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libwindow_manager_plugin.so",
+      "bytes": 63136,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libfile_selector_linux_plugin.so",
+      "bytes": 51680,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libmedia_kit_video_plugin.so",
+      "bytes": 47240,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/fonts/MaterialIcons-Regular.otf",
+      "bytes": 44764,
+      "category": "assets"
+    },
+    {
+      "path": "reelnest",
+      "bytes": 35128,
+      "category": "executable",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libscreen_retriever_linux_plugin.so",
+      "bytes": 23880,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libdesktop_drop_plugin.so",
+      "bytes": 23120,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/packages/material_ui/shaders/ink_sparkle.frag",
+      "bytes": 21856,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/shaders/ink_sparkle.frag",
+      "bytes": 21856,
+      "category": "runtime-data"
+    }
+  ],
+  "files": [
+    {
+      "path": "lib/libflutter_linux_gtk.so",
+      "bytes": 17218152,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libapp.so",
+      "bytes": 16499592,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libsqlite3.so",
+      "bytes": 1801592,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/assets/branding/reelnest_logo.png",
+      "bytes": 1289387,
+      "category": "assets"
+    },
+    {
+      "path": "data/icudtl.dat",
+      "bytes": 864880,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/reelnest.png",
+      "bytes": 413286,
+      "category": "assets"
+    },
+    {
+      "path": "data/flutter_assets/packages/media_kit/assets/web/hls1.4.10.js",
+      "bytes": 374690,
+      "category": "assets"
+    },
+    {
+      "path": "lib/libflutter_secure_storage_linux_plugin.so",
+      "bytes": 187096,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libdartjni.so",
+      "bytes": 157320,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/NOTICES.Z",
+      "bytes": 110779,
+      "category": "runtime-data"
+    },
+    {
+      "path": "lib/libdesktop_multi_window_plugin.so",
+      "bytes": 83400,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libwindow_manager_plugin.so",
+      "bytes": 63136,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libfile_selector_linux_plugin.so",
+      "bytes": 51680,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libmedia_kit_video_plugin.so",
+      "bytes": 47240,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/fonts/MaterialIcons-Regular.otf",
+      "bytes": 44764,
+      "category": "assets"
+    },
+    {
+      "path": "reelnest",
+      "bytes": 35128,
+      "category": "executable",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libscreen_retriever_linux_plugin.so",
+      "bytes": 23880,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "lib/libdesktop_drop_plugin.so",
+      "bytes": 23120,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/packages/material_ui/shaders/ink_sparkle.frag",
+      "bytes": 21856,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/shaders/ink_sparkle.frag",
+      "bytes": 21856,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/shaders/stretch_effect.frag",
+      "bytes": 17616,
+      "category": "runtime-data"
+    },
+    {
+      "path": "lib/libmedia_kit_libs_linux_plugin.so",
+      "bytes": 15744,
+      "category": "native",
+      "architecture": "x86_64"
+    },
+    {
+      "path": "data/flutter_assets/assets/brands/plex.png",
+      "bytes": 15398,
+      "category": "assets"
+    },
+    {
+      "path": "data/flutter_assets/packages/wakelock_plus/assets/no_sleep.js",
+      "bytes": 13669,
+      "category": "assets"
+    },
+    {
+      "path": "data/flutter_assets/assets/brands/emby.png",
+      "bytes": 2448,
+      "category": "assets"
+    },
+    {
+      "path": "data/flutter_assets/pubspec.yaml",
+      "bytes": 1026,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/AssetManifest.bin",
+      "bytes": 541,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/NativeAssetsManifest.json",
+      "bytes": 131,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/version.json",
+      "bytes": 86,
+      "category": "runtime-data"
+    },
+    {
+      "path": "data/flutter_assets/FontManifest.json",
+      "bytes": 82,
+      "category": "runtime-data"
+    }
+  ],
+  "archiveBytes": 16880177
+}

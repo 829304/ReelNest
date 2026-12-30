@@ -10,7 +10,8 @@ import 'space_cleanup_settings.dart';
 
 /// SettingsView.advancedSettings: ignored count and restore, no new preference.
 class IgnoredHealthSettings extends ConsumerStatefulWidget {
-  const IgnoredHealthSettings({super.key});
+  const IgnoredHealthSettings({super.key, this.includeStorage = true});
+  final bool includeStorage;
   @override
   ConsumerState<IgnoredHealthSettings> createState() =>
       _IgnoredHealthSettingsState();
@@ -42,7 +43,7 @@ class _IgnoredHealthSettingsState extends ConsumerState<IgnoredHealthSettings> {
     final ignored = ref.watch(ignoredHealthIssuesProvider);
     return AppSettingsSection(
       title: '数据、存储与诊断',
-      subtitle: '管理备份、存储位置、清理和性能记录。',
+      subtitle: widget.includeStorage ? '管理备份、存储位置、清理和性能记录。' : '恢复此前忽略的片库检查结果。',
       icon: Icons.storage_outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -83,8 +84,8 @@ class _IgnoredHealthSettingsState extends ConsumerState<IgnoredHealthSettings> {
             busyLabel: _busy ? '正在恢复…' : null,
             error: _error != null,
           ),
-          const LibraryBackupSettings(),
-          const SpaceCleanupSettings(),
+          if (widget.includeStorage) const LibraryBackupSettings(),
+          if (widget.includeStorage) const SpaceCleanupSettings(),
         ],
       ),
     );

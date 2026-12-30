@@ -110,6 +110,7 @@ class _PlayerBehaviorSettingsDialogState
         .clamp(0, 660)
         .toDouble();
     final compact = dialogWidth < 720;
+    final narrow = dialogWidth < 610;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () =>
@@ -127,19 +128,26 @@ class _PlayerBehaviorSettingsDialogState
                 height: dialogHeight,
                 child: PlayerPanelSurface(
                   palette: palette,
+                  radius: 24,
                   shadowRadius: 22,
                   shadowOffset: const Offset(0, 10),
                   child: Column(
                     children: [
                       _header(context),
                       _controlNotice(),
+                      if (narrow) _navigation(true),
                       Divider(height: 1, color: palette.rowStroke),
                       Expanded(
                         child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _sidebar(compact ? 132 : 150),
-                            VerticalDivider(width: 1, color: palette.rowStroke),
+                            if (!narrow) ...[
+                              SizedBox(
+                                width: compact ? 146 : 172,
+                                child: _navigation(false),
+                              ),
+                              VerticalDivider(width: 1, color: palette.divider),
+                            ],
                             Expanded(
                               child:
                                   selected ==
@@ -214,36 +222,15 @@ class _PlayerBehaviorSettingsDialogState
   }
 
   Widget _header(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-    child: Row(
-      spacing: 12,
-      children: [
-        PlayerSymbolIcon(PlayerSymbol.settings, color: palette.primary),
-        Expanded(
-          child: Text(
-            '播放器更多设置',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: palette.primary,
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 30,
-          height: 30,
-          child: PlayerControlSurface(
-            palette: palette,
-            enabled: true,
-            child: IconButton(
-              tooltip: '关闭设置',
-              padding: EdgeInsets.zero,
-              onPressed: () => Navigator.pop(context),
-              icon: Icon(Icons.close, size: 13, color: palette.secondary),
-            ),
-          ),
-        ),
-      ],
+    padding: const EdgeInsets.fromLTRB(18, 15, 14, 9),
+    child: PlayerPanelHeading(
+      palette: palette,
+      title: '播放器更多设置',
+      trailing: PlayerPanelClose(
+        palette: palette,
+        tooltip: '关闭设置',
+        onPressed: () => Navigator.pop(context),
+      ),
     ),
   );
 
@@ -267,51 +254,57 @@ class _PlayerBehaviorSettingsDialogState
     ),
   );
 
-  Widget _sidebar(double width) => SizedBox(
-    width: width,
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        spacing: 7,
-        children: [
-          for (final tab in PlayerAdvancedSettingsTab.values)
-            Semantics(
-              button: true,
-              selected: selected == tab,
-              child: PlayerMenuRowSurface(
-                key: ValueKey('player-settings-tab-${tab.name}'),
-                palette: palette,
-                onTap: () => select(tab),
-                selected: selected == tab,
-                fill: Colors.transparent,
-                minHeight: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Icon(
-                      tab.icon,
-                      size: 14,
-                      color: selected == tab
-                          ? palette.primary
-                          : palette.secondary,
-                    ),
-                    Text(
-                      tab.title,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: selected == tab
-                            ? palette.primary
-                            : palette.secondary,
-                      ),
-                    ),
-                  ],
+  Widget _navigation(bool horizontal) {
+    final items = [
+      for (final tab in PlayerAdvancedSettingsTab.values)
+        Semantics(
+          button: true,
+          selected: selected == tab,
+          child: PlayerMenuRowSurface(
+            key: ValueKey('player-settings-tab-${tab.name}'),
+            palette: palette,
+            onTap: () => select(tab),
+            selected: selected == tab,
+            fill: Colors.transparent,
+            stroke: Colors.transparent,
+            minHeight: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            child: Row(
+              mainAxisSize: horizontal ? MainAxisSize.min : MainAxisSize.max,
+              spacing: 10,
+              children: [
+                Icon(
+                  tab.icon,
+                  size: 17,
+                  color: selected == tab ? palette.accent : palette.secondary,
                 ),
-              ),
+                Flexible(
+                  child: Text(
+                    tab.title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: selected == tab ? palette.accent : palette.primary,
+                    ),
+                  ),
+                ),
+              ],
             ),
-        ],
+          ),
+        ),
+    ];
+    return ColoredBox(
+      color: palette.rowFill,
+      child: SingleChildScrollView(
+        scrollDirection: horizontal ? Axis.horizontal : Axis.vertical,
+        padding: EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: horizontal ? 6 : 14,
+        ),
+        child: horizontal
+            ? Row(spacing: 4, children: items)
+            : Column(spacing: 5, children: items),
       ),
-    ),
-  );
+    );
+  }
 }

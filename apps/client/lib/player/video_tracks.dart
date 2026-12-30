@@ -83,4 +83,31 @@ class VideoTrackState {
   final double volumeBoost;
   final List<VideoAudioDevice> devices;
   final String audioDevice;
+
+  VideoTrackState withDevices(
+    List<VideoAudioDevice> available,
+    String selected,
+  ) {
+    if (audioDevice == selected &&
+        devices.length == available.length &&
+        devices.asMap().entries.every(
+          (entry) =>
+              entry.value.name == available[entry.key].name &&
+              entry.value.description == available[entry.key].description,
+        )) {
+      return this;
+    }
+    return VideoTrackState(
+      audio: audio,
+      subtitles: subtitles,
+      audioId: audioId,
+      subtitleId: subtitleId,
+      secondarySubtitleId: secondarySubtitleId,
+      autoSubtitles: autoSubtitles,
+      subtitleDelay: subtitleDelay,
+      volumeBoost: volumeBoost,
+      devices: available,
+      audioDevice: selected,
+    );
+  }
 }

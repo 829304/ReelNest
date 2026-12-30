@@ -33,21 +33,38 @@ String newEmbyIdentity() {
 }
 
 Future<String> embyDeviceIdentity(LibraryDatabase database) async {
-  final device = database
-      .customSelect(
-        "SELECT value FROM player_preferences WHERE key = 'emby.deviceId'",
-      )
-      .map((row) => row.read<String>('value'));
-  final existing = await device.getSingleOrNull();
-  if (existing != null) return existing;
+  return _retryDatabaseBusy(() async {
+    final device = database
+        .customSelect(
+          "SELECT value FROM player_preferences WHERE key = 'emby.deviceId'",
+        )
+        .map((row) => row.read<String>('value'));
+    final existing = await device.getSingleOrNull();
+    if (existing != null) return existing;
 
-  // Concurrent first opens must use whichever identity was stored first.
-  await database.customStatement(
-    "INSERT INTO player_preferences(key, value) VALUES('emby.deviceId', ?) "
-    'ON CONFLICT(key) DO NOTHING',
-    [newEmbyIdentity()],
-  );
-  return device.getSingle();
+    // Concurrent first opens must use whichever identity was stored first.
+    await database.customStatement(
+      "INSERT INTO player_preferences(key, value) VALUES('emby.deviceId', ?) "
+      'ON CONFLICT(key) DO NOTHING',
+      [newEmbyIdentity()],
+    );
+    return device.getSingle();
+  });
+}
+
+Future<T> _retryDatabaseBusy<T>(Future<T> Function() action) async {
+  for (var attempt = 0; ; attempt++) {
+    try {
+      return await action();
+    } catch (error) {
+      final message = error.toString().toLowerCase();
+      final busy =
+          message.contains('database is locked') ||
+          message.contains('database is busy');
+      if (!busy || attempt >= 7) rethrow;
+      await Future<void>.delayed(Duration(milliseconds: 25 * (attempt + 1)));
+    }
+  }
 }
 
 typedef EmbyCredentialStores = CredentialStore Function(String sourceId);
@@ -147,7 +164,7 @@ class EmbyConnectionRepository {
   }
 
   void _check() {
-    if (_disposed) throw const SourceFailure('媒体库已关闭。');
+    if (_disposed) throw const MediaLibraryClosed();
   }
 
   Future<T> _serial<T>(String id, Future<T> Function() work) {
@@ -819,6 +836,10 @@ class EmbyConnectionRepository {
       final policy = await _recordPolicy(id, session, resource.policy, started);
       cancellation?.check();
       policy.requireAccess(transcode: !selected.original);
+      if (item.explicitVersion &&
+          resource.mediaSourceId != item.remote!.mediaSourceId) {
+        throw const SourceFailure('该媒体版本已失效，请刷新详情后重试。');
+      }
       return EmbyPlaybackResource(
         resource.uri,
         resource.mediaSourceId,

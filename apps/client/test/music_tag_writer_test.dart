@@ -7,6 +7,8 @@ import 'package:reelnest/domain/media_source.dart';
 import 'package:reelnest/features/music/data/music_tag_writer.dart';
 import 'package:reelnest/platform/atomic_nfo_publish.dart';
 
+import 'support/test_directories.dart';
+
 const _ffmpeg = String.fromEnvironment('REELNEST_FFMPEG_PATH');
 const _native = _ffmpeg == ''
     ? 'Set REELNEST_FFMPEG_PATH to a native binary'
@@ -15,7 +17,7 @@ const _native = _ffmpeg == ''
 void main() {
   late Directory workspace;
   setUp(() async {
-    workspace = await Directory.systemTemp.createTemp('reelnest-audio-tags-');
+    workspace = await testTempRoot.createTemp('reelnest-audio-tags-');
   });
   tearDown(() async {
     // Only the isolated directory created by this test.

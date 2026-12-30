@@ -26,6 +26,7 @@ class TmdbFixture {
   final HttpServer server;
   final requests = <Uri>[];
   final authorizations = <String?>[];
+  final _clients = <TmdbClient>{};
   Future<void> Function(HttpRequest)? intercept;
   bool failDetail = false, failImages = false;
   Future<void>? detailGate;
@@ -33,14 +34,18 @@ class TmdbFixture {
   static Future<TmdbFixture> start() async =>
       TmdbFixture._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
   Uri get base => Uri.parse('http://127.0.0.1:${server.port}/');
-  TmdbClient client({Duration timeout = const Duration(seconds: 2)}) =>
-      TmdbClient(
-        apiBase: base.resolve('3/'),
-        imageBase: base.resolve('t/p/'),
-        allowInsecureForTesting: true,
-        timeout: timeout,
-        createHttpClient: () => fixtureHttpClient(),
-      );
+  TmdbClient client({Duration timeout = const Duration(seconds: 2)}) {
+    final client = TmdbClient(
+      apiBase: base.resolve('3/'),
+      imageBase: base.resolve('t/p/'),
+      allowInsecureForTesting: true,
+      timeout: timeout,
+      createHttpClient: () => fixtureHttpClient(),
+    );
+    _clients.add(client);
+    return client;
+  }
+
   Map<String, dynamic> candidate(int id) => {
     'id': id,
     'title': '电影 $id',
@@ -317,5 +322,10 @@ class TmdbFixture {
   }
 
   Future<void>? _closing;
-  Future<void> close() => _closing ??= server.close(force: true).then((_) {});
+  Future<void> close() => _closing ??= () async {
+    for (final client in _clients) {
+      client.close();
+    }
+    await server.close(force: true);
+  }();
 }

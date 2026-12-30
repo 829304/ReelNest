@@ -43,8 +43,8 @@ class HealthOverview extends StatelessWidget {
     final good = Color(dark ? 0xFF45D67F : 0xFF1F9D57);
     final rings = [
       _Ring(
-        title: '健康评分',
-        value: '$health%',
+        title: '巡检得分',
+        value: '$health 分',
         note: issues == 0 ? '未发现待处理项' : '$issues 项需处理',
         icon: Icons.verified_outlined,
         progress: health / 100,
@@ -160,7 +160,9 @@ class _Ring extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Tooltip(
-                    message: note,
+                    message: title == '巡检得分'
+                        ? '从 100 分起，每个待处理项扣 7 分，最多扣 82 分。'
+                        : note,
                     child: Text(
                       note,
                       maxLines: 1,

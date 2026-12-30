@@ -1,3 +1,5 @@
+import '../../home/application/home_source.dart';
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -38,6 +40,62 @@ class LibraryHealthPage extends ConsumerStatefulWidget {
 class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
     with WidgetsBindingObserver {
   bool _expanded = true;
+  String _tool = '全部';
+  Widget _tools(LibraryHealthSnapshot snapshot) {
+    final counts = {
+      '来源': snapshot.offline.length,
+      '元数据': snapshot.metadataGaps.length,
+      '失效文件': snapshot.missing.length,
+      '失效链接': snapshot.unhealthyURLs.length,
+      '重复项': snapshot.duplicates.length,
+      '详情资料': snapshot.detailGaps.length,
+    };
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      margin: const EdgeInsets.only(bottom: 18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(
+          colors: [
+            colors.primary.withValues(alpha: .12),
+            colors.surfaceContainerLow,
+          ],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '维护工具',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final name in ['全部', ...counts.keys])
+                ChoiceChip(
+                  key: ValueKey('health-tool-$name'),
+                  selected: _tool == name,
+                  label: Text(name == '全部' ? name : '$name  ${counts[name]}'),
+                  onSelected: (_) => setState(() => _tool = name),
+                ),
+            ],
+          ),
+          if (counts[_tool] == 0 && snapshot.evaluationComplete)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text('当前分类暂无待处理项。'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  bool _shows(String name) => _tool == '全部' || _tool == name;
   bool _saving = false;
   bool _cleaning = false;
   String? _error;
@@ -475,305 +533,316 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
             ),
           ),
       ],
-      const EmbyCacheDashboard(),
-      _heading(
-        '监测中心',
-        '挂载源在线状态与元数据缺口集中管理，不再在下方重复列出。',
-        icon: Icons.monitor_heart_outlined,
-        badge: snapshot.offline.isEmpty && gaps.isEmpty
-            ? '状态良好'
-            : '${snapshot.offline.length + gaps.length} 项待处理',
-      ),
-      _HealthCard(
-        title: '挂载源在线监测',
-        status: snapshot.offline.isEmpty
-            ? '全部在线'
-            : '${snapshot.offline.length} 个离线',
-        accent: const Color(0xFF0EA5E9),
-        children: [
-          if (sources.isEmpty)
-            const Text('没有需要检测挂载路径的本地来源；远程视频资料检查显示在下方。')
-          else
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = ((constraints.maxWidth + 10) / 274)
-                    .floor()
-                    .clamp(1, 100);
-                final width =
-                    (constraints.maxWidth - (columns - 1) * 10) / columns;
-                return Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    for (final source in sources)
-                      SizedBox(
-                        width: width,
-                        child: _sourceRow(source, snapshot, palette, scanning),
-                      ),
-                  ],
-                );
-              },
-            ),
-          Divider(color: palette.border),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  snapshot.offline.isEmpty
-                      ? '全部来源连通正常'
-                      : '${snapshot.offline.length} 个来源需要重新挂载或检查',
-                  style: TextStyle(fontSize: 11, color: palette.secondary),
-                ),
-              ),
-              SourceSheetButton(
-                label: '源配置',
-                height: 27,
-                horizontalPadding: 11,
-                onPressed: () => context.go('/sources'),
-              ),
-            ],
-          ),
-        ],
-      ),
-      const SizedBox(height: 14),
-      _HealthCard(
-        title: '影视元数据监测',
-        status: gaps.isEmpty ? '完整' : '${gaps.length} 项缺口',
-        accent: const Color(0xFF6366F1),
-        children: [
-          Text(
-            '缺少封面、年份或简介的会列在这里。',
-            style: TextStyle(fontSize: 11, color: palette.secondary),
-          ),
-          if (gaps.isEmpty)
-            const Text('影视元数据完整，无需补充。', style: TextStyle(fontSize: 11))
-          else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 164),
-              child: ListView.separated(
-                shrinkWrap: true,
-                primary: false,
-                itemCount: gaps.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 7),
-                itemBuilder: (_, index) {
-                  final item = gaps[index],
-                      fields = snapshot.metadataGaps[item.identity]!;
-                  return Tooltip(
-                    message: '缺少：${fields.join('、')}',
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: palette.control.withValues(alpha: .72),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.cardTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+      if (usesDesktopShell) _tools(snapshot),
+      if (_tool == '全部') const EmbyCacheDashboard(),
+      if (_shows('来源') || _shows('元数据'))
+        _heading(
+          '监测中心',
+          '挂载源在线状态与元数据缺口集中管理，不再在下方重复列出。',
+          icon: Icons.monitor_heart_outlined,
+          badge: snapshot.offline.isEmpty && gaps.isEmpty
+              ? '状态良好'
+              : '${snapshot.offline.length + gaps.length} 项待处理',
+        ),
+      if (_shows('来源'))
+        _HealthCard(
+          title: '挂载源在线监测',
+          status: snapshot.offline.isEmpty
+              ? '全部在线'
+              : '${snapshot.offline.length} 个离线',
+          accent: const Color(0xFF0EA5E9),
+          children: [
+            if (sources.isEmpty)
+              const Text('没有需要检测挂载路径的本地来源；远程视频资料检查显示在下方。')
+            else
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = ((constraints.maxWidth + 10) / 274)
+                      .floor()
+                      .clamp(1, 100);
+                  final width =
+                      (constraints.maxWidth - (columns - 1) * 10) / columns;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final source in sources)
+                        SizedBox(
+                          width: width,
+                          child: _sourceRow(
+                            source,
+                            snapshot,
+                            palette,
+                            scanning,
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            fields.length == 1
-                                ? '缺${fields.first}'
-                                : '缺${fields.first}等 ${fields.length} 项',
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: palette.secondary,
-                            ),
-                          ),
-                          _action(
-                            supplementableIDs.contains(item.identity)
-                                ? '搜索并补充元数据'
-                                : '此来源不参与本地元数据补充',
-                            SourceGlyph.search,
-                            supplement.running ||
-                                    !supplementableIDs.contains(item.identity)
-                                ? null
-                                : _supplementMetadata,
-                          ),
-                          _action(
-                            '永久忽略此检查结果，可在设置中恢复',
-                            SourceGlyph.eyeOff,
-                            _saving
-                                ? null
-                                : () => _ignore((
-                                    kind: HealthIssueKind.missingMetadata,
-                                    sourceId: item.identity.sourceId,
-                                    localId: item.identity.localId,
-                                  )),
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
+                    ],
                   );
                 },
               ),
-            ),
-          if (supplementable.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            Divider(color: palette.border),
             Row(
               children: [
-                SourceSheetButton(
-                  key: const ValueKey('supplement-metadata'),
-                  label: supplement.running ? '补充中…' : '一键补充',
-                  icon: const SourceLineIcon(SourceGlyph.plus, size: 13),
-                  prominent: true,
-                  height: 29,
-                  horizontalPadding: 11,
-                  onPressed: supplement.running ? null : _supplementMetadata,
+                Expanded(
+                  child: Text(
+                    snapshot.offline.isEmpty
+                        ? '全部来源连通正常'
+                        : '${snapshot.offline.length} 个来源需要重新挂载或检查',
+                    style: TextStyle(fontSize: 11, color: palette.secondary),
+                  ),
                 ),
-                if (supplement.running) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: LinearProgressIndicator(
-                      key: const ValueKey('supplement-metadata-progress'),
-                      value: supplement.total > 0
-                          ? (supplement.processed / supplement.total)
-                                .clamp(0.0, 1.0)
-                                .toDouble()
-                          : null,
-                      minHeight: 5,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                  const SizedBox(width: 9),
-                  Text(
-                    supplement.total > 0
-                        ? '${supplement.processed}/${supplement.total}'
-                        : '准备中…',
-                    style: TextStyle(fontSize: 10, color: palette.secondary),
-                  ),
-                ],
+                SourceSheetButton(
+                  label: '源配置',
+                  height: 27,
+                  horizontalPadding: 11,
+                  onPressed: () => context.go('/sources'),
+                ),
               ],
             ),
           ],
-          if (supplement.message != null ||
-              (!supplement.running && supplement.processed > 0)) ...[
-            const SizedBox(height: 10),
-            AppInlineNotice(
-              key: const ValueKey('supplement-metadata-result'),
-              message:
-                  supplement.message ??
-                  '补充完成：已更新 ${supplement.updated} 项，跳过 ${supplement.skipped} 项，失败 ${supplement.failed} 项。',
-              kind: supplement.warningCount > 0 || supplement.failed > 0
-                  ? AppFeedbackKind.warning
-                  : supplement.running
-                  ? AppFeedbackKind.information
-                  : AppFeedbackKind.success,
-            ),
-          ],
-        ],
-      ),
-      _heading(
-        '健康详情',
-        '失效文件、失效链接、重复条目与影视详情资料集中处理。',
-        icon: Icons.fact_check_outlined,
-        badge:
-            '${missing.length + snapshot.duplicates.length + snapshot.detailGapItems.length + snapshot.unhealthyURLs.length} 项',
-      ),
-      if (missing.isEmpty)
-        const AppInlineNotice(message: '未发现失效文件。')
-      else
+        ),
+      const SizedBox(height: 14),
+      if (_shows('元数据'))
         _HealthCard(
-          title: '失效文件/播放路径',
-          status: '${missing.length} 项',
-          accent: palette.accent,
-          expanded: _expanded,
-          onToggle: () => setState(() => _expanded = !_expanded),
+          title: '影视元数据监测',
+          status: gaps.isEmpty ? '完整' : '${gaps.length} 项缺口',
+          accent: const Color(0xFF6366F1),
           children: [
             Text(
-              '本地文件不存在或远程视频没有可播放路径。确认失效后可仅从内部索引移除。',
+              '缺少封面、年份或简介的会列在这里。',
               style: TextStyle(fontSize: 11, color: palette.secondary),
             ),
-            if (_expanded)
+            if (gaps.isEmpty)
+              const Text('影视元数据完整，无需补充。', style: TextStyle(fontSize: 11))
+            else
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 430),
+                constraints: const BoxConstraints(maxHeight: 164),
                 child: ListView.separated(
                   shrinkWrap: true,
                   primary: false,
-                  itemCount: missing.length,
-                  separatorBuilder: (_, _) =>
-                      Divider(height: 1, color: palette.border),
+                  itemCount: gaps.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 7),
                   itemBuilder: (_, index) {
-                    final item = missing[index];
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.cardTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                    final item = gaps[index],
+                        fields = snapshot.metadataGaps[item.identity]!;
+                    return Tooltip(
+                      message: '缺少：${fields.join('、')}',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.control.withValues(alpha: .72),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.cardTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  item.identity.localId,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: palette.secondary,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                          SourceSheetButton(
-                            label: '查看',
-                            height: 30,
-                            horizontalPadding: 9,
-                            onPressed: () => _open(item),
-                          ),
-                          _action(
-                            '永久忽略此检查结果，可在设置中恢复',
-                            SourceGlyph.eyeOff,
-                            _saving
-                                ? null
-                                : () => _ignore((
-                                    kind: HealthIssueKind.missingFile,
-                                    sourceId: item.identity.sourceId,
-                                    localId: item.identity.localId,
-                                  )),
-                          ),
-                          if (snapshot.safeMissing.contains(item.identity))
-                            SourceSheetButton(
-                              label: '移出索引',
-                              height: 30,
-                              horizontalPadding: 9,
-                              onPressed: scanning || _cleaning
+                            const SizedBox(width: 8),
+                            Text(
+                              fields.length == 1
+                                  ? '缺${fields.first}'
+                                  : '缺${fields.first}等 ${fields.length} 项',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: palette.secondary,
+                              ),
+                            ),
+                            _action(
+                              supplementableIDs.contains(item.identity)
+                                  ? '搜索并补充元数据'
+                                  : '此来源不参与本地元数据补充',
+                              SourceGlyph.search,
+                              supplement.running ||
+                                      !supplementableIDs.contains(item.identity)
                                   ? null
-                                  : () => _removeMissing(snapshot, [item]),
+                                  : _supplementMetadata,
                             ),
-                        ],
+                            _action(
+                              '永久忽略此检查结果，可在设置中恢复',
+                              SourceGlyph.eyeOff,
+                              _saving
+                                  ? null
+                                  : () => _ignore((
+                                      kind: HealthIssueKind.missingMetadata,
+                                      sourceId: item.identity.sourceId,
+                                      localId: item.identity.localId,
+                                    )),
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   },
                 ),
               ),
+            if (supplementable.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  SourceSheetButton(
+                    key: const ValueKey('supplement-metadata'),
+                    label: supplement.running ? '补充中…' : '一键补充',
+                    icon: const SourceLineIcon(SourceGlyph.plus, size: 13),
+                    prominent: true,
+                    height: 29,
+                    horizontalPadding: 11,
+                    onPressed: supplement.running ? null : _supplementMetadata,
+                  ),
+                  if (supplement.running) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        key: const ValueKey('supplement-metadata-progress'),
+                        value: supplement.total > 0
+                            ? (supplement.processed / supplement.total)
+                                  .clamp(0.0, 1.0)
+                                  .toDouble()
+                            : null,
+                        minHeight: 5,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Text(
+                      supplement.total > 0
+                          ? '${supplement.processed}/${supplement.total}'
+                          : '准备中…',
+                      style: TextStyle(fontSize: 10, color: palette.secondary),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+            if (supplement.message != null ||
+                (!supplement.running && supplement.processed > 0)) ...[
+              const SizedBox(height: 10),
+              AppInlineNotice(
+                key: const ValueKey('supplement-metadata-result'),
+                message:
+                    supplement.message ??
+                    '补充完成：已更新 ${supplement.updated} 项，跳过 ${supplement.skipped} 项，失败 ${supplement.failed} 项。',
+                kind: supplement.warningCount > 0 || supplement.failed > 0
+                    ? AppFeedbackKind.warning
+                    : supplement.running
+                    ? AppFeedbackKind.information
+                    : AppFeedbackKind.success,
+              ),
+            ],
           ],
         ),
+      if (_tool != '来源' && _tool != '元数据')
+        _heading(
+          '健康详情',
+          '失效文件、失效链接、重复条目与影视详情资料集中处理。',
+          icon: Icons.fact_check_outlined,
+          badge:
+              '${missing.length + snapshot.duplicates.length + snapshot.detailGapItems.length + snapshot.unhealthyURLs.length} 项',
+        ),
+      if (_shows("失效文件"))
+        if (missing.isEmpty)
+          const AppInlineNotice(message: '未发现失效文件。')
+        else
+          _HealthCard(
+            title: '失效文件/播放路径',
+            status: '${missing.length} 项',
+            accent: palette.accent,
+            expanded: _expanded,
+            onToggle: () => setState(() => _expanded = !_expanded),
+            children: [
+              Text(
+                '本地文件不存在或远程视频没有可播放路径。确认失效后可仅从内部索引移除。',
+                style: TextStyle(fontSize: 11, color: palette.secondary),
+              ),
+              if (_expanded)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 430),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    primary: false,
+                    itemCount: missing.length,
+                    separatorBuilder: (_, _) =>
+                        Divider(height: 1, color: palette.border),
+                    itemBuilder: (_, index) {
+                      final item = missing[index];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.cardTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    item.identity.localId,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: palette.secondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SourceSheetButton(
+                              label: '查看',
+                              height: 30,
+                              horizontalPadding: 9,
+                              onPressed: () => _open(item),
+                            ),
+                            _action(
+                              '永久忽略此检查结果，可在设置中恢复',
+                              SourceGlyph.eyeOff,
+                              _saving
+                                  ? null
+                                  : () => _ignore((
+                                      kind: HealthIssueKind.missingFile,
+                                      sourceId: item.identity.sourceId,
+                                      localId: item.identity.localId,
+                                    )),
+                            ),
+                            if (snapshot.safeMissing.contains(item.identity))
+                              SourceSheetButton(
+                                label: '移出索引',
+                                height: 30,
+                                horizontalPadding: 9,
+                                onPressed: scanning || _cleaning
+                                    ? null
+                                    : () => _removeMissing(snapshot, [item]),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
       ..._advancedSections(snapshot, palette),
     ];
   }
@@ -795,7 +864,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
       growable: false,
     );
     return [
-      if (snapshot.unhealthyURLs.isNotEmpty) ...[
+      if (_shows("失效链接") && snapshot.unhealthyURLs.isNotEmpty) ...[
         const SizedBox(height: 14),
         _HealthCard(
           title: '失效链接',
@@ -890,7 +959,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
           ],
         ),
       ],
-      if (rows.isNotEmpty) ...[
+      if (_shows("重复项") && rows.isNotEmpty) ...[
         const SizedBox(height: 14),
         _HealthCard(
           title: '疑似重复条目',
@@ -943,7 +1012,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
           ],
         ),
       ],
-      if (details.isNotEmpty) ...[
+      if (_shows("详情资料") && details.isNotEmpty) ...[
         const SizedBox(height: 14),
         _HealthCard(
           title: '影视详情资料不完整',
@@ -978,7 +1047,8 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage>
           ],
         ),
       ],
-      if (snapshot.evaluationComplete &&
+      if (_tool == "全部" &&
+          snapshot.evaluationComplete &&
           snapshot.missing.isEmpty &&
           rows.isEmpty &&
           details.isEmpty &&

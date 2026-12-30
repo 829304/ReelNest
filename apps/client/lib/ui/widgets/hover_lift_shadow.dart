@@ -101,11 +101,9 @@ class _HoverLiftShadowState extends State<HoverLiftShadow> {
                   tween: Tween(end: _paintActive ? 1.0 : 0.0),
                   duration: reduceMotion ? Duration.zero : _motion,
                   curve: Curves.easeOutCubic,
-                  builder: (_, opacity, _) => AnimatedScale(
-                    scale: _paintActive && !reduceMotion ? widget.scale : 1,
+                  builder: (_, opacity, _) => Transform.scale(
+                    scale: reduceMotion ? 1 : 1 + (widget.scale - 1) * opacity,
                     alignment: Alignment.bottomCenter,
-                    duration: reduceMotion ? Duration.zero : _motion,
-                    curve: Curves.easeOutCubic,
                     child: ClipPath(
                       clipper: _OutsideCardClipper(widget.cornerRadius),
                       child: DecoratedBox(

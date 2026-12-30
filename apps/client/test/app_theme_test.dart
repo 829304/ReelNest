@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:reelnest/ui/theme/source_sheet_palette.dart';
+import 'package:reelnest/ui/widgets/library_state_panel.dart';
+import 'package:reelnest/ui/widgets/source_policy_switch.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelnest/ui/theme/app_palette.dart';
 import 'package:reelnest/ui/theme/app_theme.dart';
@@ -9,6 +13,201 @@ import 'package:reelnest/ui/widgets/source_sheet_button.dart';
 import 'support/test_window.dart';
 
 void main() {
+  test('pane margins use logical width and cap ultrawide reading area', () {
+    expect(DesignTokens.contentInset(320), 12);
+    expect(DesignTokens.contentInset(479.5), 20);
+    expect(DesignTokens.contentInset(960, normal: 36), 36);
+    for (final width in [1600.25, 2560.0, 3840.0]) {
+      expect(width - 2 * DesignTokens.contentInset(width), 1440);
+    }
+    expect(DesignTokens.searchHeight(TextScaler.noScaling), 41);
+    expect(
+      DesignTokens.searchHeight(const TextScaler.linear(2)),
+      greaterThan(41),
+    );
+  });
+
+  test('desktop scrollbar and route motion are consistent in both themes', () {
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      final palette = theme.extension<AppPalette>()!;
+      final scrollbar = AppTheme.desktopScrollbar(palette);
+      final thickness = scrollbar.thickness!;
+      expect(thickness.resolve({}), 5);
+      expect(thickness.resolve({WidgetState.hovered}), 7);
+      const dragging = {WidgetState.hovered, WidgetState.dragged};
+      expect(thickness.resolve(dragging), 9);
+      expect(scrollbar.thumbColor!.resolve(dragging), palette.accent);
+      for (final target in [
+        TargetPlatform.linux,
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+      ]) {
+        final builder = theme.pageTransitionsTheme.builders[target]!;
+        expect(builder.transitionDuration, DesignTokens.contentCrossfadeMotion);
+        expect(
+          builder.reverseTransitionDuration,
+          DesignTokens.contentCrossfadeMotion,
+        );
+      }
+    }
+  });
+
+  testWidgets('reduced motion skeleton exposes one label and no sweep', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: LibraryLoadingPanel(
+              palette: SourceSheetPalette(false),
+              title: '正在读取',
+              subtitle: '请稍候',
+              rows: 2,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.bySemanticsLabel('正在读取，请稍候'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<AppSkeletonBlock>(find.byType(AppSkeletonBlock))
+          .map((b) => b.shimmer),
+      orderedEquals(List.filled(6, 1.0)),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  test('v1.5 warm colors and readable action pairs in both themes', () {
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      final dark = theme.brightness == Brightness.dark;
+      final p = theme.extension<AppPalette>()!;
+      final sheet = SourceSheetPalette(dark);
+      expect(
+        theme.scaffoldBackgroundColor,
+        Color(dark ? 0xff0d0a07 : 0xfff6f1e8),
+      );
+      expect(p.accent, Color(dark ? 0xffe3a84b : 0xff966013));
+      expect(sheet.card, theme.cardTheme.color);
+      expect(sheet.activePill, theme.listTileTheme.selectedTileColor);
+      expect(
+        theme.checkboxTheme.checkColor!.resolve({WidgetState.selected}),
+        p.onAccent,
+      );
+      final colors = theme.colorScheme;
+      for (final (foreground, background) in [
+        (p.onAccent, p.accent),
+        (p.onAccent, p.prominentEnd),
+        (p.title, p.page),
+        (p.secondary, p.surface),
+        (colors.onError, colors.error),
+        (p.searchPlaceholder, p.searchFill),
+      ]) {
+        final a = foreground.computeLuminance() + .05;
+        final b = background.computeLuminance() + .05;
+        expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
+  testWidgets('source controls follow live theme and keyboard focus', (
+    tester,
+  ) async {
+    var enabled = false;
+    for (final theme in [AppTheme.dark, AppTheme.light]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Column(
+              children: [
+                SourcePolicySwitch(
+                  label: '自动扫描',
+                  value: enabled,
+                  onChanged: (v) => enabled = v,
+                ),
+                SourceSheetButton(
+                  label: '删除',
+                  prominent: true,
+                  danger: true,
+                  onPressed: () {},
+                ),
+                SourceSheetButton(
+                  label: '添加',
+                  prominent: true,
+                  onPressed: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final buttons = tester
+          .widgetList<TextButton>(find.byType(TextButton))
+          .toList();
+      expect(
+        buttons[1].style!.foregroundColor!.resolve({}),
+        theme.colorScheme.onError,
+      );
+      expect(
+        buttons[2].style!.foregroundColor!.resolve({}),
+        theme.colorScheme.onPrimary,
+      );
+      expect(
+        buttons.first.style!.side!.resolve({WidgetState.focused})!.color,
+        theme.colorScheme.primary,
+      );
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(enabled, isTrue);
+  });
+
+  testWidgets('reduced motion status and poster retain label and retry', (
+    tester,
+  ) async {
+    var retries = 0;
+    setTestWindow(tester, const Size(320, 560));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark,
+        home: MediaQuery(
+          data: const MediaQueryData(
+            disableAnimations: true,
+            textScaler: TextScaler.linear(2),
+          ),
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  const LibraryPosterPlaceholder(),
+                  LibraryStatusPanel(
+                    palette: SourceSheetPalette(true),
+                    icon: Icons.cloud_off,
+                    title: '暂时离线',
+                    message: '请检查连接后重试',
+                    actionLabel: '重试',
+                    onAction: () => retries++,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.bySemanticsLabel('正在加载海报'), findsOneWidget);
+    await tester.tap(find.text('重试'));
+    expect(retries, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   test('ordinary page menus share the compact desktop surface', () {
     for (final theme in [AppTheme.light, AppTheme.dark]) {
       final palette = theme.extension<AppPalette>()!;
@@ -56,7 +255,7 @@ void main() {
     }
   });
 
-  test('ordinary controls resolve the original desktop interaction states', () {
+  test('desktop controls distinguish selection, focus and disabled states', () {
     for (final theme in [AppTheme.light, AppTheme.dark]) {
       final palette = theme.extension<AppPalette>()!;
       final filled = theme.filledButtonTheme.style!;
@@ -80,7 +279,7 @@ void main() {
       );
       expect(
         filled.side!.resolve({WidgetState.focused})!.color,
-        palette.iconGlyph,
+        palette.onAccent,
       );
 
       expect(
@@ -92,7 +291,10 @@ void main() {
         outlined.backgroundColor!.resolve({WidgetState.hovered}),
         isNot(palette.surface),
       );
-      expect(outlined.side!.resolve({WidgetState.focused})!.width, 1.35);
+      expect(
+        outlined.side!.resolve({WidgetState.focused})!.width,
+        DesignTokens.focusWidth,
+      );
 
       expect(standard.backgroundColor!.resolve({}), palette.control);
       expect(

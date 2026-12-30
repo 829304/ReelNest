@@ -30,13 +30,27 @@ class _TransactionLifetime {
 class LibraryDatabase extends GeneratedDatabase {
   LibraryDatabase(super.executor);
 
-  static const _busyTimeout = 'PRAGMA busy_timeout = 5000';
+  // A second desktop window can open while the main window commits its
+  // startup transaction. Keep SQLite waiting through that short exclusive
+  // window instead of surfacing a transient `database is locked` error.
+  static const _busyTimeout = 'PRAGMA busy_timeout = 15000';
 
   // SQLite collations are connection-local, including in the background isolate.
   static void setup(Database database) {
     // Drift reads user_version before beforeOpen. A main-window commit can
     // briefly hold an exclusive lock even on an already initialized library.
     database.execute(_busyTimeout);
+    // The first connection enables WAL for future windows. A later window may
+    // open while another process holds an exclusive startup lock, in which
+    // case SQLite rejects the idempotent journal-mode write. The existing WAL
+    // mode remains usable, so leave it unchanged and continue to schema reads.
+    try {
+      database.execute('PRAGMA journal_mode = WAL');
+    } catch (error) {
+      if (!error.toString().toLowerCase().contains('database is locked')) {
+        rethrow;
+      }
+    }
     database.createCollation(
       name: 'library_title',
       function: (a, b) => libraryTitleCompare(a ?? '', b ?? ''),

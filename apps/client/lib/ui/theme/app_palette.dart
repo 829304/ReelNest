@@ -1,11 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'design_tokens.dart';
-
-/// The normal-page color roles translated from AppColors.swift.
-///
-/// Pages consume semantic roles rather than rebuilding approximate colors.
-/// Music's future standalone theme intentionally does not use this palette.
+/// Desktop color roles shared by normal pages, menus and source sheets.
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   const AppPalette({
@@ -26,51 +21,57 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.searchFill,
     required this.searchPlaceholder,
     required this.shadow,
-    required this.prominentStart,
+    required this.onAccent,
+    required this.success,
+    required this.warning,
     required this.prominentEnd,
   });
 
   const AppPalette.light()
-    : page = const Color(0xFFF6F8FC),
-      sidebarTop = const Color(0xFFF8FAFD),
-      sidebarBottom = const Color(0xFFF3F6FA),
-      surface = Colors.white,
-      control = const Color(0xFFF1F3F7),
-      border = const Color(0xFFEDF0F5),
-      rowDivider = const Color(0xFFF1F4F8),
-      title = const Color(0xFF1D1D1F),
-      body = const Color(0xFF334155),
-      secondary = const Color(0xFF5A6478),
-      subtle = const Color(0xFF9AA3B4),
-      iconChip = const Color(0xFFE7F0FD),
-      iconGlyph = DesignTokens.blue,
-      hoverFill = const Color(0xFFF1F3F7),
-      searchFill = const Color(0xFFEEF1F6),
-      searchPlaceholder = const Color(0xFFAAB2C0),
-      shadow = const Color(0xFF283C64),
-      prominentStart = DesignTokens.blue,
-      prominentEnd = DesignTokens.cyan;
+    : page = const Color(0xFFF6F1E8),
+      sidebarTop = const Color(0xFFFBF7F0),
+      sidebarBottom = const Color(0xFFFBF7F0),
+      surface = const Color(0xFFFFFDF9),
+      control = const Color(0xFFEEE6D9),
+      border = const Color(0xFFDFD4C3),
+      rowDivider = const Color(0xFFDFD4C3),
+      title = const Color(0xFF211A12),
+      body = const Color(0xFF211A12),
+      secondary = const Color(0xFF756A5C),
+      subtle = const Color(0xFF756A5C),
+      iconChip = const Color(0xFFF6E5C7),
+      iconGlyph = const Color(0xFF966013),
+      hoverFill = const Color(0xFFE9DECC),
+      searchFill = const Color(0xFFEEE6D9),
+      searchPlaceholder = const Color(0xFF6B6052),
+      shadow = const Color(0xFF1E1207),
+      onAccent = const Color(0xFFFFFFFF),
+      success = const Color(0xFF2C7A4B),
+      warning = const Color(0xFF925C0B),
+      prominentEnd = const Color(0xFF81500C);
 
   const AppPalette.dark()
-    : page = const Color(0xFF101722),
-      sidebarTop = const Color(0xFF182432),
-      sidebarBottom = const Color(0xFF121B27),
-      surface = const Color(0xFF213040),
-      control = const Color(0xFF263647),
-      border = const Color(0xFF334459),
-      rowDivider = const Color(0xD1334459),
-      title = const Color(0xFFF5F5F7),
-      body = const Color(0xFFF1F4F8),
-      secondary = const Color(0xFFA8B4C3),
-      subtle = const Color(0xCFA8B4C3),
-      iconChip = const Color(0xFF283D54),
-      iconGlyph = const Color(0xFF8BC4FF),
-      hoverFill = const Color(0xFF263647),
-      searchFill = const Color(0xFF263647),
-      searchPlaceholder = const Color(0xB8A8B4C3),
-      shadow = Colors.black,
-      prominentStart = const Color(0xFF397DBD),
-      prominentEnd = const Color(0xFF277E98);
+    : page = const Color(0xFF0D0A07),
+      sidebarTop = const Color(0xFF120F0B),
+      sidebarBottom = const Color(0xFF120F0B),
+      surface = const Color(0xFF1A1510),
+      control = const Color(0xFF272019),
+      border = const Color(0xFF342A20),
+      rowDivider = const Color(0xFF342A20),
+      title = const Color(0xFFF7EFE2),
+      body = const Color(0xFFF7EFE2),
+      secondary = const Color(0xFFB5A693),
+      subtle = const Color(0xFFB5A693),
+      iconChip = const Color(0xFF3A2B16),
+      iconGlyph = const Color(0xFFE3A84B),
+      hoverFill = const Color(0xFF342A20),
+      searchFill = const Color(0xFF272019),
+      searchPlaceholder = const Color(0xFFB5A693),
+      shadow = const Color(0xFF000000),
+      onAccent = const Color(0xFF1D1408),
+      success = const Color(0xFF4CC38A),
+      warning = const Color(0xFFF2B24C),
+      prominentEnd = const Color(0xFFF1BF71);
 
   final Color page;
   final Color sidebarTop;
@@ -89,7 +90,13 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color searchFill;
   final Color searchPlaceholder;
   final Color shadow;
-  final Color prominentStart;
+  final Color onAccent;
+  final Color success;
+  final Color warning;
+
+  Color get accent => iconGlyph;
+  Color get selected => iconChip;
+  Color get prominentStart => accent;
   final Color prominentEnd;
 
   LinearGradient get prominentGradient => LinearGradient(
@@ -117,7 +124,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? searchFill,
     Color? searchPlaceholder,
     Color? shadow,
-    Color? prominentStart,
+    Color? onAccent,
+    Color? success,
+    Color? warning,
     Color? prominentEnd,
   }) => AppPalette(
     page: page ?? this.page,
@@ -137,7 +146,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
     searchFill: searchFill ?? this.searchFill,
     searchPlaceholder: searchPlaceholder ?? this.searchPlaceholder,
     shadow: shadow ?? this.shadow,
-    prominentStart: prominentStart ?? this.prominentStart,
+    onAccent: onAccent ?? this.onAccent,
+    success: success ?? this.success,
+    warning: warning ?? this.warning,
     prominentEnd: prominentEnd ?? this.prominentEnd,
   );
 
@@ -166,7 +177,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
         t,
       )!,
       shadow: Color.lerp(shadow, other.shadow, t)!,
-      prominentStart: Color.lerp(prominentStart, other.prominentStart, t)!,
+      onAccent: Color.lerp(onAccent, other.onAccent, t)!,
+      success: Color.lerp(success, other.success, t)!,
+      warning: Color.lerp(warning, other.warning, t)!,
       prominentEnd: Color.lerp(prominentEnd, other.prominentEnd, t)!,
     );
   }

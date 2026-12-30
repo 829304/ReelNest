@@ -884,16 +884,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 20));
       }
-      await tester.tap(
-        find
-            .byWidgetPredicate(
-              (w) =>
-                  w is TextButton &&
-                  w.child is SizedBox &&
-                  (w.child as SizedBox).width == double.infinity,
-            )
-            .last,
-      );
+      await tester.tap(find.text('A series').hitTestable().last);
       await tester.pumpAndSettle();
       for (var n = 0; n < 100 && find.text('第 1 季').evaluate().isEmpty; n++) {
         await tester.runAsync(

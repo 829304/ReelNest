@@ -464,7 +464,36 @@ void main() {
   });
 
   testWidgets(
-    'desktop settings keep original width order fixed header and route state',
+    'settings reveals focused tab without activating it on resize',
+    (tester) async {
+      await start(tester, const Size(1280, 800));
+      await tester.tap(find.byKey(const ValueKey('nav-设置')));
+      await tester.pumpAndSettle();
+      final last = find.byKey(const ValueKey('settings-tab-关于'));
+      final focus = tester.widget<TextButton>(last).focusNode!;
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      for (final width in [780.0, 660.0, 1280.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpAndSettle();
+        expect(focus.hasFocus, isTrue);
+        expect(last.hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('settings-section-appearance')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    'desktop settings switch categories and retain route state',
     (tester) async {
       await start(tester, const Size(1280, 800));
       await tester.tap(find.byKey(const ValueKey('nav-设置')));
@@ -477,14 +506,17 @@ void main() {
       );
       expect(header, findsOneWidget);
       expect(appearance, findsOneWidget);
-      expect(tester.getSize(appearance).width, closeTo(860, .1));
-      expect(
-        tester.getTopLeft(appearance).dy,
-        lessThan(tester.getTopLeft(find.text('视频播放与缓存')).dy),
-      );
-
+      expect(tester.getSize(appearance).width, lessThanOrEqualTo(860));
+      await tester.tap(find.byKey(const ValueKey('settings-tab-字幕')));
+      await tester.pumpAndSettle();
+      expect(appearance, findsNothing);
       final headerTop = tester.getTopLeft(header).dy;
-      final scrollable = settingsPageScroll();
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const PageStorageKey("settings-字幕")),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       final subtitleLanguage = find.byKey(
         const ValueKey('online-subtitle-language'),
       );
@@ -502,7 +534,7 @@ void main() {
       expect(settingFocus?.hasFocus, isTrue);
 
       final offset = tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(offset, greaterThan(300));
+
       expect(tester.getTopLeft(header).dy, closeTo(headerTop, .1));
 
       await tester.tap(find.byKey(const ValueKey('nav-首页')));
@@ -511,10 +543,35 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        tester.state<ScrollableState>(settingsPageScroll()).position.pixels,
+        tester.state<ScrollableState>(scrollable).position.pixels,
         closeTo(offset, .1),
       );
       expect(settingFocus?.hasFocus, isTrue);
+      Future<void> selectTab(String name) async {
+        final tab = find.byKey(ValueKey('settings-tab-$name'));
+        await tester.ensureVisible(tab);
+        await tester.tap(tab);
+        await tester.pumpAndSettle();
+      }
+
+      await selectTab('媒体库');
+      final list = find
+          .descendant(
+            of: find.byKey(const PageStorageKey('settings-媒体库')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(list, const Offset(0, -450));
+      await tester.pumpAndSettle();
+      final position = tester.state<ScrollableState>(list).position.pixels;
+      expect(position, greaterThan(0));
+      await selectTab('外观');
+      await selectTab('媒体库');
+      expect(
+        tester.state<ScrollableState>(list).position.pixels,
+        closeTo(position, .1),
+      );
+
       expect(tester.takeException(), isNull);
     },
     variant: const TargetPlatformVariant({
