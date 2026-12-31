@@ -154,6 +154,7 @@ void main() {
       overrides: [
         sourceRepositoryProvider.overrideWithValue(database),
         sourcesProvider.overrideWith((_) async => [source]),
+        sidebarSourcesProvider.overrideWith((_) async => [source]),
         vaultMediaClassProvider.overrideWith((_, _) async => false),
         metadataHistoryRepositoryProvider.overrideWithValue(repository),
         latestMetadataCorrectionProvider.overrideWith((_, identity) async {

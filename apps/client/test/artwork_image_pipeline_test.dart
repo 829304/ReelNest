@@ -401,47 +401,47 @@ void main() {
     },
   );
 
-  testWidgets('macOS drains evicted image handles once while hidden', (
-    tester,
-  ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    final counts = ArtworkCounters();
-    final queue = ArtworkDecodeQueue(counters: counts);
-    final pipeline = ArtworkImagePipeline(
-      decodes: queue,
-      maximumBytes: 16,
-      backgroundBytes: 8,
-      hiddenBytes: 4,
-    );
-    final binding = tester.binding;
-    addTearDown(() {
+  testWidgets(
+    'macOS drains evicted image handles once while hidden',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      final counts = ArtworkCounters();
+      final queue = ArtworkDecodeQueue(counters: counts);
+      final pipeline = ArtworkImagePipeline(
+        decodes: queue,
+        maximumBytes: 16,
+        backgroundBytes: 8,
+        hiddenBytes: 4,
+      );
+      final binding = tester.binding;
+      addTearDown(() {
+        binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.resumed);
+        pipeline.dispose();
+        queue.dispose();
+      });
+      await tester.runAsync(() async {
+        for (final id in ['a', 'b', 'c']) {
+          await resolve(pipeline.image(key(id), () async => png));
+        }
+      });
+      expect(counts.streams, 3);
+      binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.hidden);
+      expect(binding.framesEnabled, isFalse);
+      await tester.pump(const Duration(seconds: 4));
+      expect(counts.streams, 3);
+      await tester.pump(const Duration(seconds: 2));
+      expect(counts.streams, 1);
+      expect(binding.framesEnabled, isFalse);
+      var extraFrame = false;
+      binding.addPostFrameCallback((_) => extraFrame = true);
+      await tester.pump(const Duration(seconds: 6));
+      expect(extraFrame, isFalse);
       binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.resumed);
-      debugDefaultTargetPlatformOverride = null;
-      pipeline.dispose();
-      queue.dispose();
-    });
-    await tester.runAsync(() async {
-      for (final id in ['a', 'b', 'c']) {
-        await resolve(pipeline.image(key(id), () async => png));
-      }
-    });
-    expect(counts.streams, 3);
-    binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.hidden);
-    expect(binding.framesEnabled, isFalse);
-    await tester.pump(const Duration(seconds: 4));
-    expect(counts.streams, 3);
-    await tester.pump(const Duration(seconds: 2));
-    expect(counts.streams, 1);
-    expect(binding.framesEnabled, isFalse);
-    var extraFrame = false;
-    binding.addPostFrameCallback((_) => extraFrame = true);
-    await tester.pump(const Duration(seconds: 6));
-    expect(extraFrame, isFalse);
-    binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.resumed);
-    await tester.pump();
-    expect(extraFrame, isTrue);
-    expect(pipeline.cache.maximumSizeBytes, 16);
-  });
+      await tester.pump();
+      expect(extraFrame, isTrue);
+      expect(pipeline.cache.maximumSizeBytes, 16);
+    },
+  );
 
   testWidgets(
     'hidden budget is delayed, cancellable and restores the normal limit',

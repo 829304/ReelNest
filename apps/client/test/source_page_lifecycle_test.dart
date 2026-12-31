@@ -27,10 +27,8 @@ class _DelayedSources extends SourceRepository {
 
   @override
   Future<List<MediaSource>> sources({bool includeCounts = true}) async {
-    if (includeCounts) {
-      await pending?.future;
-      if (failure case final error?) throw error;
-    }
+    await pending?.future;
+    if (failure case final error?) throw error;
     return super.sources(includeCounts: includeCounts);
   }
 }
@@ -130,8 +128,10 @@ void main() {
     }
   }
 
-  void assertReload() {
-    final state = container.read(sourcesProvider);
+  void assertReload({bool sidebar = false}) {
+    final state = container.read(
+      sidebar ? sidebarSourcesProvider : sourcesProvider,
+    );
     expect(state.isLoading, isTrue);
     expect(state.hasValue, isTrue);
     expect(state.asData, isNull);
@@ -267,7 +267,7 @@ void main() {
       sources.pending = Completer<void>();
       sources.traceChanged();
       await tester.pumpAndSettle();
-      assertReload();
+      assertReload(sidebar: true);
       expect(find.text('此媒体源已移除。'), findsNothing);
       expect(find.text('详情影片'), findsNWidgets(2));
       expect(tester.element(find.byType(LocalMediaDetailPage)), same(element));

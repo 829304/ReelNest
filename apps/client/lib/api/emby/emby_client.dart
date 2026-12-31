@@ -781,6 +781,28 @@ class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
     final allowTransientRetry = method == 'GET';
     late Future<Uint8List> Function() sendWithRetry;
 
+    Future<void> retryDelay(Duration duration) async {
+      cancellation?.check();
+      if (cancellation == null) {
+        await Future<void>.delayed(duration);
+        return;
+      }
+      final done = Completer<void>();
+      final timer = Timer(duration, () {
+        if (!done.isCompleted) done.complete();
+      });
+      final unlisten = cancellation.listen(() {
+        timer.cancel();
+        if (!done.isCompleted) done.completeError(const ScanCancelled());
+      });
+      try {
+        await done.future;
+      } finally {
+        timer.cancel();
+        unlisten();
+      }
+    }
+
     Future<Uint8List> send() async {
       final parameters = {
         ...(resource?.queryParameters ?? query),
@@ -917,6 +939,7 @@ class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
           // probe is still waiting for a socket. The close is terminal for
           // that request and must not create a new backoff timer or request.
           if (_closed ||
+              cancellation?.isCancelled == true ||
               !allowTransientRetry ||
               retry >= 2 ||
               !transientNetwork) {
@@ -925,7 +948,7 @@ class EmbyClient implements RemoteMediaClient, HttpTelemetryClient {
           active?.abort();
           await activeBody.cancel();
           httpTelemetry.recordRetry();
-          await Future<void>.delayed(Duration(milliseconds: 250 * (retry + 1)));
+          await retryDelay(Duration(milliseconds: 250 * (retry + 1)));
           cancellation?.check();
         }
       }

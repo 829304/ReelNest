@@ -796,6 +796,7 @@ void main() {
       addTearDown(repository.close);
       await tester.pumpWidget(
         ProviderScope(
+          retry: (_, _) => null,
           overrides: [
             sourceRepositoryProvider.overrideWithValue(repository),
             onlineSubtitleSettingsRepositoryProvider.overrideWithValue(
