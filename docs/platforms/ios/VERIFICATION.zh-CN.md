@@ -857,6 +857,16 @@
 - 清理：临时测试、临时 `defines` 文件、运行日志与截图脚本均已删除；卸载模拟器应用并关闭模拟器；扫描整个 worktree 命中 4 个含凭据编译缓存（3 个 `build/ios/.../kernel_blob.bin` 与 1 个 `.dart_tool/flutter_build/.../app.dill`）并已删除，仓库及其他源码位置 0 处凭据残留；未向真实服务器写入收藏/已看/进度。
 - 未验证/限制：本轮为数据层只读联调，未进行真实 UI 页面截图、真实播放流/音轨/字幕/画质切换与播放器设置/截图/均衡器联调；未验证多版本（多 MediaSources）真实样本、真实剧集季集/相关影片详情 UI、写回操作及 iPhone 16 Pro 真机；Jellyfin/Plex 仍待服务器环境。
 
+### 真实 Emby 播放联调（2026-12-31）
+
+- 环境：iPhone 16 Pro / iOS 27.2 模拟器；同一真实 Emby 服务器（库 3，动画电影），临时 `integration_test/_real_emby_playback_test.dart` 与 `/tmp/reelnest_emby_defines.json`（600 权限）通过 `--dart-define-from-file` 注入；内存 SQLite/内存凭据，来源 `RemoteTraceSyncMode.disabled`，只读联调，不向服务器写回。
+- 真实播放项：使用同步得到的条目 `2432`（约 25:09，`1.16 GB`）通过 `IosPlayerPage` + 真实 `MediaKitVideoEngine` 播放；播放启动、位置推进、暂停/恢复、seek 到 8 秒、本地进度保存（8000 ms）均通过；测试后校验 `Track` 与 UI 状态无异常。
+- 联调结果：
+  - 轨道：真实引擎回传音频轨 2 条、内嵌字幕 35 条；第二条音轨切换回读成功；第一条字幕选择回读成功；服务器字幕接口返回 35 条。
+  - 播放器功能：真实画面截图 `session.captureCurrentFrame()` 成功，生成有效 PNG（约 2.40 MB，测试后删除临时文件）；均衡器切换摇滚预设并恢复成功；画面比例切换 `16:9` 并恢复成功；字幕样式加粗/黄色并恢复成功；播放信息面板 `ios-playback-info-sheet` 正常打开。
+  - 清理：临时测试、defines、日志与截图文件删除；卸载模拟器应用并关闭模拟器；扫描 worktree 删除含凭据编译缓存（kernel_blob/app.dill），仓库无凭据残留。
+- 限制：未测试真实转码/清晰度切换（测试账号无转码权限）、截图写入系统相册权限流程、真机。
+
 ## 记录模板
 
 ```text
