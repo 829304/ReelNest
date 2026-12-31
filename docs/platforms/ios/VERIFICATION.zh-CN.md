@@ -845,6 +845,18 @@
   - 均衡器实际 firequalizer 音频处理依赖媒体引擎，模拟器只验证 UI/会话/持久化，真机音效需复核。
   - 新增 `MediaSources` 版本选择、Plex related/clearLogo、截图通道与均衡器仅由夹具/单测或合成预览验证，尚未用真实 Emby/Jellyfin/Plex 联调；所有 C 变更仍未提交/push。
 
+### 真实 Emby C2/合并后只读联调（2026-12-31）
+
+- 环境：iPhone 16 Pro / iOS 27.2 模拟器；用户此前提供的真实 Emby 服务器，普通测试账号；沿用 `EMBY_LIBRARY_ID=3`（动画电影）。临时测试 `apps/client/integration_test/_real_emby_c2_test.dart` 与权限 600 的 `/tmp/reelnest_emby_defines.json` 通过 `--dart-define-from-file` 注入（凭据仅在进程内配置）；使用内存 SQLite 与内存凭据仓库覆盖来源存储，来源 `RemoteTraceSyncMode.disabled`、元数据/健康写入关闭，未执行收藏/已看/进度写回或选库保存，属于只读联调。
+- 通过项（`flutter test integration_test/_real_emby_c2_test.dart -d <iPhone 16 Pro>` → `All tests passed`）：
+  - **连接与选库**：真实认证成功，读取 11 个服务器媒体库，记录已选 1 个库（ID 3）。
+  - **同步**：真实同步该库 869 项（`imported=869`、`skipped=0`、`errors=0`、`lastScan=true`）。
+  - **浏览**：`EmbyBrowseRepository.open` 首屏返回 60 项。
+  - **详情与 C2 字段**：连续读取 3 个电影详情，均解析到真实 `MediaSources`/`versions`/音视频流/演职信息；其中 3 个详情均返回 12 条相关影片；2 个详情带 Logo 且实际取到图片字节（60365、64024 字节）；2 个无本地海报条目通过 RemoteImages 分别得到 199、8 个远程图片候选；本次 3 个样本均为单媒体源（`multiSource=0`），多版本切换仅由夹具/单测覆盖。
+  - **续播接口**：`EmbyConnectionRepository.resumeItemIds`（`/Users/{uid}/Items/Resume`）真实返回 6 条剧集 ID。
+- 清理：临时测试、临时 `defines` 文件、运行日志与截图脚本均已删除；卸载模拟器应用并关闭模拟器；扫描整个 worktree 命中 4 个含凭据编译缓存（3 个 `build/ios/.../kernel_blob.bin` 与 1 个 `.dart_tool/flutter_build/.../app.dill`）并已删除，仓库及其他源码位置 0 处凭据残留；未向真实服务器写入收藏/已看/进度。
+- 未验证/限制：本轮为数据层只读联调，未进行真实 UI 页面截图、真实播放流/音轨/字幕/画质切换与播放器设置/截图/均衡器联调；未验证多版本（多 MediaSources）真实样本、真实剧集季集/相关影片详情 UI、写回操作及 iPhone 16 Pro 真机；Jellyfin/Plex 仍待服务器环境。
+
 ## 记录模板
 
 ```text
