@@ -907,6 +907,10 @@ void main() {
     );
     await tester.drag(detailScroll.first, const Offset(0, -360));
     await settle(600);
+    final detailStillCard = find.byKey(const ValueKey('ios-detail-still-0'));
+    await waitFor('detail stills', () => detailStillCard.evaluate().isNotEmpty);
+    await tester.ensureVisible(detailStillCard);
+    await settle(450);
     await shot('media-detail-stills-light');
     await tapKey('ios-detail-still-0');
     await waitFor(
